@@ -235,9 +235,27 @@ _ci-skills:
                     i += 1
                 values[key] = " ".join(x for x in block if x)
             elif raw == "" or raw.startswith("#"):
+                nested, is_mapping = {}, True
                 while i < end and (not lines[i].strip() or lines[i][:1] == " "):
+                    sub = lines[i]
                     i += 1
-                values[key] = None  # nested mapping or list: not validated here
+                    if not sub.strip() or sub.lstrip().startswith("#"):
+                        continue
+                    sm = re.match(r"^  +([A-Za-z][A-Za-z0-9_-]*):(?: +(.*))?$", sub)
+                    if not sm:
+                        is_mapping = False
+                        continue
+                    skey, sraw = sm.group(1), (sm.group(2) or "").strip()
+                    if key == "metadata":
+                        if sraw == "" or sraw.startswith("#"):
+                            fail(f, f"metadata.{skey} must be a non-empty string")
+                        else:
+                            sval, sprob = scalar(sraw)
+                            if sprob:
+                                fail(f, f"metadata.{skey} {sprob}")
+                            else:
+                                nested[skey] = sval
+                values[key] = nested if (key == "metadata" and is_mapping) else (False if key == "metadata" else None)
             else:
                 value, problem = scalar(raw)
                 if problem:
@@ -254,6 +272,28 @@ _ci-skills:
             fail(f, "frontmatter has no usable 'description'")
         elif len(desc) > max_desc:
             fail(f, f"description is {len(desc)} characters (limit {max_desc})")
+        if "compatibility" in values and (not isinstance(values["compatibility"], str) or not 1 <= len(values["compatibility"]) <= 500):
+            fail(f, "'compatibility' must be a string of 1-500 characters")
+        if "allowed-tools" in values and (not isinstance(values["allowed-tools"], str) or not values["allowed-tools"].strip()):
+            fail(f, "'allowed-tools' must be a space-separated string, not a list")
+        if "license" in values and (not isinstance(values["license"], str) or not values["license"].strip()):
+            fail(f, "'license' must be a non-empty string")
+        meta = values.get("metadata")
+        if "metadata" in values:
+            if not isinstance(meta, dict):
+                fail(f, "metadata must be a mapping of string keys to string values")
+            else:
+                for mk, mv in meta.items():
+                    if not isinstance(mv, str):
+                        fail(f, f"metadata.{mk} must be a string")
+                if "state" in meta and meta["state"] not in {"proposed", "probation", "established", "dormant", "retired"}:
+                    fail(f, f"metadata.state '{meta['state']}' must be one of proposed, probation, established, dormant, retired")
+        upstream = skill / "UPSTREAM.md"
+        if upstream.is_file():
+            if not upstream.read_text(errors="replace").strip():
+                fail(upstream, "UPSTREAM.md must record the upstream source and any adaptations")
+            if not any((skill / cand).is_file() for cand in ("LICENSE", "LICENSE.md", "LICENSE.txt")):
+                fail(skill, "adapted/vendored skill with UPSTREAM.md must also include a LICENSE file")
         if yaml is not None and len(errors) == before:
             try:
                 data = yaml.safe_load("\n".join(lines[1:end]))
@@ -262,6 +302,9 @@ _ci-skills:
             else:
                 if not isinstance(data, dict) or not isinstance(data.get("name"), str) or not isinstance(data.get("description"), str):
                     fail(f, "frontmatter must be a mapping whose name and description are strings")
+                ymeta = data.get("metadata")
+                if "metadata" in data and (not isinstance(ymeta, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in ymeta.items())):
+                    fail(f, "metadata must be a mapping of string keys to string values")
     if errors:
         print("\n".join(errors), file=sys.stderr)
     else:

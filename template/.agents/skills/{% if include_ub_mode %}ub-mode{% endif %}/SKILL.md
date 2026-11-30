@@ -4,6 +4,10 @@ description: >
   Disciplined engineering when writing or changing code: First Make it Work, then
   Make it Right, then Follow Practice — with crapper, dryer and mutator as the
   deterministic quality gates. Use only when the user runs /ub-mode or asks for it.
+metadata:
+  owner: "chassis"
+  last_reviewed: "2026-11-30"
+  state: "established"
 ---
 
 # ub-mode
