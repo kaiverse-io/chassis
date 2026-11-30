@@ -58,7 +58,11 @@ def collect_memory() -> dict:
                 if stripped.startswith(("- ", "## ")):
                     papercuts.append(stripped[:300])
         else:
-            lines = [ln.strip() for ln in p.read_text(errors="replace").splitlines() if ln.strip()]
+            lines = [
+                ln.strip()
+                for ln in p.read_text(errors="replace").splitlines()
+                if ln.strip()
+            ]
             preview = " | ".join(lines[:5])[:300]
             files.append({"file": p.name, "lines": len(lines), "preview": preview})
     return {"files": files, "papercuts": papercuts[:50]}
@@ -81,7 +85,9 @@ def collect_git_rework() -> dict:
         return {"commits": [], "rework_commits": []}
     commits = log_out.splitlines()
     rework_re = re.compile(r"\b(fix|typo|revert|oops|wip)\b", re.IGNORECASE)
-    rework = [c for c in commits if rework_re.search(c.split(" ", 1)[1] if " " in c else c)]
+    rework = [
+        c for c in commits if rework_re.search(c.split(" ", 1)[1] if " " in c else c)
+    ]
     return {"recent_count": len(commits), "rework_commits": rework[:15]}
 
 
@@ -137,12 +143,14 @@ def collect_skills() -> dict:
         if not skill_md.is_file():
             continue
         body_lines, meta = _parse_skill_meta(skill_md)
-        skills.append({
-            "name": d.name,
-            "body_lines": body_lines,
-            "metadata": meta,
-            "recorded_runs": run_counts.get(d.name, 0) if run_log_present else None,
-        })
+        skills.append(
+            {
+                "name": d.name,
+                "body_lines": body_lines,
+                "metadata": meta,
+                "recorded_runs": run_counts.get(d.name, 0) if run_log_present else None,
+            }
+        )
     return {"skills": skills, "run_log_present": run_log_present}
 
 
