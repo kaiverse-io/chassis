@@ -9,6 +9,13 @@ changed, tersely. Anything longer is in git history or an ADR.
 
 ---
 
+## [0.18.0](https://github.com/kaiverse-io/chassis/compare/v0.17.0...v0.18.0) (2026-11-30)
+
+
+### Features
+
+* deterministic dev-coach signals, skill metadata/provenance checks, run-log, and ablation evals ([#29](https://github.com/kaiverse-io/chassis/issues/29)) ([1e33dda](https://github.com/kaiverse-io/chassis/commit/1e33ddad8e1383f030ed80169ad700156864bfc0))
+
 ## [0.17.0](https://github.com/kaiverse-io/chassis/compare/v0.16.0...v0.17.0) (2026-11-27)
 
 
