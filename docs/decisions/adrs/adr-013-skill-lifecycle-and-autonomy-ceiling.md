@@ -7,7 +7,7 @@ last_reviewed: 2026-11-25
 
 # ADR-013 — Skill lifecycle, and the autonomy ceiling on steering files
 
-- **Status:** Proposed (2026-11-25)
+- **Status:** Accepted (2026-11-30)
 - **Deciders:** founder
 
 ## Context
@@ -86,14 +86,22 @@ reader may disagree with a mapping without affecting the rules, which stand on t
 engineering reasons. The `owner` / `last_reviewed` / state metadata is a new convention that
 #21 must enforce, or it decays.
 
+## Run-log spike resolution
+
+A `UserPromptSubmit` hook (`.claude/hooks/log-skill-run.sh`) can observe `/<skill>` slash-command
+invocations from stdin JSON and append `{ts, skill}` (never prompt text or file contents) to the
+gitignored `.agents/memory/skill-runs.jsonl`. `dev-coach`'s deterministic collector script
+(`scripts/collect_signals.py`) reads this log and gates pruning on `run_log_present`.
+
 ## Follow-ups
 
-- #21: skill hygiene gate, extended with the upstream-provenance check (adapted skills carry
-  their licence and an adaptations note) and the metadata fields.
-- #22: friction log read by `dev-coach`.
-- `.agents/` listed explicitly in CODEOWNERS, with a check in `tests/checks/`.
-- Run-log spike: can a hook see skill invocations; if not, `dev-coach` scans transcripts.
-- `dev-coach`: prune step (needs the run log) and the quality-rubric report.
-- Ablation evals for one skill, as the first real use of the eval slot.
+- [x] #21/#25 extended: `_ci-skills` validates `metadata:` string-to-string maps (`owner`,
+  `last_reviewed`, `state`) and `UPSTREAM.md` + `LICENSE` provenance.
+- [x] #22: friction log (`papercuts.md`) read by `dev-coach`.
+- [x] `.agents/skills/` listed explicitly in `CODEOWNERS.jinja` (`papercut-log-wired.sh`).
+- [x] Run-log spike + `dev-coach` prune step + quality-rubric report (`collect_signals.py` +
+  `log-skill-run.sh`).
+- [x] Baseline ablation eval harness slot in `evals/golden/skill-ablation.example.json` +
+  `evals/ablate_skill.py` (awaits real project prompts).
 - Runtime plane: the same checks for agent homes scaffolded by a runtime built on a stamp, then a
   curator for them, once that runtime's message round trip is verified.

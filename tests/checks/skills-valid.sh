@@ -98,6 +98,13 @@ grep -qF 'dangling symlink' <<<"$out" || { echo "FAIL: dangling symlink failed f
 
 expect_pass "quoted value with a trailing comment" "${hdr}description: \"ok\" # note\n---\n\nbody\n"
 expect_pass "plain name with a trailing comment" '---\nname: example  # the folder\ndescription: ok\n---\n\nbody\n'
+expect_pass "metadata with quoted strings" "${hdr}description: ok\nmetadata:\n  owner: \"chassis\"\n  last_reviewed: \"2026-11-30\"\n  state: \"established\"\n---\n\nbody\n"
+expect_fail "unquoted date in metadata" "bool, null or number" "${hdr}description: ok\nmetadata:\n  last_reviewed: 2026-11-30\n---\n\nbody\n"
+expect_fail "invalid metadata.state" "must be one of" "${hdr}description: ok\nmetadata:\n  state: \"bogus\"\n---\n\nbody\n"
+expect_fail "allowed-tools as a list" "quote it" "${hdr}description: ok\nallowed-tools: [Bash, Read]\n---\n\nbody\n"
+fixture "${hdr}description: ok\n---\n\nbody\n"; echo "Adapted from example" > "$bad/.agents/skills/example/UPSTREAM.md"
+out=$(cd "$bad" && just _ci-skills 2>&1) && { echo "FAIL: accepted UPSTREAM.md without LICENSE"; exit 1; }
+grep -qF 'must also include a LICENSE file' <<<"$out" || { echo "FAIL: UPSTREAM.md check failed for wrong reason"; echo "$out"; exit 1; }
 expect_pass "comment line inside the frontmatter" "${hdr}# a note\ndescription: ok\n---\n\nbody\n"
 expect_pass "single-quoted value" "${hdr}description: 'it''s ok: really'\n---\n\nbody\n"
 expect_pass "folded block" "${hdr}description: >\n  first line\n  second line\n---\n\nbody\n"
