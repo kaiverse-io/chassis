@@ -17,8 +17,17 @@ import sys
 
 
 def _run(cmd: list[str], timeout: int = 10) -> tuple[int, str]:
+    exe = shutil.which(cmd[0])
+    if not exe:
+        return 1, ""
     try:
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+        res = subprocess.run(  # noqa: S603 -- exe is resolved from hardcoded tool names via shutil.which
+            [exe, *cmd[1:]],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
         return res.returncode, res.stdout.strip()
     except (OSError, subprocess.TimeoutExpired):
         return 1, ""
@@ -45,11 +54,13 @@ def collect_memory() -> dict:
     for p in sorted(mem_dir.glob("*.md")):
         if p.name == "papercuts.md":
             for line in p.read_text(errors="replace").splitlines():
-                if line.strip().startswith("- ") or line.strip().startswith("## "):
-                    papercuts.append(line.strip()[:300])
+                stripped = line.strip()
+                if stripped.startswith(("- ", "## ")):
+                    papercuts.append(stripped[:300])
         else:
             lines = [ln.strip() for ln in p.read_text(errors="replace").splitlines() if ln.strip()]
-            files.append({"file": p.name, "lines": len(lines), "preview": " | ".join(lines[:5])[:300]})
+            preview = " | ".join(lines[:5])[:300]
+            files.append({"file": p.name, "lines": len(lines), "preview": preview})
     return {"files": files, "papercuts": papercuts[:50]}
 
 
@@ -74,51 +85,58 @@ def collect_git_rework() -> dict:
     return {"recent_count": len(commits), "rework_commits": rework[:15]}
 
 
+def _read_run_counts() -> tuple[bool, dict[str, int]]:
+    run_log = pathlib.Path(".agents/memory/skill-runs.jsonl")
+    if not run_log.is_file():
+        return False, {}
+    counts: dict[str, int] = {}
+    for line in run_log.read_text(errors="replace").splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        sk = entry.get("skill")
+        if isinstance(sk, str):
+            counts[sk] = counts.get(sk, 0) + 1
+    return True, counts
+
+
+def _parse_skill_meta(skill_md: pathlib.Path) -> tuple[int, dict[str, str]]:
+    lines = skill_md.read_text(errors="replace").splitlines()
+    if not lines or lines[0].strip() != "---":
+        return len(lines), {}
+    end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
+    if end is None:
+        return len(lines), {}
+    meta: dict[str, str] = {}
+    in_meta = False
+    for ln in lines[1:end]:
+        if ln.strip() == "metadata:":
+            in_meta = True
+            continue
+        if in_meta and ln.startswith("  "):
+            m = re.match(r"^\s+([A-Za-z0-9_-]+):\s*(.+)$", ln)
+            if m:
+                meta[m.group(1)] = m.group(2).strip().strip("\"'")
+        elif in_meta:
+            in_meta = False
+    return len(lines) - end - 1, meta
+
+
 def collect_skills() -> dict:
     skills_dir = pathlib.Path(".agents/skills")
     if not skills_dir.is_dir():
         return {"skills": [], "run_log_present": False}
 
-    run_counts: dict[str, int] = {}
-    run_log = pathlib.Path(".agents/memory/skill-runs.jsonl")
-    run_log_present = run_log.is_file()
-    if run_log_present:
-        for line in run_log.read_text(errors="replace").splitlines():
-            try:
-                entry = json.loads(line)
-                sk = entry.get("skill")
-                if isinstance(sk, str):
-                    run_counts[sk] = run_counts.get(sk, 0) + 1
-            except ValueError:
-                continue
-
+    run_log_present, run_counts = _read_run_counts()
     skills = []
     for d in sorted(skills_dir.iterdir()):
-        if not d.is_dir() and not d.is_symlink():
+        if not (d.is_dir() or d.is_symlink()):
             continue
         skill_md = d / "SKILL.md"
         if not skill_md.is_file():
             continue
-        text = skill_md.read_text(errors="replace")
-        lines = text.splitlines()
-        meta: dict[str, str] = {}
-        body_lines = len(lines)
-        if lines and lines[0].strip() == "---":
-            end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
-            if end is not None:
-                body_lines = len(lines) - end - 1
-                in_meta = False
-                for ln in lines[1:end]:
-                    if ln.strip() == "metadata:":
-                        in_meta = True
-                        continue
-                    if in_meta:
-                        if ln.startswith("  "):
-                            m = re.match(r"^\s+([A-Za-z0-9_-]+):\s*(.+)$", ln)
-                            if m:
-                                meta[m.group(1)] = m.group(2).strip().strip("\"'")
-                        else:
-                            in_meta = False
+        body_lines, meta = _parse_skill_meta(skill_md)
         skills.append({
             "name": d.name,
             "body_lines": body_lines,
