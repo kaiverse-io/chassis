@@ -32,9 +32,7 @@ def main() -> int:
     if not golden.is_dir():
         print("No evals/golden/ directory.")
         return 0
-    fixtures = sorted(
-        p for p in golden.glob("*.json") if not p.name.endswith(".example.json")
-    )
+    fixtures = sorted(p for p in golden.glob("*.json") if not p.name.endswith(".example.json"))
     if not fixtures:
         print("No active ablation fixtures in evals/golden/ (only *.example.json).")
         return 0

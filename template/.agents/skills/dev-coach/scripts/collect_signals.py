@@ -58,11 +58,7 @@ def collect_memory() -> dict:
                 if stripped.startswith(("- ", "## ")):
                     papercuts.append(stripped[:300])
         else:
-            lines = [
-                ln.strip()
-                for ln in p.read_text(errors="replace").splitlines()
-                if ln.strip()
-            ]
+            lines = [ln.strip() for ln in p.read_text(errors="replace").splitlines() if ln.strip()]
             preview = " | ".join(lines[:5])[:300]
             files.append({"file": p.name, "lines": len(lines), "preview": preview})
     return {"files": files, "papercuts": papercuts[:50]}
@@ -85,9 +81,7 @@ def collect_git_rework() -> dict:
         return {"commits": [], "rework_commits": []}
     commits = log_out.splitlines()
     rework_re = re.compile(r"\b(fix|typo|revert|oops|wip)\b", re.IGNORECASE)
-    rework = [
-        c for c in commits if rework_re.search(c.split(" ", 1)[1] if " " in c else c)
-    ]
+    rework = [c for c in commits if rework_re.search(c.split(" ", 1)[1] if " " in c else c)]
     return {"recent_count": len(commits), "rework_commits": rework[:15]}
 
 
