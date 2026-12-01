@@ -32,7 +32,16 @@ ci-lint:
     @just _ci-skills
 
 ci-test:
-    uv run pytest
+    uv run pytest --cov={{ python_package_name }} --cov-report=term-missing --cov-fail-under={{ coverage_fail_under }} ${TEST_ARGS:-}
+
+# Fast targeted test run (no whole-repo coverage gate)
+test-fast *PATHS:
+    uv run pytest {% raw %}{{PATHS}}{% endraw %}
+
+# Remove stale caches, coverage files, and build/scratch artifacts
+clean:
+    rm -rf .pytest_cache .ruff_cache .mypy_cache htmlcov build dist .coverage .coverage.*
+    find . -maxdepth 3 -name '*.egg-info' -exec rm -rf {} +
 
 # lychee --offline checks local files only — no network, so it cannot flake on someone else's
 # site. Installed, pinned, by .devcontainer/post-create.sh and CI.
