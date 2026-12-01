@@ -45,8 +45,8 @@ accept:
     fi
     echo "All tests/checks/ passed."
     # Default coverage floor must stamp as 0 in BOTH enforcement sites (keep in sync).
-    grep -q -- '--cov-fail-under=0' "$tmpdir/pyproject.toml" || {
-        echo "FAIL: default stamp missing --cov-fail-under=0 in pytest addopts"
+    grep -q -- '--cov-fail-under=0' "$tmpdir/justfile" || {
+        echo "FAIL: default stamp missing --cov-fail-under=0 in justfile ci-test"
         exit 1
     }
     grep -qE '^fail_under = 0$' "$tmpdir/pyproject.toml" || {
@@ -70,8 +70,8 @@ accept:
         --data "license=Proprietary" \
         --data "coverage_fail_under=42" \
         --overwrite --quiet
-    grep -q -- '--cov-fail-under=42' "$tmpdir_floor/pyproject.toml" || {
-        echo "FAIL: coverage_fail_under=42 did not render into --cov-fail-under"
+    grep -q -- '--cov-fail-under=42' "$tmpdir_floor/justfile" || {
+        echo "FAIL: coverage_fail_under=42 did not render into --cov-fail-under in justfile"
         exit 1
     }
     grep -qE '^fail_under = 42$' "$tmpdir_floor/pyproject.toml" || {
