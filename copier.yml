@@ -43,6 +43,11 @@ include_ts:
   help: "Add TypeScript-oriented dev tooling (pre-commit cache volume, VS Code extension)? Does not scaffold any TypeScript files or a package.json — bring your own TS module and this just wires the tooling around it."
   default: false
 
+include_iac:
+  type: bool
+  help: "Add deterministic OpenTofu/Terraform IaC CI gates (`just ci-infra`: fmt, lockfile-pinned validate, `tofu test`, tflint, trivy config, conftest/OPA policy slot) and generic IaC safety rules? Off by default; enable for repos with `infra/`."
+  default: false
+
 install_ai_coach:
   type: bool
   help: "Install AI Engineer Coach? Opt-in — it publishes no release, so enabling it builds a VS Code extension from upstream source (git clone + npm ci, pinned to a commit), and its Claude Code session-log support is unconfirmed."

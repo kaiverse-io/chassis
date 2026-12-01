@@ -17,6 +17,8 @@ htmlcov/
 
 # Environment
 .env
+.env.*
+!.env.example
 .venv
 venv/
 env/
@@ -58,4 +60,17 @@ graphify-out/
 .cache/ub-tools/
 .metrics/
 target/coverage/
+{%- endif %}
+{%- if include_iac %}
+
+# OpenTofu / Terraform local state and sensitive var files (keep *.example and .terraform.lock.hcl tracked)
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+backend.hcl
+*.tfplan
+tfplan.bin
+tfplan.json
 {%- endif %}

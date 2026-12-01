@@ -101,8 +101,8 @@ accept:
         echo "FAIL: release-please.yaml missing release-type: python"
         exit 1
     }
-    grep -q 'googleapis/release-please-action@v5' "$tmpdir_release/.github/workflows/release-please.yaml" || {
-        echo "FAIL: release-please.yaml not pinned to googleapis/release-please-action@v5"
+    grep -q 'googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7' "$tmpdir_release/.github/workflows/release-please.yaml" || {
+        echo "FAIL: release-please.yaml not SHA-pinned to googleapis/release-please-action v5"
         exit 1
     }
     test -f "$tmpdir_release/release-please-config.json" || {
@@ -122,6 +122,38 @@ accept:
         exit 1
     }
     rm -rf "$tmpdir_release"
+    # include_iac defaults to false (iac-gated-by-default.sh checks that case) —
+    # test the true case: verify IaC files, ci-infra wiring, and gate integrity.
+    tmpdir_iac=$(mktemp -d)
+    copier copy . "$tmpdir_iac" --vcs-ref=HEAD --defaults --trust \
+        --data "project_name=IacProject" \
+        --data "python_package_name=iac_project" \
+        --data "description=IaC gate stamp check" \
+        --data "author_name=Test" \
+        --data "author_email=test@example.com" \
+        --data "github_owner=kaiverse-io" \
+        --data "license=Proprietary" \
+        --data "include_iac=true" \
+        --overwrite --quiet
+    for p in .tflint.hcl .opengrep/rules/iac-safety.yaml infra/policy/base.rego infra/policy/base_test.rego; do
+        test -f "$tmpdir_iac/$p" || {
+            echo "FAIL: include_iac=true did not stamp $p"
+            exit 1
+        }
+    done
+    grep -q 'ci-infra' "$tmpdir_iac/justfile" || {
+        echo "FAIL: include_iac=true missing ci-infra in justfile"
+        exit 1
+    }
+    grep -q 'run: just ci-infra' "$tmpdir_iac/.github/workflows/ci.yaml" || {
+        echo "FAIL: include_iac=true missing ci-infra in .github/workflows/ci.yaml"
+        exit 1
+    }
+    (cd "$tmpdir_iac" && just _ci-gate-integrity && just ci-infra) || {
+        echo "FAIL: include_iac=true failed _ci-gate-integrity or ci-infra"
+        exit 1
+    }
+    rm -rf "$tmpdir_iac"
     echo "Running just ci in stamped project …"
     cd "$tmpdir"
     just ci

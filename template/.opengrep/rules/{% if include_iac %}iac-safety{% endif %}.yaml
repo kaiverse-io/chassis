@@ -1,0 +1,28 @@
+rules:
+  - id: iac-no-public-principals
+    languages: [generic]
+    paths:
+      include:
+        - "infra/**/*.tf"
+    pattern-regex: "\"(allUsers|allAuthenticatedUsers)\""
+    message: >
+      Security: never grant public access (allUsers or allAuthenticatedUsers)
+      in OpenTofu/Terraform definitions.
+    severity: ERROR
+    metadata:
+      category: security
+      technology: [opentofu, terraform]
+
+  - id: iac-no-coarse-primitive-roles
+    languages: [generic]
+    paths:
+      include:
+        - "infra/**/*.tf"
+    pattern-regex: "\"roles/(owner|editor)\""
+    message: >
+      Security: avoid primitive roles (roles/owner, roles/editor);
+      use least-privilege scoped roles instead.
+    severity: ERROR
+    metadata:
+      category: security
+      technology: [opentofu, terraform]
