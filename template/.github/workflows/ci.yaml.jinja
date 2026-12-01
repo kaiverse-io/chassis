@@ -14,9 +14,9 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           python-version: "{{ python_version }}"
           enable-cache: true
@@ -84,8 +84,48 @@ jobs:
           sudo install -m 0755 "$(find "$tmp" -type f -name lychee | head -1)" /usr/local/bin/lychee
           lychee --version
 
+{%- if include_iac %}
+      - name: Install OpenTofu, TFLint, Trivy, Conftest
+        env:
+          TOFU_VERSION: "1.13.11"
+          TFLINT_VERSION: "0.66.0"
+          TRIVY_VERSION: "0.76.2"
+          CONFTEST_VERSION: "0.71.1"
+        run: |
+          arch="$(uname -m)"
+          case "$arch" in
+            x86_64) go_arch=amd64; conftest_arch=x86_64; trivy_arch=64bit ;;
+            aarch64|arm64) go_arch=arm64; conftest_arch=arm64; trivy_arch=ARM64 ;;
+            *) echo "unsupported arch: $arch"; exit 1 ;;
+          esac
+          tmp="$(mktemp -d)"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 5 --retry-all-errors \
+            "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/tofu_${TOFU_VERSION}_linux_${go_arch}.tar.gz" \
+            | tar -xz -C "$tmp" tofu
+          sudo install -m 0755 "$tmp/tofu" /usr/local/bin/tofu
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 5 --retry-all-errors \
+            "https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VERSION}/tflint_linux_${go_arch}.zip" \
+            -o "$tmp/tflint.zip"
+          unzip -q -o "$tmp/tflint.zip" -d "$tmp"
+          sudo install -m 0755 "$tmp/tflint" /usr/local/bin/tflint
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 5 --retry-all-errors \
+            "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-${trivy_arch}.tar.gz" \
+            | tar -xz -C "$tmp" trivy
+          sudo install -m 0755 "$tmp/trivy" /usr/local/bin/trivy
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 5 --retry-all-errors \
+            "https://github.com/open-policy-agent/conftest/releases/download/v${CONFTEST_VERSION}/conftest_${CONFTEST_VERSION}_Linux_${conftest_arch}.tar.gz" \
+            | tar -xz -C "$tmp" conftest
+          sudo install -m 0755 "$tmp/conftest" /usr/local/bin/conftest
+          rm -rf "$tmp"
+{%- endif %}
+
       - name: Lint
         run: just ci-lint
+{%- if include_iac %}
+
+      - name: Infrastructure
+        run: just ci-infra
+{%- endif %}
 
       - name: Test
         run: just ci-test

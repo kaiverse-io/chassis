@@ -10,7 +10,7 @@ _preserve_symlinks: true
 _tasks:
   - git init -b main
   - uv sync
-  - "pre-commit install || echo 'pre-commit not found — run: pre-commit install'"
+  - "pre-commit install || (mkdir -p .git/hooks && printf '#!/usr/bin/env bash\\nset -euo pipefail\\nexec bash \"$(git rev-parse --show-toplevel)/scripts/check-no-push-main.sh\"\\n' > .git/hooks/pre-push && chmod +x .git/hooks/pre-push)"
 
 # ── Questions ─────────────────────────────────────────────────────────────────
 
@@ -41,6 +41,11 @@ coverage_fail_under:
 include_ts:
   type: bool
   help: "Add TypeScript-oriented dev tooling (pre-commit cache volume, VS Code extension)? Does not scaffold any TypeScript files or a package.json — bring your own TS module and this just wires the tooling around it."
+  default: false
+
+include_iac:
+  type: bool
+  help: "Add deterministic OpenTofu/Terraform IaC CI gates (`just ci-infra`: fmt, lockfile-pinned validate, `tofu test`, tflint, trivy config, conftest/OPA policy slot) and generic IaC safety rules? Off by default; enable for repos with `infra/`."
   default: false
 
 install_ai_coach:
