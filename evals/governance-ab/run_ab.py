@@ -263,15 +263,32 @@ def exp3_iterated_bargaining(episodes: int = 5) -> dict[str, Any]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run local controlled governance A/B suite.")
+    parser.add_argument(
+        "--mode",
+        choices=("deterministic", "live"),
+        default="deterministic",
+        help="Run zero-cost deterministic simulations or live model A/B calls.",
+    )
+    parser.add_argument(
+        "--provider",
+        choices=("codex", "vertex"),
+        default="codex",
+        help="Live LLM provider used when --mode=live.",
+    )
     parser.add_argument("--repo", type=Path, default=None, help="Optional local repo to smoke-test in tempdir.")
     parser.add_argument("--verify-cmd", default="just ci", help="Command executed in temporary repo clone.")
     args = parser.parse_args()
 
-    report: dict[str, Any] = {
-        "exp1_conformity_vs_evidence": exp1_conformity_vs_evidence(),
-        "exp2_affect_isolation": exp2_affect_isolation(),
-        "exp3_iterated_bargaining": exp3_iterated_bargaining(),
-    }
+    if args.mode == "live":
+        from live_eval import run_all_live
+
+        report = run_all_live(args.provider)
+    else:
+        report = {
+            "exp1_conformity_vs_evidence": exp1_conformity_vs_evidence(),
+            "exp2_affect_isolation": exp2_affect_isolation(),
+            "exp3_iterated_bargaining": exp3_iterated_bargaining(),
+        }
     if args.repo is not None:
         report["repo_sandbox_check"] = run_repo_sandbox_check(args.repo.resolve(), args.verify_cmd)
 

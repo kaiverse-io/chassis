@@ -17,6 +17,12 @@ python3 -m unittest evals/governance-ab/test_protocol.py -v
 python3 evals/governance-ab/run_ab.py
 ```
 
+Run live-model A/B comparisons via local Codex CLI or Vertex AI ADC:
+
+```bash
+python3 evals/governance-ab/run_ab.py --mode live --provider codex
+```
+
 Optionally verify a real target repository inside an isolated temporary `git clone --local` copy (never modifies your checkout):
 
 ```bash
