@@ -15,6 +15,7 @@ last_reviewed: <!-- update when reviewing -->
 
 ```
 ARCHITECTURE.md                  — component docs; just ci-arch enforces coverage (see below)
+CONSTITUTION.md                  — non-negotiable operating invariants (CODEOWNERS-protected)
 src/{{ python_package_name }}/   — application source (see import contracts in .importlinter)
 tests/                           — pytest suite; tests/boundary/ = behaviour contracts that survive a rewrite (slot)
 prompts/                         — versioned prompt artifacts (never inline — see prompts/README.md)
@@ -33,6 +34,7 @@ docs/decisions/adrs/             — MADR decision records
 
 ## Hard rules
 
+- Enforce [CONSTITUTION.md](CONSTITUTION.md) (evidence hierarchy, blind review, safety veto, truthful bargaining).
 <!-- ── PROJECT INVARIANTS SLOT ────────────────────────────────────────────── -->
 <!-- Add project-specific invariants here. Examples:                           -->
 <!--   "Nothing in core/ may import boto3 or any cloud SDK."                  -->
