@@ -8,7 +8,11 @@ default:
 
 # ── CI gates (called by .github/workflows/ci.yaml) ───────────────────────────
 
+{%- if include_iac %}
+ci: ci-lint ci-infra ci-test ci-docs ci-arch
+{%- else %}
 ci: ci-lint ci-test ci-docs ci-arch
+{%- endif %}
 
 # Starts as exactly `just ci`; extend it with whatever "ran it like a user" means for this
 # project (start the app and hit it, a smoke run, a browser check) — never with a second set of
@@ -33,6 +37,42 @@ ci-lint:
 
 ci-test:
     uv run pytest --cov={{ python_package_name }} --cov-report=term-missing --cov-fail-under={{ coverage_fail_under }} ${TEST_ARGS:-}
+{%- if include_iac %}
+
+# Deterministic IaC checks: format, lockfile-pinned validate/test, TFLint, Trivy, OPA/Conftest
+ci-infra:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for cmd in tofu tflint trivy conftest; do
+        command -v "$cmd" >/dev/null || { echo "$cmd required for ci-infra"; exit 1; }
+    done
+    tofu fmt -check -recursive infra
+    tf_dirs=()
+    while IFS= read -r dir; do
+        [ -n "$dir" ] && tf_dirs+=("$dir")
+    done < <(find infra -name '*.tf' -not -path '*/.terraform/*' -exec dirname {} + | sort -u)
+    for dir in "${tf_dirs[@]+"${tf_dirs[@]}"}"; do
+        tofu -chdir="$dir" init -backend=false -lockfile=readonly -input=false >/dev/null
+        tofu -chdir="$dir" validate
+        if compgen -G "$dir/tests/*.tftest.hcl" >/dev/null; then
+            tofu -chdir="$dir" test
+        fi
+    done
+    tflint --init --config="$(pwd)/.tflint.hcl" >/dev/null
+    tflint --recursive --chdir=infra --config="$(pwd)/.tflint.hcl"
+    trivy config --exit-code 1 --severity MEDIUM,HIGH,CRITICAL infra
+    if [ -f Dockerfile ]; then
+        trivy config --exit-code 1 --severity MEDIUM,HIGH,CRITICAL Dockerfile
+    fi
+    conftest verify --policy infra/policy
+    if [ -n "${tf_dirs[0]:-}" ]; then
+        tf_files=()
+        while IFS= read -r tf_file; do
+            [ -n "$tf_file" ] && tf_files+=("$tf_file")
+        done < <(find infra -name '*.tf' -not -path '*/.terraform/*' | sort)
+        conftest test --policy infra/policy "${tf_files[@]}"
+    fi
+{%- endif %}
 
 # Fast targeted test run (no whole-repo coverage gate)
 test-fast *PATHS:
