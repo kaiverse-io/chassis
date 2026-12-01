@@ -43,12 +43,8 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = [
-    "--cov={{ python_package_name }}",
-    "--cov-report=term-missing",
-    # Keep in sync with [tool.coverage.report] fail_under (same Copier answer).
-    "--cov-fail-under={{ coverage_fail_under }}",
-]
+tmp_path_retention_policy = "failed"
+tmp_path_retention_count = 1
 
 [tool.coverage.run]
 source = ["{{ python_package_name }}"]
@@ -56,6 +52,6 @@ branch = true
 
 [tool.coverage.report]
 # Ratchet (bucket B): only increase this value, never decrease it.
-# Initial value stamped from Copier answer coverage_fail_under; raise both this
-# and --cov-fail-under in-repo together (never lower; keep the Copier answer in sync).
+# Initial value stamped from Copier answer coverage_fail_under; enforced by `just ci-test`
+# (never lower; keep the Copier answer in sync).
 fail_under = {{ coverage_fail_under }}
