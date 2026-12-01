@@ -9,6 +9,14 @@ changed, tersely. Anything longer is in git history or an ADR.
 
 ---
 
+## [0.20.0](https://github.com/kaiverse-io/chassis/compare/v0.19.0...v0.20.0) (2026-12-01)
+
+
+### Features
+
+* add secular constitutional core and local governance A/B suite ([#37](https://github.com/kaiverse-io/chassis/issues/37)) ([852cb9b](https://github.com/kaiverse-io/chassis/commit/852cb9b0b1d610b3336b3d267b10dd73d32e124c))
+* harden workflows, add opt-in include_iac gate, and protect default branch ([#39](https://github.com/kaiverse-io/chassis/issues/39)) ([0843f52](https://github.com/kaiverse-io/chassis/commit/0843f52c554079edecf62e910239e8abb98cbb60))
+
 ## [0.19.0](https://github.com/kaiverse-io/chassis/compare/v0.18.0...v0.19.0) (2026-12-01)
 
 
