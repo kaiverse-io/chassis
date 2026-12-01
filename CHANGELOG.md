@@ -9,6 +9,18 @@ changed, tersely. Anything longer is in git history or an ADR.
 
 ---
 
+## [0.19.0](https://github.com/kaiverse-io/chassis/compare/v0.18.0...v0.19.0) (2026-12-01)
+
+
+### Features
+
+* fast targeted tests, cgroup/tmp hygiene, and Layer 1 runtime image ([#36](https://github.com/kaiverse-io/chassis/issues/36)) ([babdb9d](https://github.com/kaiverse-io/chassis/commit/babdb9d17e4b2ab442ada1f4e410a173975669d3))
+
+
+### Bug Fixes
+
+* ignore *.example.json in adlc-gate evals check ([#31](https://github.com/kaiverse-io/chassis/issues/31)) ([4847c9b](https://github.com/kaiverse-io/chassis/commit/4847c9b6a1de85330467870ba2a2188e857e686e))
+
 ## [0.18.0](https://github.com/kaiverse-io/chassis/compare/v0.17.0...v0.18.0) (2026-11-30)
 
 
