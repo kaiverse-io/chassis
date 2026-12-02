@@ -98,6 +98,25 @@ Anupalabdhi gives the rule for pruning: **"never used" is a valid conclusion onl
 instrument could have observed use.** No run log means no right to conclude non-use. This is why
 the run log comes before the prune step.
 
+**Pruning triggers, each paired with the instrument that makes it valid.** A trigger fires only if
+the instrument could have observed the thing; otherwise the answer is "not measured".
+
+| Trigger | Instrument that must exist | Without it |
+|---|---|---|
+| No recorded runs (`recorded_runs == 0`) | `.agents/memory/skill-runs.jsonl` | Cannot conclude non-use. |
+| `lift <= 0` against baseline | A non-example fixture in `evals/dev/golden/` (`just eval-gate`) | Cannot conclude no value; the skill is *unmeasured*. |
+| Any case regresses with the skill | Same fixture, `k >= 3` trials per arm | Cannot conclude harm. |
+| Rising rework while a skill's use rises | `delivery.git.rework_proxy` plus the run log | **A hint for a human, never a trigger.** Logs are correlational: rework can rise for reasons unrelated to the skill. Only the ablation above can attribute an effect. |
+
+`/dev-coach` reports these as `prune_signals` per skill. A signal opens a proposal to mark the
+skill `dormant` or `retired` (the human decides, per the protocol in section 10); it never edits.
+A skill with `lift == 0` passes the gate but is flagged: no measured benefit still costs context on
+every session. The delivery signals (PR batch size, a file-level 14-day rework proxy, review
+rounds and edit tax, cost per merged PR) are context for the same decision, not a verdict.
+The study behind watching them is narrow: METR's 2025 trial found experienced open-source
+developers 19% slower with AI tools while believing they were about 20% faster (16 developers,
+early-2025 tools), so perceived speed is not evidence.
+
 Rules:
 - A change to a steering file cites at least one claim of rank 1 or 2.
 - Rank 3 and 4 material is labelled as such wherever it is repeated.

@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# chassis#46: collect_signals.py reports delivery signals (PR batch size, 14-day rework proxy,
+# review rounds/edit tax, cost per merged PR) and per-skill prune signals, and degrades to a
+# stated reason — never a guess — when an instrument (gh, codeburn, evals) is missing.
+set -euo pipefail
+tmpdir="$1"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cp -a "$tmpdir/." "$work/"
+cd "$work"
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e.com
+git config commit.gpgsign false
+# Scratch copy has no commit hooks installed (only pre-push), so plain commits are enough.
+git add -A && git commit -q -m "chore: baseline" || true
+printf 'a\nb\nc\n' > one.txt && git add one.txt && git commit -q -m "feat: add one"
+printf 'a\nb\nc\nd\n' > one.txt && git add one.txt && git commit -q -m "fix: touch one again"
+
+# Hide gh and codeburn so the "instrument missing" path is what is asserted.
+out=$(PATH="$(dirname "$(command -v python3)"):$(dirname "$(command -v git)")" python3 .agents/skills/dev-coach/scripts/collect_signals.py)
+python3 - "$out" <<'PY'
+import json, sys
+d = json.loads(sys.argv[1])["delivery"]
+git = d["git"]
+assert git["available"] and git["merged_commits"] >= 2, git
+assert git["batch_size"]["count"] >= 2 and "p90_lines" in git["batch_size"], git
+assert git["rework_proxy"]["lines_in_files_retouched_within_14d"] >= 1, git["rework_proxy"]
+assert d["review"]["available"] is False and d["review"]["reason"], d["review"]
+cost = d["cost"]
+assert cost["cost_per_merged_pr"] is None and cost["reason"], cost
+PY
+python3 - "$out" <<'PY'
+import json, sys
+skills = json.loads(sys.argv[1])["skills"]["skills"]
+assert all("ablation" in s and "prune_signals" in s for s in skills)
+assert all(s["ablation"] is None for s in skills), "no fixture => unmeasured, not 'no value'"
+PY
+
+# A fixture with lift <= 0 for a real skill surfaces as a prune signal (and only then).
+cat > evals/dev/golden/arch-review.json <<'JSON'
+{"skill":"arch-review","k":1,"cases":[{"id":"c1","baseline":{"trials":[true]},"with_skill":{"trials":[true]}}]}
+JSON
+out=$(python3 .agents/skills/dev-coach/scripts/collect_signals.py)
+python3 - "$out" <<'PY'
+import json, sys
+s = {x["name"]: x for x in json.loads(sys.argv[1])["skills"]["skills"]}
+assert s["arch-review"]["ablation"]["lift"] == 0, s["arch-review"]
+assert "lift_le_zero" in s["arch-review"]["prune_signals"], s["arch-review"]
+assert s["dev-coach"]["prune_signals"] == [], s["dev-coach"]
+PY
+echo "ok: delivery signals and prune signals reported"
