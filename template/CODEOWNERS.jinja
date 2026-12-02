@@ -25,3 +25,10 @@ scripts/check-no-push-main.sh  @{{ github_owner }}
 # Skills are steering files too: an agent that can rewrite its own skills unreviewed can change
 # what it does. .agents/memory/ is deliberately not listed; agents write there routinely.
 .agents/skills/           @{{ github_owner }}
+{%- if has_runtime_agent %}
+# Runtime-agent definition and its limits: operator-only. An agent that can edit these can lift
+# its own caps, rewrite its instructions or re-trust a poisoned tool.
+prompts/                  @{{ github_owner }}
+src/{{ python_package_name }}/agent_contract/  @{{ github_owner }}
+evals/runtime/            @{{ github_owner }}
+{%- endif %}

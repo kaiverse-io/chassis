@@ -73,6 +73,11 @@ enable_release_automation:
   help: "Add automated release-PR + tagging via release-please? Opt-in — once enabled, merges to main accumulate into an auto-maintained release PR; merging *that* PR bumps pyproject.toml's version, updates CHANGELOG.md, and pushes a git tag + GitHub Release automatically. Off by default: not every stamped project wants versioned releases (e.g. an internal app, or one with an existing release process)."
   default: false
 
+has_runtime_agent:
+  type: bool
+  help: "Does this project ship a runtime agent (an LLM loop that calls tools for its users, not just a coding agent working on the repo)? Adds src/<pkg>/agent_contract/ (turn/token/reasoning/cost caps, operator-only agent definition, scrubbed subprocess env, MCP tool pinning, OTel GenAI attributes), evals/runtime/ (pass^k gate, trace-to-eval loop, red-team slot) and a contract doc. Off by default: a plain library carries none of it."
+  default: false
+
 author_name:
   type: str
   help: "Author name"

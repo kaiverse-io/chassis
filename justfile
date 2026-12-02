@@ -154,6 +154,24 @@ accept:
         exit 1
     }
     rm -rf "$tmpdir_iac"
+    # has_runtime_agent defaults to false (runtime-agent-opt-in.sh checks that case) — the "true"
+    # case must stamp the whole contract and pass the full `just ci` (incl. ci-arch + strict mypy).
+    tmpdir_agent=$(mktemp -d)
+    copier copy . "$tmpdir_agent" --vcs-ref=HEAD --defaults --trust \
+        --data "project_name=AgentProject" \
+        --data "python_package_name=agent_project" \
+        --data "description=Runtime-agent contract stamp check" \
+        --data "author_name=Test" \
+        --data "author_email=test@example.com" \
+        --data "github_owner=kaiverse-io" \
+        --data "license=Proprietary" \
+        --data "has_runtime_agent=true" \
+        --overwrite --quiet
+    (cd "$tmpdir_agent" && just ci) || {
+        echo "FAIL: has_runtime_agent=true stamp failed just ci"
+        exit 1
+    }
+    rm -rf "$tmpdir_agent"
     echo "Running just ci in stamped project …"
     cd "$tmpdir"
     just ci

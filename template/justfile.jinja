@@ -404,6 +404,14 @@ monitor:
 eval-gate:
     python3 evals/dev/ablate_skill.py --gate
 
+{%- if has_runtime_agent %}
+
+# Runtime-agent consistency gate: mean pass^k over recorded trials in evals/runtime/golden/.
+# A documented no-op until a non-example fixture exists. Not in `ci` (needs recorded traces).
+eval-runtime:
+    python3 evals/runtime/passk_gate.py
+{%- endif %}
+
 # Run the dev-coach skill's analysis (also invokable as /dev-coach in Claude Code)
 coach:
     @echo "Run '/dev-coach' in Claude Code, or see .agents/skills/dev-coach/SKILL.md"

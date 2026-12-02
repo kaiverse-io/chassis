@@ -30,6 +30,11 @@ jobs:
         # blocks on negative lift, any regressed case, or an exceeded token/cost budget.
         run: python3 evals/dev/ablate_skill.py --gate
 
+{%- if has_runtime_agent %}
+      - name: Runtime-agent eval gate (pass^k)
+        run: python3 evals/runtime/passk_gate.py
+
+{%- endif %}
       - name: Security-review reminder
         run: |
           echo "::notice::This PR touches agent-affecting paths (prompts/, evals/, core/, .claude/, .agents/)."

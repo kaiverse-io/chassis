@@ -21,6 +21,10 @@ src/{{ python_package_name }}/   — application source (see import contracts in
 tests/                           — pytest suite; tests/boundary/ = behaviour contracts that survive a rewrite (slot)
 prompts/                         — versioned prompt artifacts (never inline — see prompts/README.md)
 evals/                           — dev-agent evals: skill ablation gate, pass^k, cost per pass (`just eval-gate`; see evals/README.md)
+{%- if has_runtime_agent %}
+src/{{ python_package_name }}/agent_contract/ — runtime-agent baseline: caps, operator-only definition, scrubbed env, MCP pins, OTel
+evals/runtime/                   — product-agent evals: pass^k gate, trace-to-eval loop, red-team slot (`just eval-runtime`)
+{%- endif %}
 docs/tutorials/                  — learning-oriented guides
 docs/how-to/                     — task-oriented recipes (review-agent-changes.md: who reviews agent PRs)
 docs/feature-map.md              — feature → entry point → code → tests; start here to find where to change
@@ -145,3 +149,11 @@ Detail: [docs/explanation/harness-and-cockpit.md](docs/explanation/harness-and-c
 - Commit to `main` without CI green.
 - `Co-authored-by` / `Co-Authored-By` trailers in commits (AI, Cursor account, or
   otherwise). Commits are authored solely as the GitHub credential owner that pushes.
+{%- if has_runtime_agent %}
+- Letting the running agent write to its own definition (`prompts/`, `CONSTITUTION.md`, the policy
+  or `agent_contract/`), or raising a `Policy` cap at runtime — the operator changes these in a
+  reviewed PR. See [the contract](docs/explanation/runtime-agent-contract.md).
+- Passing `os.environ` (or any parent environment) to an agent-driven subprocess — use
+  `agent_contract.sandbox.run_sandboxed`.
+- Connecting an MCP server whose tools are not pinned in `agent_contract/mcp_guard`.
+{%- endif %}
