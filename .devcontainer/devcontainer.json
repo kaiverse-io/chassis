@@ -11,7 +11,7 @@
     // template/.devcontainer/devcontainer.json.jinja (enable_docker_outside_of_docker)
     // for the full rationale. `moby: false` avoids a known apt-repo network failure —
     // see agent memory devcontainer-docker-outside-of-docker-moby.md.
-    "ghcr.io/devcontainers/features/docker-outside-of-docker:1": { "moby": false }
+    "ghcr.io/devcontainers/features/docker-outside-of-docker:1": { "moby": false, "dockerDashComposeVersion": "none" }
   },
 
   // Generate the shadow settings.json (mounted below) as `{}` before the container
