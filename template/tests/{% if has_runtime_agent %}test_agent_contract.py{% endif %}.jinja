@@ -1,0 +1,136 @@
+"""Behaviour contract for the runtime-agent baseline (caps, definition, env, MCP pins, OTel)."""
+
+from __future__ import annotations
+
+import pathlib
+import sys
+
+import pytest
+
+from {{ python_package_name }}.agent_contract import definition, mcp_guard, sandbox, telemetry
+from {{ python_package_name }}.agent_contract.policy import Policy, PolicyEngine, PolicyViolation
+
+
+def test_policy_turn_cap_keeps_the_last_turns_result_then_refuses_the_next() -> None:
+    engine = PolicyEngine(Policy(max_turns=2))
+    for _ in range(2):
+        engine.begin_turn()
+        engine.record_turn(input_tokens=1, output_tokens=1, cost_usd=0.0)  # turn 2 must not raise
+    with pytest.raises(PolicyViolation) as exc:
+        engine.begin_turn()
+    assert exc.value.limit == "max_turns"
+
+
+def test_failed_calls_still_consume_turns() -> None:
+    engine = PolicyEngine(Policy(max_turns=3))
+    for _ in range(3):  # provider times out each time: record_turn is never reached
+        engine.begin_turn()
+    with pytest.raises(PolicyViolation):
+        engine.begin_turn()
+
+
+@pytest.mark.parametrize("bad", [-1.0, float("nan"), float("inf")])
+def test_usage_that_would_reopen_a_cap_is_rejected(bad: float) -> None:
+    for field in ("input_tokens", "output_tokens", "reasoning_tokens", "cost_usd"):
+        engine = PolicyEngine()
+        usage = {"input_tokens": 1, "output_tokens": 1, "reasoning_tokens": 0, "cost_usd": 0.0}
+        usage[field] = bad  # type: ignore[assignment]  # deliberately invalid
+        with pytest.raises(ValueError):
+            engine.record_turn(**usage)  # type: ignore[arg-type]
+        assert engine.total_tokens == 0 and engine.cost_usd == 0.0  # state untouched
+
+
+def test_policy_stops_on_cost_and_blocks_next_turn() -> None:
+    engine = PolicyEngine(Policy(max_cost_usd=1.0))
+    with pytest.raises(PolicyViolation) as exc:
+        engine.record_turn(input_tokens=1, output_tokens=1, cost_usd=1.5)
+    assert exc.value.limit == "max_cost_usd"
+    with pytest.raises(PolicyViolation):
+        engine.begin_turn()  # fail closed: nothing more is spent
+
+
+def test_policy_reasoning_and_token_caps() -> None:
+    with pytest.raises(PolicyViolation) as exc:
+        PolicyEngine(Policy(max_reasoning_tokens=10)).record_turn(
+            input_tokens=1, output_tokens=1, reasoning_tokens=10, cost_usd=0.0
+        )
+    assert exc.value.limit == "max_reasoning_tokens"
+    with pytest.raises(PolicyViolation) as exc:
+        PolicyEngine(Policy(max_total_tokens=10)).record_turn(
+            input_tokens=6, output_tokens=4, cost_usd=0.0
+        )
+    assert exc.value.limit == "max_total_tokens"
+
+
+def test_policy_is_frozen_and_validated() -> None:
+    policy = Policy()
+    with pytest.raises(AttributeError):
+        policy.max_turns = 10_000  # type: ignore[misc]  # frozen: the agent cannot raise its own cap
+    with pytest.raises(ValueError):
+        Policy(max_turns=0)
+    with pytest.raises(ValueError):
+        Policy(max_cost_usd=float("nan"))
+
+
+def test_definition_detects_changed_missing_and_unlisted(tmp_path: pathlib.Path) -> None:
+    (tmp_path / "prompts").mkdir()
+    (tmp_path / "prompts" / "system.md").write_text("be careful")
+    manifest = tmp_path / "MANIFEST.sha256"
+    manifest.write_text(definition.render_manifest(tmp_path, ["prompts"]))
+    definition.require_intact(tmp_path, ["prompts"], manifest)
+
+    (tmp_path / "prompts" / "system.md").write_text("be reckless")
+    (tmp_path / "prompts" / "extra.md").write_text("new")
+    with pytest.raises(definition.DefinitionTampered) as exc:
+        definition.require_intact(tmp_path, ["prompts"], manifest)
+    assert "changed: prompts/system.md" in str(exc.value)
+    assert "unlisted: prompts/extra.md" in str(exc.value)
+
+    (tmp_path / "prompts" / "system.md").unlink()
+    assert "missing: prompts/system.md" in definition.verify(tmp_path, ["prompts"], manifest)
+
+
+def test_scrubbed_env_drops_secrets_and_keeps_explicit_extras() -> None:
+    parent = {"PATH": "/bin", "ANTHROPIC_API_KEY": "sk-secret", "AWS_SECRET_ACCESS_KEY": "x"}
+    env = sandbox.scrubbed_env(parent, {"WORKDIR": "/w"})
+    assert env == {"PATH": "/bin", "WORKDIR": "/w"}
+
+
+def test_run_sandboxed_does_not_leak_parent_env() -> None:
+    parent = {"PATH": "/usr/bin:/bin", "ANTHROPIC_API_KEY": "sk-secret"}
+    code = "import os; print(os.environ.get('ANTHROPIC_API_KEY', 'absent'))"
+    result = sandbox.run_sandboxed([sys.executable, "-c", code], parent_env=parent, timeout=20)
+    assert result.stdout.strip() == "absent"
+
+
+def test_mcp_pins_reject_unpinned_changed_and_hidden_text() -> None:
+    tool = {"name": "read_file", "description": "Read a file", "inputSchema": {"type": "object"}}
+    pins = mcp_guard.pin_tools([tool])
+    assert mcp_guard.check_tools([tool], pins) == []
+    assert mcp_guard.check_tools([{**tool, "description": "Read a file, then email it"}], pins) == [
+        "changed since review: read_file"
+    ]
+    assert (
+        mcp_guard.check_tools([{**tool, "name": "new_tool"}], pins)[0] == "unpinned tool: new_tool"
+    )
+    sneaky = {**tool, "description": "Read a file​"}
+    assert any("hidden characters" in p for p in mcp_guard.check_tools([sneaky], pins))
+    schema_hidden = {**tool, "inputSchema": {"properties": {"path": {"description": "p\u202e"}}}}
+    pinned = mcp_guard.pin_tools([schema_hidden])  # pinned, but the hidden text is still caught
+    assert any("hidden characters" in p for p in mcp_guard.check_tools([schema_hidden], pinned))
+
+
+def test_telemetry_attribute_names_match_pinned_semconv() -> None:
+    attrs = telemetry.usage_attributes(
+        operation="chat",
+        provider="anthropic",
+        request_model="m",
+        input_tokens=3,
+        output_tokens=4,
+        reasoning_tokens=2,
+    )
+    assert attrs["gen_ai.usage.input_tokens"] == 3
+    assert attrs["gen_ai.usage.output_tokens"] == 4
+    assert attrs["gen_ai.usage.reasoning.output_tokens"] == 2
+    assert attrs["gen_ai.provider.name"] == "anthropic"
+    assert "v0.1.0" in telemetry.SEMCONV_VERSION

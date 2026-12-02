@@ -52,6 +52,7 @@ SemVer tags + [`CHANGELOG.md`](CHANGELOG.md). Consumers resolve the **latest tag
 ## Documentation
 
 - [Design](docs/explanation/design.md) — principles, two-plane model, A/B/C/D buckets, thin-chassis discipline
+- [Meta-KPIs](docs/explanation/meta-kpis.md) — how chassis measures itself
 - [AI-usage cockpit](docs/explanation/ai-usage-cockpit.md)
 - [Devcontainer persistence](docs/explanation/devcontainer-persistence.md)
 - [ADR log](docs/decisions/adrs/)

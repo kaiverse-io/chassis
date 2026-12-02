@@ -16,10 +16,15 @@ last_reviewed: <!-- update when reviewing -->
 ```
 ARCHITECTURE.md                  — component docs; just ci-arch enforces coverage (see below)
 CONSTITUTION.md                  — non-negotiable operating invariants (CODEOWNERS-protected)
+OUTCOMES.md                      — what success means: North Star, KPIs, guardrail counter-metrics (source of truth for `just verify`)
 src/{{ python_package_name }}/   — application source (see import contracts in .importlinter)
 tests/                           — pytest suite; tests/boundary/ = behaviour contracts that survive a rewrite (slot)
 prompts/                         — versioned prompt artifacts (never inline — see prompts/README.md)
-evals/                           — eval harness slot (wired-but-waiting; see evals/README.md)
+evals/                           — dev-agent evals: skill ablation gate, pass^k, cost per pass (`just eval-gate`; see evals/README.md)
+{%- if has_runtime_agent %}
+src/{{ python_package_name }}/agent_contract/ — runtime-agent baseline: caps, operator-only definition, scrubbed env, MCP pins, OTel
+evals/runtime/                   — product-agent evals: pass^k gate, trace-to-eval loop, red-team slot (`just eval-runtime`)
+{%- endif %}
 docs/tutorials/                  — learning-oriented guides
 docs/how-to/                     — task-oriented recipes (review-agent-changes.md: who reviews agent PRs)
 docs/feature-map.md              — feature → entry point → code → tests; start here to find where to change
@@ -50,7 +55,8 @@ docs/decisions/adrs/             — MADR decision records
   enforces `--cov-fail-under`), docs links, architecture coverage. Don't invent a second linter
   run; fix what `just ci` reports.
 - `just verify` before saying a task is done. It starts as `just ci`; the project extends it with
-  what "ran it like a user" means here.
+  what "ran it like a user" means here, as defined in [OUTCOMES.md](OUTCOMES.md) (KPIs and
+  guardrail counter-metrics); fill its slots on day 0.
 - `just clean` to clear `.pytest_cache`, `.ruff_cache`, `.mypy_cache`, `.coverage*`, and build
   artifacts. In containers, `/tmp` is often RAM-backed `tmpfs`: keep large scratch files out of
   `/tmp` (or delete them in test/module teardown); `tmp_path_retention_policy = "failed"` keeps
@@ -143,3 +149,11 @@ Detail: [docs/explanation/harness-and-cockpit.md](docs/explanation/harness-and-c
 - Commit to `main` without CI green.
 - `Co-authored-by` / `Co-Authored-By` trailers in commits (AI, Cursor account, or
   otherwise). Commits are authored solely as the GitHub credential owner that pushes.
+{%- if has_runtime_agent %}
+- Letting the running agent write to its own definition (`prompts/`, `CONSTITUTION.md`, the policy
+  or `agent_contract/`), or raising a `Policy` cap at runtime — the operator changes these in a
+  reviewed PR. See [the contract](docs/explanation/runtime-agent-contract.md).
+- Passing `os.environ` (or any parent environment) to an agent-driven subprocess — use
+  `agent_contract.sandbox.run_sandboxed`.
+- Connecting an MCP server whose tools are not pinned in `agent_contract/mcp_guard`.
+{%- endif %}

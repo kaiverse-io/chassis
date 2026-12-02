@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Runtime-agent consistency gate: mean pass^k over recorded trials must meet a threshold.
+
+Reads ``evals/runtime/golden/*.json`` (files named ``*.example.json`` are ignored)::
+
+    {"k": 3, "min_pass_hat_k": 0.8,
+     "cases": [{"id": "refund-001", "trials": [true, true, false],
+                "tokens": [4200, 4100, 4300], "cost_usd": [0.04, 0.04, 0.05]}]}
+
+Trials are *recorded* runs of the real agent (from traces, see README.md), not hand-written.
+Exit 1 when mean pass^k is below ``min_pass_hat_k``. No-op with a notice when there are no fixtures.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import pathlib
+import sys
+
+_spec = importlib.util.spec_from_file_location(
+    "evals_metrics", pathlib.Path(__file__).resolve().parents[1] / "metrics.py"
+)
+if _spec is None or _spec.loader is None:
+    raise ImportError("cannot load evals/metrics.py")
+metrics = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(metrics)
+
+
+def evaluate(path: pathlib.Path) -> dict:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    cases, k = data.get("cases"), int(data.get("k", 1))
+    if not isinstance(cases, list) or not cases:
+        raise ValueError(f"{path.name}: 'cases' must be a non-empty list")
+    floor = data.get("min_pass_hat_k")
+    if isinstance(floor, bool) or not isinstance(floor, int | float) or not 0 < floor <= 1:
+        raise ValueError(f"{path.name}: 'min_pass_hat_k' is required and must be in (0, 1]")
+    hat, at, passes, tokens, cost = [], [], 0, 0.0, 0.0
+    have_tokens = have_cost = True
+    for case in cases:
+        arm = metrics.read_arm(case, f"{path.name} case {case.get('id')}")
+        trials = arm["trials"]
+        n, c = len(trials), sum(trials)
+        if n < k:
+            raise ValueError(f"{path.name} case {case.get('id')} has {n} trials but k={k}")
+        hat.append(metrics.pass_hat_k(n, c, k))
+        at.append(metrics.pass_at_k(n, c, k))
+        passes += c
+        have_tokens = have_tokens and arm["tokens"] is not None
+        have_cost = have_cost and arm["cost_usd"] is not None
+        tokens += sum(arm["tokens"] or [])
+        cost += sum(arm["cost_usd"] or [])
+    mean_hat = sum(hat) / len(hat)
+    return {
+        "file": path.name,
+        "k": k,
+        "cases": len(cases),
+        f"pass^{k}": round(mean_hat, 3),
+        f"pass@{k}": round(sum(at) / len(at), 3),
+        "tokens_per_pass": metrics.per_passing(tokens, passes) if have_tokens else None,
+        "cost_usd_per_pass": metrics.per_passing(cost, passes) if have_cost else None,
+        "min_pass_hat_k": floor,
+        "ok": mean_hat >= floor,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--dir", default="evals/runtime/golden", type=pathlib.Path)
+    args = parser.parse_args(argv)
+    files = sorted(p for p in args.dir.glob("*.json") if not p.name.endswith(".example.json"))
+    if not files:
+        print(f"::notice::no runtime fixtures in {args.dir}: no-op")
+        return 0
+    results = [evaluate(p) for p in files]
+    json.dump(results, sys.stdout, indent=2)
+    sys.stdout.write("\n")
+    bad = [r for r in results if not r["ok"]]
+    for r in bad:
+        print(f"::error::{r['file']}: pass^{r['k']} below {r['min_pass_hat_k']}", file=sys.stderr)
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
