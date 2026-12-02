@@ -26,8 +26,8 @@ with-skill arm exceeds its budget. See `golden/skill-ablation.example.json`.
   the outcomes. A hand-written pass/fail value proves nothing. Chassis ships no real fixtures
   because they are project-specific.
 - **`lift == 0` passes but is flagged `prune_candidate`:** a skill with no measured benefit costs
-  context on every session. See the pruning triggers in
-  [skill lifecycle principles](../docs/explanation/skill-lifecycle-principles.md).
+  context on every session. `/dev-coach` reports it with the other pruning signals (chassis's
+  `docs/explanation/skill-lifecycle-principles.md` explains each trigger and its instrument).
 - **Use `k >= 3` where a trial is non-deterministic.** `pass@k` says the agent *can* do it;
   `pass^k` says it *reliably* does. Gate on `pass^k` for anything a user depends on.
 - **Cost per passing trial** counts every trial's tokens, failures included, so a skill that wins by
