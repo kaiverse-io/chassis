@@ -6,8 +6,14 @@ tmpdir="$1"
 
 f="$tmpdir/OUTCOMES.md"
 test -f "$f" || { echo "FAIL: OUTCOMES.md not stamped"; exit 1; }
-for heading in "Working backwards" "North Star" "KPIs" "Guardrail counter-metrics" "Sunset and prune triggers"; do
+for heading in "Working backwards" "ICP & personas" "North Star" "KPIs" "Guardrail counter-metrics" "Discovery & assumption log" "Sunset and prune triggers"; do
   grep -q "^## $heading" "$f" || { echo "FAIL: OUTCOMES.md missing '## $heading'"; exit 1; }
+done
+grep -q '| KPI | Persona |' "$f" || { echo "FAIL: OUTCOMES.md KPI table missing Persona column"; exit 1; }
+grep -q 'docs/explanation/customers.md' "$f" || { echo "FAIL: OUTCOMES.md does not link to docs/explanation/customers.md"; exit 1; }
+test -f "$tmpdir/docs/explanation/customers.md" || { echo "FAIL: docs/explanation/customers.md not stamped"; exit 1; }
+for heading in "Ideal Customer Profile (ICP)" "Personas" "Discovery & Assumption Log" "Evolution Log"; do
+  grep -q "^## $heading" "$tmpdir/docs/explanation/customers.md" || { echo "FAIL: customers.md missing '## $heading'"; exit 1; }
 done
 grep -q 'OUTCOMES.md' "$tmpdir/AGENTS.md" || { echo "FAIL: AGENTS.md does not reference OUTCOMES.md"; exit 1; }
 grep -q 'OUTCOMES.md' "$tmpdir/justfile" || { echo "FAIL: justfile verify recipe does not reference OUTCOMES.md"; exit 1; }
