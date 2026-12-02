@@ -9,6 +9,20 @@ changed, tersely. Anything longer is in git history or an ADR.
 
 ---
 
+## [0.21.0](https://github.com/kaiverse-io/chassis/compare/v0.20.0...v0.21.0) (2026-12-02)
+
+
+### Features
+
+* add active OUTCOMES.md ratchet and Intentional Non-Goals slot ([#53](https://github.com/kaiverse-io/chassis/issues/53)) ([6d97950](https://github.com/kaiverse-io/chassis/commit/6d9795033136b5b64dfbcc3a715fb0c6a3a71ab9))
+* chassis customers/ICP model ([#49](https://github.com/kaiverse-io/chassis/issues/49), [#50](https://github.com/kaiverse-io/chassis/issues/50)) and opt-in docs-drafter skill ([#51](https://github.com/kaiverse-io/chassis/issues/51)) ([#52](https://github.com/kaiverse-io/chassis/issues/52)) ([ed67285](https://github.com/kaiverse-io/chassis/commit/ed672857a025bc8e7886d7780fd2e2ae889c9287))
+* outcomes contract, state-machine skill, eval split, delivery signals, runtime-agent contract ([#48](https://github.com/kaiverse-io/chassis/issues/48)) ([120ad9a](https://github.com/kaiverse-io/chassis/commit/120ad9a415f114435f1521dc12c0e5697330d676))
+
+
+### Bug Fixes
+
+* **devcontainer:** set dockerDashComposeVersion=none to avoid broken compose 5.8.1 checksum ([#41](https://github.com/kaiverse-io/chassis/issues/41)) ([1895460](https://github.com/kaiverse-io/chassis/commit/1895460bd2bf753b798550723d933e56c6c674f6))
+
 ## [0.20.0](https://github.com/kaiverse-io/chassis/compare/v0.19.0...v0.20.0) (2026-12-01)
 
 
