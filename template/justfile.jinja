@@ -399,6 +399,11 @@ monitor:
     @command -v abtop >/dev/null || (echo "install abtop first: cargo install abtop" && exit 1)
     abtop
 
+# Dev-agent skill ablation gate: lift >= 0, no regressed case, within budget (bucket D; not in `ci`).
+# A documented no-op until evals/dev/golden/ has a non-example fixture. See evals/README.md.
+eval-gate:
+    python3 evals/dev/ablate_skill.py --gate
+
 # Run the dev-coach skill's analysis (also invokable as /dev-coach in Claude Code)
 coach:
     @echo "Run '/dev-coach' in Claude Code, or see .agents/skills/dev-coach/SKILL.md"

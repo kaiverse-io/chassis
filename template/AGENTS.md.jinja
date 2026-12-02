@@ -20,7 +20,7 @@ OUTCOMES.md                      — what success means: North Star, KPIs, guard
 src/{{ python_package_name }}/   — application source (see import contracts in .importlinter)
 tests/                           — pytest suite; tests/boundary/ = behaviour contracts that survive a rewrite (slot)
 prompts/                         — versioned prompt artifacts (never inline — see prompts/README.md)
-evals/                           — eval harness slot (wired-but-waiting; see evals/README.md)
+evals/                           — dev-agent evals: skill ablation gate, pass^k, cost per pass (`just eval-gate`; see evals/README.md)
 docs/tutorials/                  — learning-oriented guides
 docs/how-to/                     — task-oriented recipes (review-agent-changes.md: who reviews agent PRs)
 docs/feature-map.md              — feature → entry point → code → tests; start here to find where to change
