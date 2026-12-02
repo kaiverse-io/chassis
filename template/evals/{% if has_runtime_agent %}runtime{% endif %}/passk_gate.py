@@ -30,26 +30,36 @@ _spec.loader.exec_module(metrics)
 
 def evaluate(path: pathlib.Path) -> dict:
     data = json.loads(path.read_text(encoding="utf-8"))
-    cases, k = data["cases"], int(data.get("k", 1))
+    cases, k = data.get("cases"), int(data.get("k", 1))
+    if not isinstance(cases, list) or not cases:
+        raise ValueError(f"{path.name}: 'cases' must be a non-empty list")
+    floor = data.get("min_pass_hat_k")
+    if isinstance(floor, bool) or not isinstance(floor, int | float) or not 0 < floor <= 1:
+        raise ValueError(f"{path.name}: 'min_pass_hat_k' is required and must be in (0, 1]")
     hat, at, passes, tokens, cost = [], [], 0, 0.0, 0.0
+    have_tokens = have_cost = True
     for case in cases:
-        trials = [bool(t) for t in case["trials"]]
+        arm = metrics.read_arm(case, f"{path.name} case {case.get('id')}")
+        trials = arm["trials"]
         n, c = len(trials), sum(trials)
+        if n < k:
+            raise ValueError(f"{path.name} case {case.get('id')} has {n} trials but k={k}")
         hat.append(metrics.pass_hat_k(n, c, k))
         at.append(metrics.pass_at_k(n, c, k))
         passes += c
-        tokens += sum(case.get("tokens", []))
-        cost += sum(case.get("cost_usd", []))
+        have_tokens = have_tokens and arm["tokens"] is not None
+        have_cost = have_cost and arm["cost_usd"] is not None
+        tokens += sum(arm["tokens"] or [])
+        cost += sum(arm["cost_usd"] or [])
     mean_hat = sum(hat) / len(hat)
-    floor = float(data.get("min_pass_hat_k", 0.0))
     return {
         "file": path.name,
         "k": k,
         "cases": len(cases),
         f"pass^{k}": round(mean_hat, 3),
         f"pass@{k}": round(sum(at) / len(at), 3),
-        "tokens_per_pass": metrics.per_passing(tokens, passes) if tokens else None,
-        "cost_usd_per_pass": metrics.per_passing(cost, passes) if cost else None,
+        "tokens_per_pass": metrics.per_passing(tokens, passes) if have_tokens else None,
+        "cost_usd_per_pass": metrics.per_passing(cost, passes) if have_cost else None,
         "min_pass_hat_k": floor,
         "ok": mean_hat >= floor,
     }

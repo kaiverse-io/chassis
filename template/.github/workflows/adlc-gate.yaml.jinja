@@ -10,6 +10,10 @@ on:
       - "prompts/**"
       - "evals/**"
       - "src/{{ python_package_name }}/core/**"
+{%- if has_runtime_agent %}
+      - "src/{{ python_package_name }}/agent_contract/**"
+      - "CONSTITUTION.md"
+{%- endif %}
       - "infra/**"
       - "Dockerfile"
       - ".claude/**"

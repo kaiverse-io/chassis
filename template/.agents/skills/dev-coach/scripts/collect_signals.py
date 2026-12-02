@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -19,6 +20,7 @@ import subprocess
 import sys
 
 WINDOW_DAYS = 30  # delivery window
+PR_LIMIT = 30  # 50 exceeds GitHub's GraphQL 500k-node cap once commits and reviews are requested
 REWORK_DAYS = 14  # a re-touch of a file within this many days counts as rework
 BATCH_LIMIT = 400  # changed lines per PR above which a PR is "large" (review-quality convention)
 NOISE_FILES = ("uv.lock", "package-lock.json", "CHANGELOG.md")
@@ -161,7 +163,11 @@ def collect_skills() -> dict:
                     for s, hit in (
                         ("no_recorded_runs", run_log_present and not run_counts.get(d.name, 0)),
                         ("lift_le_zero", d.name in ablation and ablation[d.name]["lift"] <= 0),
-                        ("regressed_cases", bool(ablation.get(d.name, {}).get("regressions"))),
+                        (
+                            "regressed_cases",
+                            bool(ablation.get(d.name, {}).get("regressions"))
+                            and ablation[d.name]["k"] >= 3,  # fewer trials cannot show harm
+                        ),
                     )
                     if hit
                 ],
@@ -173,6 +179,13 @@ def collect_skills() -> dict:
 def _pct(values: list[int], q: float) -> int:
     ordered = sorted(values)
     return ordered[min(len(ordered) - 1, int(q * len(ordered)))]
+
+
+def _default_ref() -> str:
+    """origin's default branch when known, else HEAD: delivery means what reached the default
+    branch, not unmerged topic commits."""
+    rc, out = _run(["git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
+    return out if rc == 0 and out else "HEAD"
 
 
 def _batch_stats(sizes: list[int]) -> dict:
@@ -191,12 +204,20 @@ def _rework_lines() -> tuple[int, int]:
     """(lines changed in the window, of which in files already changed within REWORK_DAYS)."""
     lookback = f"{WINDOW_DAYS + REWORK_DAYS} days ago"
     rc, out = _run(
-        ["git", "log", f"--since={lookback}", "--numstat", "--no-merges", "--format=@%ct"],
+        [
+            "git",
+            "log",
+            _default_ref(),
+            f"--since={lookback}",
+            "--numstat",
+            "--no-merges",
+            "--format=%x01%ct",
+        ],
         timeout=30,
     )
     window_start = datetime.datetime.now().timestamp() - WINDOW_DAYS * 86400
     touches: dict[str, list[tuple[int, int]]] = {}
-    for block in out.split("@")[1:]:
+    for block in out.split("\x01")[1:]:
         lines = block.strip().splitlines()
         if not lines or not lines[0].isdigit():
             continue
@@ -226,13 +247,21 @@ def collect_git_delivery() -> dict:
     lines that land in a file already changed within REWORK_DAYS."""
     since = f"{WINDOW_DAYS} days ago"
     rc, out = _run(
-        ["git", "log", "--first-parent", f"--since={since}", "--shortstat", "--format=@%H"],
+        [
+            "git",
+            "log",
+            _default_ref(),
+            "--first-parent",
+            f"--since={since}",
+            "--shortstat",
+            "--format=%x01%H",
+        ],
         timeout=30,
     )
     if rc != 0:
         return {"available": False, "reason": "not a git repository or no history"}
     sizes: list[int] = []
-    for block in out.split("@")[1:]:
+    for block in out.split("\x01")[1:]:
         nums = [int(n) for n in re.findall(r"(\d+) (?:insertion|deletion)", block)]
         if nums:
             sizes.append(sum(nums))
@@ -262,8 +291,10 @@ def collect_review_signals() -> dict:
     if not shutil.which("gh"):
         return {"available": False, "reason": "gh CLI not installed"}
     fields = "number,mergedAt,additions,deletions,reviews,commits,body"
+    since = (datetime.date.today() - datetime.timedelta(days=WINDOW_DAYS)).isoformat()
     # --limit 50 exceeds GitHub's GraphQL 500k-node cap once commits and reviews are requested.
-    cmd = ["gh", "pr", "list", "--state", "merged", "--limit", "30", "--json", fields]
+    cmd = ["gh", "pr", "list", "--state", "merged", "--search", f"merged:>={since}"]
+    cmd += ["--limit", str(PR_LIMIT), "--json", fields]
     rc, out = _run(cmd, timeout=60)
     if rc != 0 or not out:
         return {"available": False, "reason": "gh pr list failed (no remote, or not authenticated)"}
@@ -276,7 +307,12 @@ def collect_review_signals() -> dict:
     for pr in prs:
         if not pr.get("mergedAt") or _parse_ts(pr["mergedAt"]) < cutoff:
             continue
-        reviews = [r for r in pr.get("reviews", []) if r.get("submittedAt")]
+        reviews = [
+            r
+            for r in pr.get("reviews", [])
+            if r.get("submittedAt")
+            and not (r.get("author") or {}).get("login", "").endswith("[bot]")
+        ]
         first = min((_parse_ts(r["submittedAt"]) for r in reviews), default=None)
         after = (
             sum(1 for c in pr.get("commits", []) if first and _parse_ts(c["committedDate"]) > first)
@@ -306,28 +342,40 @@ def collect_review_signals() -> dict:
     return {
         "available": True,
         "merged_prs": len(groups["agent"]) + len(groups["human"]),
+        "capped": len(prs) >= PR_LIMIT,  # True: more merged PRs exist than were read
+        "reviews_counted": "human reviews only (logins ending [bot] are excluded)",
         "agent": summary(groups["agent"]),
         "human": summary(groups["human"]),
     }
 
 
-def collect_cost_per_merged(cost_report: object, merged: int | None) -> dict:
-    """Spend per *merged* PR (not per attempt): codeburn's `.overview.cost` over the window
-    divided by merged PRs. Null, with the reason, when either side is unmeasured."""
+def collect_cost_per_merged(cost_report: object, review: dict) -> dict:
+    """Spend per *merged* PR (not per attempt). codeburn documents no per-project filter, so its
+    `.overview.cost` is machine-wide (every project it sees) and is NOT divided by this repo's
+    PRs: that would overstate cost per PR. It is reported as `machine_wide_cost` for a human to
+    apportion; `cost_per_merged_pr` is filled only if codeburn is scoped to this repo."""
     cost = None
     if isinstance(cost_report, dict):
         value = (cost_report.get("overview") or {}).get("cost")
-        cost = float(value) if isinstance(value, (int, float)) else None
+        cost = float(value) if isinstance(value, int | float) else None
+    scoped = os.environ.get("CODEBURN_SCOPED_TO_REPO") == "1"
+    merged = (
+        review.get("merged_prs") if review.get("available") and not review.get("capped") else None
+    )
+    out: dict = {"machine_wide_cost": cost, "window_days": WINDOW_DAYS, "cost_per_merged_pr": None}
     if cost is None:
-        return {"cost_per_merged_pr": None, "reason": "codeburn missing or no .overview.cost"}
-    if not merged:
-        return {"cost_per_merged_pr": None, "reason": "no merged PRs in window", "cost": cost}
-    return {
-        "cost_per_merged_pr": round(cost / merged, 2),
-        "cost": cost,
-        "merged": merged,
-        "window_days": WINDOW_DAYS,
-    }
+        out["reason"] = "codeburn missing or no .overview.cost"
+    elif not scoped:
+        out["reason"] = (
+            "codeburn cost is not scoped to this repo (set CODEBURN_SCOPED_TO_REPO=1 if it is)"
+        )
+    elif not merged:
+        out["reason"] = (
+            "no complete merged-PR count (gh missing, no PRs, or the PR list was capped)"
+        )
+    else:
+        out.update(cost_per_merged_pr=round(cost / merged, 2), merged=merged)
+    return out
 
 
 def collect_ablation() -> dict[str, dict]:
@@ -342,7 +390,7 @@ def collect_ablation() -> dict[str, dict]:
     except ValueError:
         return {}
     return {
-        r["skill"]: {"lift": r["lift"], "regressions": r["regressions"]}
+        r["skill"]: {"lift": r["lift"], "regressions": r["regressions"], "k": r.get("k", 1)}
         for r in results
         if isinstance(r, dict) and "skill" in r and "lift" in r
     }
@@ -352,15 +400,12 @@ def main() -> int:
     cost_report = collect_codeburn()
     git_delivery = collect_git_delivery()
     review = collect_review_signals()
-    merged = (
-        review.get("merged_prs") if review.get("available") else git_delivery.get("merged_commits")
-    )
     payload = {
         "codeburn": cost_report,
         "delivery": {
             "git": git_delivery,
             "review": review,
-            "cost": collect_cost_per_merged(cost_report, merged),
+            "cost": collect_cost_per_merged(cost_report, review),
         },
         "memory": collect_memory(),
         "ctx_corrections": collect_ctx(),

@@ -52,7 +52,8 @@ skills — then asks before writing anything. It never edits silently.
 3b. **Delivery signals (context, not verdict).** Report `delivery.git` (batch size per merged
    commit, file-level 14-day rework proxy), `delivery.review` (per merged PR: review rounds,
    commits after first review, agent vs human; needs `gh`) and `delivery.cost`
-   (`cost_per_merged_pr`, needs codeburn). Each says why it is `null` when its instrument is
+   (`machine_wide_cost`; `cost_per_merged_pr` stays `null` unless codeburn is scoped to this repo,
+   because codeburn documents no per-project filter). Each says why it is `null` when its instrument is
    missing; do not estimate around that. Flag large-batch PRs (`over_limit`) and a rising rework
    ratio as friction for step 2.
 

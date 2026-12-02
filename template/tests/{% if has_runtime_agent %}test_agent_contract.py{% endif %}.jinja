@@ -11,14 +11,33 @@ from {{ python_package_name }}.agent_contract import definition, mcp_guard, sand
 from {{ python_package_name }}.agent_contract.policy import Policy, PolicyEngine, PolicyViolation
 
 
-def test_policy_stops_on_turn_cap() -> None:
+def test_policy_turn_cap_keeps_the_last_turns_result_then_refuses_the_next() -> None:
     engine = PolicyEngine(Policy(max_turns=2))
-    engine.begin_turn()
-    engine.record_turn(input_tokens=1, output_tokens=1, cost_usd=0.0)
-    engine.begin_turn()
+    for _ in range(2):
+        engine.begin_turn()
+        engine.record_turn(input_tokens=1, output_tokens=1, cost_usd=0.0)  # turn 2 must not raise
     with pytest.raises(PolicyViolation) as exc:
-        engine.record_turn(input_tokens=1, output_tokens=1, cost_usd=0.0)  # reaches the cap
+        engine.begin_turn()
     assert exc.value.limit == "max_turns"
+
+
+def test_failed_calls_still_consume_turns() -> None:
+    engine = PolicyEngine(Policy(max_turns=3))
+    for _ in range(3):  # provider times out each time: record_turn is never reached
+        engine.begin_turn()
+    with pytest.raises(PolicyViolation):
+        engine.begin_turn()
+
+
+@pytest.mark.parametrize("bad", [-1.0, float("nan"), float("inf")])
+def test_usage_that_would_reopen_a_cap_is_rejected(bad: float) -> None:
+    for field in ("input_tokens", "output_tokens", "reasoning_tokens", "cost_usd"):
+        engine = PolicyEngine()
+        usage = {"input_tokens": 1, "output_tokens": 1, "reasoning_tokens": 0, "cost_usd": 0.0}
+        usage[field] = bad  # type: ignore[assignment]  # deliberately invalid
+        with pytest.raises(ValueError):
+            engine.record_turn(**usage)  # type: ignore[arg-type]
+        assert engine.total_tokens == 0 and engine.cost_usd == 0.0  # state untouched
 
 
 def test_policy_stops_on_cost_and_blocks_next_turn() -> None:
@@ -49,6 +68,8 @@ def test_policy_is_frozen_and_validated() -> None:
         policy.max_turns = 10_000  # type: ignore[misc]  # frozen: the agent cannot raise its own cap
     with pytest.raises(ValueError):
         Policy(max_turns=0)
+    with pytest.raises(ValueError):
+        Policy(max_cost_usd=float("nan"))
 
 
 def test_definition_detects_changed_missing_and_unlisted(tmp_path: pathlib.Path) -> None:
@@ -94,6 +115,9 @@ def test_mcp_pins_reject_unpinned_changed_and_hidden_text() -> None:
     )
     sneaky = {**tool, "description": "Read a file​"}
     assert any("hidden characters" in p for p in mcp_guard.check_tools([sneaky], pins))
+    schema_hidden = {**tool, "inputSchema": {"properties": {"path": {"description": "p\u202e"}}}}
+    pinned = mcp_guard.pin_tools([schema_hidden])  # pinned, but the hidden text is still caught
+    assert any("hidden characters" in p for p in mcp_guard.check_tools([schema_hidden], pinned))
 
 
 def test_telemetry_attribute_names_match_pinned_semconv() -> None:

@@ -12,7 +12,7 @@ works *on* the repo is governed separately, by `AGENTS.md`, CI and the harness c
 
 | Concern | Where | Enforced by |
 | --- | --- | --- |
-| Turn, token, reasoning and cost caps | `agent_contract/policy.py` | `PolicyEngine.begin_turn()` before and `record_turn()` after every model call; fails closed with `PolicyViolation` |
+| Turn, token, reasoning and cost caps | `agent_contract/policy.py` | `PolicyEngine.begin_turn()` before and `record_turn()` after every model call; fails closed with `PolicyViolation`; rejects NaN and negative usage |
 | Operator-only agent definition | `agent_contract/definition.py`, CODEOWNERS | A `sha256sum`-format manifest of `prompts/` and the policy; `require_intact()` at startup refuses to run on a mismatch |
 | Scrubbed subprocess environment | `agent_contract/sandbox.py` | `run_sandboxed()`: allowlisted env, no shell, mandatory timeout |
 | MCP tool-poisoning defence | `agent_contract/mcp_guard.py`, `.mcp.json` | Reviewed pins of each tool's name, description and schema; unpinned, changed or hidden-character tools are rejected |
@@ -24,11 +24,17 @@ works *on* the repo is governed separately, by `AGENTS.md`, CI and the harness c
 - **Env scrubbing is not a sandbox.** It keeps the parent's secrets out of the child process. It
   does not isolate files, network or syscalls: run agent-driven code in a container for that.
 - **Pins do not judge a tool.** They stop a reviewed tool from silently changing (a "rug pull").
-  The first review of each description and schema is a human's job.
+  The first review of each description and schema is a human's job. Call `check_tools` on every
+  connection *and* again when the server sends `notifications/tools/list_changed`; a one-time
+  check at startup misses a mid-session swap. Hidden-character scanning covers the name,
+  description and every string in the input schema.
 - **A manifest is not access control.** It detects a changed definition at startup. Also keep the
   agent's write tools away from `prompts/`, `CONSTITUTION.md` and `agent_contract/`; CODEOWNERS
   covers the review side.
-- **The caps bound spend, not correctness.** A turn already in flight can overshoot by one turn.
+- **The caps bound spend, not correctness.** A turn already in flight can overshoot a token or
+  cost cap by that one turn. `begin_turn()` counts the turn before the call, so a failed or
+  timed-out call still uses it; `record_turn()` does not raise on the turn count, so the last
+  permitted turn's result is not lost.
 - **OTel GenAI conventions are unstable.** Every `gen_ai.*` attribute is at Development stability
   upstream, so names can change. `telemetry.py` is the single place that spells them; re-read the
   upstream registry before bumping `SEMCONV_VERSION`. Dollar cost has no `gen_ai.*` attribute:
@@ -38,8 +44,9 @@ works *on* the repo is governed separately, by `AGENTS.md`, CI and the harness c
 
 1. Build `Policy(...)` from operator config, never from model output. Call `begin_turn()` /
    `record_turn()` around every model call and treat `PolicyViolation` as terminal.
-2. Generate the manifest once with `render_manifest(root, ["prompts", "CONSTITUTION.md"])`, commit
-   it, and call `require_intact(...)` before the loop starts.
+2. Generate the manifest once with `render_manifest(root, ["prompts", "CONSTITUTION.md", <your policy config>])`,
+   commit it, and call `require_intact(...)` before the loop starts. Include whatever file sets the
+   effective `Policy` values: a manifest that skips the limits protects the prompt but not the caps.
 3. Route every agent-requested subprocess through `run_sandboxed(...)`.
 4. For each MCP server, review its tools, commit `pin_tools(...)`, and call `check_tools(...)` on
    every connection.

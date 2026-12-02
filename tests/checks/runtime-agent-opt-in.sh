@@ -26,7 +26,14 @@ for p in src/runtime_agent/agent_contract/policy.py src/runtime_agent/agent_cont
 done
 grep -q 'agent_contract' CODEOWNERS || { echo "FAIL: CODEOWNERS does not cover agent_contract"; exit 1; }
 grep -q 'passk_gate.py' .github/workflows/adlc-gate.yaml || { echo "FAIL: adlc-gate does not run the pass^k gate"; exit 1; }
-python3 -c "import yaml,sys; yaml.safe_load(open('.github/workflows/adlc-gate.yaml'))" 2>/dev/null || true
+if python3 -c "import yaml" 2>/dev/null; then
+  python3 -c "import yaml; yaml.safe_load(open('.github/workflows/adlc-gate.yaml'))" \
+    || { echo "FAIL: adlc-gate.yaml is not valid YAML with the flag on"; exit 1; }
+else
+  echo "note: PyYAML unavailable, skipped adlc-gate.yaml parse"
+fi
+grep -q 'agent_contract/\*\*' .github/workflows/adlc-gate.yaml || { echo "FAIL: adlc-gate does not watch agent_contract/"; exit 1; }
+grep -q 'OUTCOMES.md' CODEOWNERS || { echo "FAIL: CODEOWNERS does not cover OUTCOMES.md"; exit 1; }
 just --show eval-runtime >/dev/null || { echo "FAIL: no eval-runtime recipe"; exit 1; }
 just eval-runtime 2>&1 | grep -q 'no-op' || { echo "FAIL: empty runtime evals are not a documented no-op"; exit 1; }
 uv run ruff check . && uv run ruff format --check . && uv run mypy src/ \

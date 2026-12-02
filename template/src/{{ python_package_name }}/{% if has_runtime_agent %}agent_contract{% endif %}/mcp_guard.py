@@ -37,6 +37,17 @@ def hidden_characters(text: str) -> list[str]:
     )
 
 
+def _strings(value: Any) -> list[str]:
+    """Every string in a nested JSON value, keys included: the model reads schema text too."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, Mapping):
+        return [s for k, v in value.items() for s in (*_strings(k), *_strings(v))]
+    if isinstance(value, list | tuple):
+        return [s for v in value for s in _strings(v)]
+    return []
+
+
 def check_tools(tools: Sequence[Mapping[str, Any]], pins: Mapping[str, str]) -> list[str]:
     """Problems with current tools versus the reviewed pins; empty means safe to use."""
     problems: list[str] = []
@@ -46,7 +57,9 @@ def check_tools(tools: Sequence[Mapping[str, Any]], pins: Mapping[str, str]) -> 
             problems.append(f"unpinned tool: {name}")
         elif tool_digest(tool) != pins[name]:
             problems.append(f"changed since review: {name}")
-        hidden = hidden_characters(f"{tool.get('name', '')}{tool.get('description', '')}")
+        hidden = hidden_characters(
+            "".join(_strings([tool.get("name"), tool.get("description"), tool.get("inputSchema")]))
+        )
         if hidden:
             problems.append(f"hidden characters in {name}: {', '.join(hidden)}")
     return problems

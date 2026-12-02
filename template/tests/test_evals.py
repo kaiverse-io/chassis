@@ -77,3 +77,55 @@ def test_gate_fails_over_budget(tmp_path: pathlib.Path) -> None:
 def test_example_fixtures_are_a_noop(tmp_path: pathlib.Path) -> None:
     (tmp_path / "x.example.json").write_text("{}")
     assert ablate.main(["--gate", "--dir", str(tmp_path)]) == 0
+
+
+def _fixture(tmp_path: pathlib.Path, cases: list, **extra: object) -> pathlib.Path:
+    (tmp_path / "s.json").write_text(json.dumps({"skill": "s", "k": 1, "cases": cases, **extra}))
+    return tmp_path
+
+
+def _case(base: dict, skill: dict) -> dict:
+    return {"id": "c", "baseline": base, "with_skill": skill}
+
+
+def test_empty_cases_are_an_error_not_a_pass(tmp_path: pathlib.Path) -> None:
+    with pytest.raises(ValueError):
+        ablate.main(["--gate", "--dir", str(_fixture(tmp_path, []))])
+
+
+def test_string_booleans_are_rejected_not_coerced(tmp_path: pathlib.Path) -> None:
+    case = _case({"trials": [True]}, {"trials": ["false"]})  # bool("false") would be True
+    with pytest.raises(ValueError):
+        ablate.main(["--gate", "--dir", str(_fixture(tmp_path, [case]))])
+
+
+def test_short_token_list_cannot_bypass_a_budget(tmp_path: pathlib.Path) -> None:
+    case = _case({"trials": [True, True]}, {"trials": [True, True], "tokens": [1]})
+    d = _fixture(tmp_path, [case], budget={"max_tokens_per_pass": 10})
+    with pytest.raises(ValueError):
+        ablate.main(["--gate", "--dir", str(d)])
+
+
+def test_budget_requires_measurements_but_accepts_zero_spend(tmp_path: pathlib.Path) -> None:
+    free = _case({"trials": [True]}, {"trials": [True], "cost_usd": [0.0]})
+    ok = _fixture(tmp_path, [free], budget={"max_cost_usd_per_pass": 1.0})
+    assert ablate.main(["--gate", "--dir", str(ok)]) == 0  # 0.0 spend is a value, not "missing"
+    unmeasured = _case({"trials": [True]}, {"trials": [True]})
+    with pytest.raises(ValueError):
+        ablate.main(
+            [
+                "--gate",
+                "--dir",
+                str(_fixture(tmp_path, [unmeasured], budget={"max_cost_usd_per_pass": 1.0})),
+            ]
+        )
+
+
+def test_legacy_golden_fixtures_fail_loudly(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    legacy = tmp_path / "evals" / "golden"
+    legacy.mkdir(parents=True)
+    (legacy / "old.json").write_text("{}")
+    monkeypatch.chdir(tmp_path)
+    assert ablate.main(["--gate", "--dir", str(tmp_path / "evals" / "dev" / "golden")]) == 1
