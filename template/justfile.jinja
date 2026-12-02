@@ -16,7 +16,8 @@ ci: ci-lint ci-test ci-docs ci-arch
 
 # Starts as exactly `just ci`; extend it with whatever "ran it like a user" means for this
 # project (start the app and hit it, a smoke run, a browser check) — never with a second set of
-# linters. AGENTS.md names this command.
+# linters. OUTCOMES.md is the source of truth for what that means: check its KPIs and
+# guardrail counter-metrics here (or under evals/). AGENTS.md names this command.
 # Run before saying a task is done: `ci`, plus this project's own end-to-end checks
 verify: ci
 
