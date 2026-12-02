@@ -27,7 +27,7 @@ PY
 (cd "$tmpdir" && just _ci-skills) || { echo "FAIL: just _ci-skills fails on the default stamp"; exit 1; }
 validate_with_pyyaml "$tmpdir" || { echo "FAIL: a default-stamp skill is not valid YAML frontmatter"; exit 1; }
 
-# ── Both opt-in skills on ────────────────────────────────────────────────────
+# ── All opt-in skills on ─────────────────────────────────────────────────────
 on=$(mktemp -d)
 bad=$(mktemp -d)
 trap 'rm -rf "$on" "$bad"' EXIT
@@ -36,8 +36,9 @@ copier copy . "$on" --vcs-ref=HEAD --defaults --trust \
   --data "description=skills frontmatter check" --data "author_name=Test" \
   --data "author_email=test@example.com" --data "github_owner=kaiverse-io" \
   --data "license=Proprietary" --data "include_ub_mode=true" --data "include_security_audit=true" \
-  --overwrite --quiet >/dev/null 2>&1 || { echo "FAIL: stamping with both skills opted in failed"; exit 1; }
-for s in arch-review dev-coach example ub-mode security-audit; do
+  --data "include_docs_drafter=true" \
+  --overwrite --quiet >/dev/null 2>&1 || { echo "FAIL: stamping with all opt-in skills failed"; exit 1; }
+for s in arch-review dev-coach example state-machine-audit ub-mode security-audit docs-drafter; do
   test -f "$on/.agents/skills/$s/SKILL.md" || { echo "FAIL: $s missing from the opted-in stamp"; exit 1; }
 done
 (cd "$on" && just _ci-skills) || { echo "FAIL: just _ci-skills fails with both skills opted in"; exit 1; }

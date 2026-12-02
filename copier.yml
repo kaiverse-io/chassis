@@ -68,6 +68,11 @@ include_security_audit:
   help: "Add Cloudflare's /security-audit skill (cloudflare/security-audit-skill, MIT, vendored verbatim at a pinned commit)? A six-phase, multi-agent audit where a second agent tries to disprove every finding before it is reported confirmed. Off by default: a full audit fans out many agents and is an on-demand review, not a gate (chassis ADR-012)."
   default: false
 
+include_docs_drafter:
+  type: bool
+  help: "Add the opt-in /docs-drafter skill for verified-facts-only FAQ and customer-wiki drafting aligned to OUTCOMES.md / customers.md personas? Off by default; keeps just accept fast and recommends external static-site generators rather than bundling one."
+  default: false
+
 enable_release_automation:
   type: bool
   help: "Add automated release-PR + tagging via release-please? Opt-in — once enabled, merges to main accumulate into an auto-maintained release PR; merging *that* PR bumps pyproject.toml's version, updates CHANGELOG.md, and pushes a git tag + GitHub Release automatically. Off by default: not every stamped project wants versioned releases (e.g. an internal app, or one with an existing release process)."

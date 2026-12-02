@@ -1,0 +1,45 @@
+---
+kind: explanation
+status: active
+owner: maintainer
+last_reviewed: 2026-12-02
+---
+
+# Chassis customers, ICP, and discovery log
+
+Chassis treats **the template itself as a product**. Its customers are the repositories stamped from it and the humans and agents operating inside them. Measuring gates without naming *who* they serve hides whether a feature removes real friction or adds tax.
+
+## Ideal Customer Profile (ICP)
+
+- **Horizon 0 (current):** Solo founders and small engineering teams maintaining multiple AI-assisted Python repositories in parallel, where coding agents ship changes fast enough that guardrails bolted on after commit 1 arrive too late.
+- **Horizon 1 (future):** External open-source adopters and multi-team maintainers who clone or adopt the template without prior context on its internal conventions.
+
+*Non-ICP (deliberately out of scope):* Zero-code static sites, non-Python monorepos needing bespoke polyglot toolchains in the core stamp, and heavy enterprise workflows that break the ~2-minute `just accept` ceiling.
+
+## Personas
+
+| Persona | Horizon | Job to be done | Primary surface | What success looks like |
+| --- | --- | --- | --- | --- |
+| **1. Human Maintainer / Builder** | H0 (now) | Run multiple fast-moving repos without hand-reconciling drift or babysitting agent PRs. | `copier copy` / `copier update`, `just accept`, `OUTCOMES.md`, PR reviews, `CODEOWNERS` | Low merge/conflict overhead per `copier update`; bugs caught in CI, not production; clear opt-in flags. |
+| **2. Interactive Dev Agent** | H0 (now) | Write, test, and land changes accurately in Claude Code, Codex CLI, Cursor, or goose without burning context. | `AGENTS.md`, `OUTCOMES.md`, skills, `just test-fast` / `just ci` | Unambiguous failure messages, lean context footprint, zero hidden rewriters, fast local checks. |
+| **3. Headless / Autonomous Worker Agent** | H0 (now) | Execute scoped engineering tasks inside CI or cloud sandboxes where no human can click interactive trust prompts. | CI workflows, `git` hooks, `just verify`, `evals/`, `agent_contract/` | 100% deterministic CI enforcement (no reliance on interactive harness trust dialogs); machine-readable pass/fail gates. |
+| **4. External OSS Adopter** | H1 (future) | Evaluate, stamp, customize, and upgrade a project safely without reading template internals. | `README.md`, Diátaxis `docs/`, release notes, SemVer tags | Working devcontainer and green first PR in one sitting; non-breaking `copier update` upgrades. |
+
+## Assumption & Discovery Log
+
+Every claim about customer behavior carries an explicit evidence tag (`observed`, `inferred`, `hypothesis`, `unknown`) so product bets are never confused with verified facts.
+
+| ID | Assumption / Claim | Persona | Evidence | Test / Signal | Status |
+| --- | --- | --- | --- | --- | --- |
+| A1 | Interactive harness configs (`.claude/`, `.codex/`, `GOOSE_MODE`) are trust-gated and can be bypassed in headless or untrusted sandboxes; CI + git hooks are the unconditional floor. | Interactive Agent, Headless Agent | `observed` | Inspecting harness docs & sandbox runs (see [design.md](design.md#harness-neutrality-whats-guaranteed-vs-whats-harness-specific)) | Confirmed — drives CI-first gate architecture |
+| A2 | Stamping a template past a ~2-minute `just accept` runtime slows iteration enough that maintainers stop running acceptance checks or bypass them. | Human Maintainer | `inferred` | `just accept` wall-clock timing; prompted making heavy checks opt-in (`include_iac`, `include_ub_mode`, `has_runtime_agent`) | Active guardrail in [meta-kpis.md](meta-kpis.md) |
+| A3 | Keeping `OUTCOMES.md` + `customers.md` slots light (< ~120 lines) causes projects to record Day-0 user hypotheses instead of shipping feature-only checklists. | Human Maintainer, Interactive Agent | `hypothesis` | Count stamped repos that fill `OUTCOMES.md` + assumption log before first feature PR | Unmeasured — track across next 3 stamped projects |
+| A4 | `copier update` produces ≤ 1 conflicting file per release when project customizations stay inside dedicated slots (`src/`, `evals/`, `docs/`, `OUTCOMES.md`). | Human Maintainer | `unknown` | Count actual conflict files and manual hunks per release rollout | Unmeasured — baseline in next release cycle |
+| A5 | Headless worker agents need explicit machine-readable runtime contracts (`has_runtime_agent`, `pass^k`, `just verify`) rather than prose checklists in `AGENTS.md`. | Headless Agent | `inferred` | Observed silent gate gaps when rules lived only as prose or dev-time coaching prompts | Implemented (`OUTCOMES.md`, `has_runtime_agent`); pending downstream rollout |
+| A6 | External adopters can go from `copier copy` to a built devcontainer and green `just ci` in ≤ 30 minutes without maintainer assistance. | External OSS Adopter | `unknown` | Clean-machine timing test on a non-maintainer environment | Unmeasured — deferred to H1 onboarding pass |
+
+## Evolution Log
+
+| Date | What changed | Evidence that drove it |
+| --- | --- | --- |
+| 2026-12-02 | Initial `customers.md` baseline: formalized the 3 H0 personas + H1 external adopter, added evidence-tagged assumption log, and mapped [meta-kpis.md](meta-kpis.md) per persona. | Multi-repo maintenance friction, headless worker emergence, and Day-0 product framing alongside `OUTCOMES.md`. |
