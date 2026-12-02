@@ -35,6 +35,7 @@ ci-lint:
     @just _ci-gate-integrity
     @just _ci-agents-size
     @just _ci-skills
+    @just _ci-outcomes
 
 ci-test:
     uv run pytest --cov={{ python_package_name }} --cov-report=term-missing --cov-fail-under={{ coverage_fail_under }} ${TEST_ARGS:-}
@@ -360,6 +361,55 @@ _ci-skills:
     else:
         print(f"{len(entries)} skills checked.")
     sys.exit(1 if errors else 0)
+
+# Two-stage ratchet for OUTCOMES.md + customers.md: day-0 `status: draft` warns/passes;
+# once promoted to `status: active`, placeholders and invalid evidence tiers fail CI.
+[private]
+_ci-outcomes:
+    #!/usr/bin/env python3
+    import pathlib, re, sys
+    outcomes = pathlib.Path("OUTCOMES.md")
+    if not outcomes.is_file():
+        sys.exit(0)
+    text = outcomes.read_text(errors="replace")
+    required = [
+        "Working backwards",
+        "ICP & personas",
+        "North Star",
+        "KPIs",
+        "Guardrail counter-metrics",
+        "Discovery & assumption log",
+        "Sunset and prune triggers",
+    ]
+    missing = [h for h in required if not re.search(rf"^## {re.escape(h)}\b", text, re.MULTILINE)]
+    if missing:
+        print(f"::error file=OUTCOMES.md::missing section(s): {', '.join(missing)}", file=sys.stderr)
+        sys.exit(1)
+    fm = re.match(r"^---\n(.*?)\n---\n", text, re.DOTALL)
+    status = "draft"
+    if fm:
+        m = re.search(r"^status:\s*(\S+)", fm.group(1), re.MULTILINE)
+        if m:
+            status = m.group(1).strip().strip('"\'').lower()
+    if status != "active":
+        print(f"OUTCOMES.md: status={status} (fill slots and set status: active to enforce)")
+        sys.exit(0)
+    errors = []
+    if "<!--" in re.sub(r"<!--\s*update when reviewing\s*-->", "", text):
+        errors.append("::error file=OUTCOMES.md::status is active but template <!-- ... --> placeholders remain")
+    valid_ev = {"observed", "inferred", "hypothesis", "unknown"}
+    sec = re.search(r"^## Discovery & assumption log\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
+    if sec:
+        for line in sec.group(1).splitlines():
+            if not line.startswith("|") or line.startswith("| Assumption") or line.startswith("| ---"):
+                continue
+            cols = [c.strip().strip("`") for c in line.strip("|").split("|")]
+            if len(cols) >= 3 and cols[2] not in valid_ev:
+                errors.append(f"::error file=OUTCOMES.md::invalid evidence tag '{cols[2]}' (expected one of {sorted(valid_ev)})")
+    if errors:
+        print("\n".join(errors), file=sys.stderr)
+        sys.exit(1)
+    print("OUTCOMES.md: active contract verified.")
 
 # The checks an agent runs locally and the checks CI runs must be the same list. Fails when
 # .github/workflows/ci.yaml runs a `just` step that `ci` does not list, or skips one it does.
