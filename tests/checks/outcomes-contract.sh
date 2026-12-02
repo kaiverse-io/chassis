@@ -20,4 +20,23 @@ grep -q 'OUTCOMES.md' "$tmpdir/justfile" || { echo "FAIL: justfile verify recipe
 grep -q '^OUTCOMES.md ' "$tmpdir/CODEOWNERS" || { echo "FAIL: OUTCOMES.md is not under CODEOWNERS"; exit 1; }
 # Still just ci: the slot is documentation until a project wires real checks.
 (cd "$tmpdir" && just --show verify | grep -qE '^verify: ci$') || { echo "FAIL: verify no longer runs ci"; exit 1; }
+# _ci-outcomes passes on draft default, fails when active with placeholders, passes when active and filled.
+(cd "$tmpdir" && just _ci-outcomes >/dev/null) || { echo "FAIL: _ci-outcomes failed on draft stamp"; exit 1; }
+active_dir=$(mktemp -d)
+trap 'rm -rf "$active_dir"' EXIT
+cp -R "$tmpdir/." "$active_dir/"
+sed 's/^status: draft$/status: active/' "$active_dir/OUTCOMES.md" > "$active_dir/OUTCOMES.md.tmp"
+mv "$active_dir/OUTCOMES.md.tmp" "$active_dir/OUTCOMES.md"
+if (cd "$active_dir" && just _ci-outcomes >/dev/null 2>&1); then
+  echo "FAIL: _ci-outcomes accepted active OUTCOMES.md with template placeholders"
+  exit 1
+fi
+python3 - "$active_dir/OUTCOMES.md" <<'PY'
+import pathlib, re, sys
+p = pathlib.Path(sys.argv[1])
+text = p.read_text()
+text = re.sub(r"<!--.*?-->", "filled", text, flags=re.DOTALL)
+p.write_text(text)
+PY
+(cd "$active_dir" && just _ci-outcomes >/dev/null) || { echo "FAIL: _ci-outcomes rejected filled active OUTCOMES.md"; exit 1; }
 echo "ok: OUTCOMES.md contract stamped and referenced"
