@@ -1,0 +1,77 @@
+# Ready-for-Agent Issue Gate & ADLC Dispatch
+
+This repository opts into the `has_adlc_dispatch` workflow ([adlc-dispatch.yaml](../../.github/workflows/adlc-dispatch.yaml)), which validates that an issue meets the **Ready-for-Agent** contract before dispatching it to `kaiverse-io/workforce` (`POST /github-trigger`).
+
+## Ready-Gate Contract
+
+Before applying the `adlc:auto` label, assigning a bot account, or manually running `ADLC Dispatch`, an issue must satisfy every check below (the workflow fails closed otherwise):
+
+1. **Trusted Triggering Actor (`OWNER` / `MEMBER`):**
+   - The actor (`github.actor`) must hold repository `admin`, `maintain`, or `write` permission via the GitHub collaborators API.
+   - For organization-owned repositories, the actor is also verified as an active organization `OWNER` or `MEMBER` (if `GITHUB_TOKEN` cannot read private org memberships, configure `secrets.ADLC_PROJECT_TOKEN` with `read:org`).
+2. **Issue State:** The issue must be `OPEN`.
+3. **Spec Bar:**
+   - Non-empty issue body.
+   - An `Acceptance Criteria` section (e.g., `## Acceptance Criteria`) containing at least one Markdown checklist item (`- [ ] ...`).
+   - Recommended: set the GitHub **Issue Type** (e.g. `Feature`, `Bug`, `Task`). Set repository variable `ADLC_REQUIRE_ISSUE_TYPE=true` to hard-enforce it.
+4. **No Open Blockers (`blocked_by == 0`):**
+   - Queried via `GET /repos/{owner}/{repo}/issues/{issue_number}/dependencies/blocked_by`. Any open blocker rejects dispatch.
+5. **No Open Linked PRs:**
+   - Issues that already have an open linked/closing PR are rejected to prevent duplicate worker runs.
+6. **Project V2 Status == `Ready` (when configured):**
+   - When `vars.ADLC_PROJECT_NUMBER` is set, the issue must belong to that GitHub Project V2 and have `Status == "Ready"` (never raw `Todo`).
+
+## Triggers
+
+- **Automatic:**
+  - `issues` (`labeled`) when label `adlc:auto` is added.
+  - `issues` (`assigned`) when assigned to a GitHub App bot (`*[bot]` / `type == Bot`) or a login listed in `vars.ADLC_BOT_ASSIGNEES`.
+- **Manual:** `workflow_dispatch` with `issue_number`.
+
+## Repository Variables & Secrets
+
+| Kind | Name | Required | Description |
+|---|---|---|---|
+| Variable | `WORKFORCE_INGRESS_URL` | **Yes** | Base `https://` URL of the `workforce-ingress` service (the workflow posts to `<WORKFORCE_INGRESS_URL>/github-trigger`). |
+| Variable | `WORKFORCE_WIF_PROVIDER` | Mode A | Full Google Cloud Workload Identity Provider resource name for OIDC/IAM ID token auth. |
+| Variable | `WORKFORCE_WIF_SERVICE_ACCOUNT` | Mode A | Google Cloud service account email impersonated via `WORKFORCE_WIF_PROVIDER` (used as IAM invoker on `workforce-ingress`). |
+| Secret | `WORKFORCE_WEBHOOK_SECRET` | Mode B | Shared secret used to compute `X-Workforce-Signature-256: sha256=<hex>` over the JSON request body. |
+| Variable | `ADLC_PROJECT_NUMBER` | Optional | GitHub Project V2 number whose `Status` field must equal `Ready`. |
+| Secret | `ADLC_PROJECT_TOKEN` | Optional | Token with `read:project` / `read:org` if `GITHUB_TOKEN` cannot read org-level Projects V2 or private org memberships. |
+| Variable | `ADLC_BOT_ASSIGNEES` | Optional | Comma-separated extra bot logins allowed on `issues.assigned` (in addition to `*[bot]`). |
+| Variable | `ADLC_REQUIRE_ISSUE_TYPE` | Optional | Set to `"true"` to require a GitHub Issue Type on every dispatched issue. |
+
+> [!IMPORTANT]
+> At least one authentication mechanism (**Mode A** OIDC/IAM via `WORKFORCE_WIF_PROVIDER` + `WORKFORCE_WIF_SERVICE_ACCOUNT`, or **Mode B** HMAC-SHA256 via `WORKFORCE_WEBHOOK_SECRET`) must be configured. The workflow fails closed if neither is set.
+
+## Workforce Ingress Contract (`POST /github-trigger`)
+
+The workflow sends a `POST` request to `<WORKFORCE_INGRESS_URL>/github-trigger` with:
+
+- **Headers:**
+  - `Content-Type: application/json`
+  - `X-GitHub-Event`: `issues` or `workflow_dispatch`
+  - `X-GitHub-Delivery`: `<run_id>-<run_attempt>-<issue_number>`
+  - `Authorization: Bearer <OIDC_ID_TOKEN>` (when Mode A is active; `aud` = `WORKFORCE_INGRESS_URL`)
+  - `X-Workforce-Signature-256: sha256=<hmac_sha256_hex>` (when Mode B is active)
+- **JSON Body:**
+
+```json
+{
+  "source": "github-actions",
+  "event": "issues",
+  "action": "labeled",
+  "repository": "owner/repo",
+  "issue_number": 42,
+  "issue_url": "https://github.com/owner/repo/issues/42",
+  "issue_title": "feat(api): add health endpoint",
+  "issue_type": "Feature",
+  "labels": ["adlc:auto"],
+  "actor": "octocat",
+  "project_number": "4",
+  "project_status": "Ready",
+  "delivery_id": "123456789-1-42"
+}
+```
+
+Workforce independently fetches the issue body through its `RepoEventPort` / `delimit_untrusted_text` boundary and deduplicates worker tasks by `(repository, issue_number)`. Human merge review ([review-agent-changes.md](review-agent-changes.md)) and [OUTCOMES.md](../../OUTCOMES.md) gates remain mandatory.
