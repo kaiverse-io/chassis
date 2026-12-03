@@ -9,6 +9,13 @@ changed, tersely. Anything longer is in git history or an ADR.
 
 ---
 
+## [0.22.0](https://github.com/kaiverse-io/chassis/compare/v0.21.0...v0.22.0) (2026-12-03)
+
+
+### Features
+
+* add opt-in include_likec4, product-discovery skill, and customers.md ratchet ([#56](https://github.com/kaiverse-io/chassis/issues/56)) ([bb10379](https://github.com/kaiverse-io/chassis/commit/bb103799695b21ffe60bd91d24b5efe4e5f21e50))
+
 ## [0.21.0](https://github.com/kaiverse-io/chassis/compare/v0.20.0...v0.21.0) (2026-12-02)
 
 
