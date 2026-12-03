@@ -130,30 +130,56 @@ for idx, raw_block in enumerate(blocks, start=1):
         print(f"FAIL: Python block #{idx} in adlc-dispatch.yaml has SyntaxError: {exc}", file=sys.stderr)
         sys.exit(1)
 
-# 4. Verify required security & contract checks exist in rendered workflow.
+# 4. Verify required security, fail-closed actor check, & workforce payload contract in rendered workflow.
 required_wf = [
     "adlc:auto",
     "OWNER/MEMBER",
     "collaborators/",
+    "outside collaborators are denied",
+    "personal repo dispatch is restricted to OWNER",
     "dependencies/blocked_by",
     "Acceptance Criteria",
     "closedByPullRequestsReferences",
     "ADLC_PROJECT_NUMBER",
+    '"source": "adlc-dispatch"',
+    '"repo": repo_full',
+    '"title": issue.get("title"',
+    '"body": raw_body',
+    '"assignees": assignees',
+    '"author_association": author_association',
+    '"project_status": "Ready"',
+    '"project_id": project_id',
+    '"project_item_id": project_item_id',
+    '"blocked_by_open": 0',
+    '"open_linked_prs": 0',
+    '"event_id": event_id',
     "WORKFORCE_INGRESS_URL",
     "/github-trigger",
     "WORKFORCE_WIF_PROVIDER",
     "google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093",
     "X-Workforce-Signature-256",
     "WORKFORCE_WEBHOOK_SECRET",
+    "X-GitHub-Event",
+    "X-GitHub-Delivery",
 ]
 for needle in required_wf:
     if needle not in wf_text:
         print(f"FAIL: adlc-dispatch.yaml missing {needle!r}", file=sys.stderr)
         sys.exit(1)
 
+if "::notice::Org membership endpoint returned" in wf_text:
+    print("FAIL: adlc-dispatch.yaml still contains non-failing notice fallback for org membership", file=sys.stderr)
+    sys.exit(1)
+
 # 5. Verify Ready-gate doc content and local relative links.
 for needle in [
     "/github-trigger",
+    '"source": "adlc-dispatch"',
+    '"author_association"',
+    '"project_id"',
+    '"project_item_id"',
+    '"assignees"',
+    '"body"',
     "WORKFORCE_INGRESS_URL",
     "WORKFORCE_WIF_PROVIDER",
     "WORKFORCE_WEBHOOK_SECRET",

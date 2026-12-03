@@ -8,7 +8,8 @@ Before applying the `adlc:auto` label, assigning a bot account, or manually runn
 
 1. **Trusted Triggering Actor (`OWNER` / `MEMBER`):**
    - The actor (`github.actor`) must hold repository `admin`, `maintain`, or `write` permission via the GitHub collaborators API.
-   - For organization-owned repositories, the actor is also verified as an active organization `OWNER` or `MEMBER` (if `GITHUB_TOKEN` cannot read private org memberships, configure `secrets.ADLC_PROJECT_TOKEN` with `read:org`).
+   - For organization-owned repositories, the actor must be verified as an active organization `OWNER` or `MEMBER` via `/orgs/{owner}/memberships/{actor}` (or public `/orgs/{owner}/members/{actor}` when `ADLC_PROJECT_TOKEN` is unset). Outside collaborators and unverifiable private memberships are rejected fail-closed; configure `secrets.ADLC_PROJECT_TOKEN` with `read:org` for private org memberships.
+   - For user-owned repositories, only the repository `OWNER` (`actor == owner`) is permitted.
 2. **Issue State:** The issue must be `OPEN`.
 3. **Spec Bar:**
    - Non-empty issue body.
@@ -18,8 +19,8 @@ Before applying the `adlc:auto` label, assigning a bot account, or manually runn
    - Queried via `GET /repos/{owner}/{repo}/issues/{issue_number}/dependencies/blocked_by`. Any open blocker rejects dispatch.
 5. **No Open Linked PRs:**
    - Issues that already have an open linked/closing PR are rejected to prevent duplicate worker runs.
-6. **Project V2 Status == `Ready` (when configured):**
-   - When `vars.ADLC_PROJECT_NUMBER` is set, the issue must belong to that GitHub Project V2 and have `Status == "Ready"` (never raw `Todo`).
+6. **Project V2 Status == `Ready`:**
+   - `vars.ADLC_PROJECT_NUMBER` must be configured; the issue must belong to that GitHub Project V2 and have `Status == "Ready"` (never raw `Todo`), yielding `project_id` and `project_item_id` for `Ready -> In Progress -> In Review` lifecycle transitions.
 
 ## Triggers
 
@@ -33,11 +34,11 @@ Before applying the `adlc:auto` label, assigning a bot account, or manually runn
 | Kind | Name | Required | Description |
 |---|---|---|---|
 | Variable | `WORKFORCE_INGRESS_URL` | **Yes** | Base `https://` URL of the `workforce-ingress` service (the workflow posts to `<WORKFORCE_INGRESS_URL>/github-trigger`). |
+| Variable | `ADLC_PROJECT_NUMBER` | **Yes** | GitHub Project V2 number whose `Status` field must equal `Ready` (provides `project_id` and `project_item_id`). |
 | Variable | `WORKFORCE_WIF_PROVIDER` | Mode A | Full Google Cloud Workload Identity Provider resource name for OIDC/IAM ID token auth. |
 | Variable | `WORKFORCE_WIF_SERVICE_ACCOUNT` | Mode A | Google Cloud service account email impersonated via `WORKFORCE_WIF_PROVIDER` (used as IAM invoker on `workforce-ingress`). |
 | Secret | `WORKFORCE_WEBHOOK_SECRET` | Mode B | Shared secret used to compute `X-Workforce-Signature-256: sha256=<hex>` over the JSON request body. |
-| Variable | `ADLC_PROJECT_NUMBER` | Optional | GitHub Project V2 number whose `Status` field must equal `Ready`. |
-| Secret | `ADLC_PROJECT_TOKEN` | Optional | Token with `read:project` / `read:org` if `GITHUB_TOKEN` cannot read org-level Projects V2 or private org memberships. |
+| Secret | `ADLC_PROJECT_TOKEN` | Optional | Token with `read:project` / `read:org` when `GITHUB_TOKEN` cannot read org-level Projects V2 or private org memberships. |
 | Variable | `ADLC_BOT_ASSIGNEES` | Optional | Comma-separated extra bot logins allowed on `issues.assigned` (in addition to `*[bot]`). |
 | Variable | `ADLC_REQUIRE_ISSUE_TYPE` | Optional | Set to `"true"` to require a GitHub Issue Type on every dispatched issue. |
 
@@ -58,20 +59,27 @@ The workflow sends a `POST` request to `<WORKFORCE_INGRESS_URL>/github-trigger` 
 
 ```json
 {
-  "source": "github-actions",
+  "source": "adlc-dispatch",
   "event": "issues",
   "action": "labeled",
-  "repository": "owner/repo",
+  "repo": "owner/repo",
   "issue_number": 42,
-  "issue_url": "https://github.com/owner/repo/issues/42",
-  "issue_title": "feat(api): add health endpoint",
+  "url": "https://github.com/owner/repo/issues/42",
+  "title": "feat(api): add health endpoint",
+  "body": "## Goal\n...\n\n## Acceptance Criteria\n- [ ] ...",
   "issue_type": "Feature",
   "labels": ["adlc:auto"],
+  "assignees": ["workforce-bot[bot]"],
   "actor": "octocat",
+  "author_association": "MEMBER",
   "project_number": "4",
   "project_status": "Ready",
-  "delivery_id": "123456789-1-42"
+  "project_id": "PVT_kwDO...",
+  "project_item_id": "PVTI_lADO...",
+  "blocked_by_open": 0,
+  "open_linked_prs": 0,
+  "event_id": "123456789-1-42"
 }
 ```
 
-Workforce independently fetches the issue body through its `RepoEventPort` / `delimit_untrusted_text` boundary and deduplicates worker tasks by `(repository, issue_number)`. Human merge review ([review-agent-changes.md](review-agent-changes.md)) and [OUTCOMES.md](../../OUTCOMES.md) gates remain mandatory.
+Workforce validates `source`, `author_association`, `project_status`, `blocked_by_open`, and `open_linked_prs` in its `RepoEventPort` / `evaluate_adlc_eligibility` gate, wraps the issue `body` in `delimit_untrusted_text`, deduplicates worker tasks by `(repo, issue_number)`, and uses `project_id` / `project_item_id` for Project V2 status transitions. Human merge review ([review-agent-changes.md](review-agent-changes.md)) and [OUTCOMES.md](../../OUTCOMES.md) gates remain mandatory.

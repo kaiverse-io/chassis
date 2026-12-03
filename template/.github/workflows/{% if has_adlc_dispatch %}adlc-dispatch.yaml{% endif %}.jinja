@@ -2,7 +2,7 @@ name: ADLC Dispatch
 
 # Opt-in Ready-gated dispatcher (chassis#54). Enforces actor authorization (OWNER/MEMBER),
 # Issue Spec Bar (Acceptance Criteria checklist, zero open blocked_by issues, zero open
-# linked PRs), and optional Project V2 Status == Ready before dispatching to workforce.
+# linked PRs), and Project V2 Status == Ready before dispatching to workforce.
 
 on:
   issues:
@@ -31,7 +31,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'issues' && github.event.action == 'labeled' && github.event.label.name == 'adlc:auto') ||
-      (github.event_name == 'issues' && github.event.action == 'assigned' && (github.event.assignee.type == 'Bot' || endsWith(github.event.assignee.login, '[bot]') || (vars.ADLC_BOT_ASSIGNEES != '' && contains(format(',{0},', vars.ADLC_BOT_ASSIGNEES), format(',{0},', github.event.assignee.login)))))
+      (github.event_name == 'issues' && github.event.action == 'assigned' && (github.event.assignee.type == 'Bot' || endsWith(github.event.assignee.login, '[bot]') || (vars.ADLC_BOT_ASSIGNEES != '' && contains(vars.ADLC_BOT_ASSIGNEES, github.event.assignee.login))))
 
     steps:
       - name: Validate actor, Ready-gate spec bar, and blockers
@@ -117,10 +117,14 @@ jobs:
               return body.get("data") or {}
 
 
-          # 1. Fail closed if ingress URL or auth configuration is missing/invalid.
+          # 1. Fail closed if ingress URL, Project V2 number, or auth configuration is missing/invalid.
           ingress_url = os.environ.get("WORKFORCE_INGRESS_URL", "").strip()
           if not ingress_url.startswith("https://"):
               fail("vars.WORKFORCE_INGRESS_URL must be configured as an https:// URL")
+
+          project_number = os.environ.get("ADLC_PROJECT_NUMBER", "").strip()
+          if not project_number.isdigit() or int(project_number) <= 0:
+              fail("vars.ADLC_PROJECT_NUMBER must be configured as a positive Project V2 number")
 
           wif_provider = os.environ.get("WORKFORCE_WIF_PROVIDER", "").strip()
           wif_sa = os.environ.get("WORKFORCE_WIF_SERVICE_ACCOUNT", "").strip()
@@ -170,9 +174,10 @@ jobs:
           gh_token = os.environ.get("GH_TOKEN", "").strip()
           if not gh_token:
               fail("GH_TOKEN is missing")
-          project_token = os.environ.get("ADLC_PROJECT_TOKEN", "").strip() or gh_token
+          explicit_project_token = os.environ.get("ADLC_PROJECT_TOKEN", "").strip()
+          project_token = explicit_project_token or gh_token
 
-          # 3. Verify triggering actor authorization (OWNER / MEMBER via GitHub API).
+          # 3. Verify triggering actor authorization (fail-closed OWNER / MEMBER via GitHub API).
           actor = os.environ.get("GITHUB_ACTOR", "").strip()
           if not actor:
               fail("GITHUB_ACTOR is empty")
@@ -192,6 +197,7 @@ jobs:
           if permission not in ALLOWED_COLLAB_PERMS:
               fail(f"Actor {actor!r} has insufficient repo permission {permission!r} (expected admin/maintain/write)")
 
+          author_association = ""
           if owner_type == "Organization":
               status_org, org_info = gh_request(
                   f"/orgs/{owner}/memberships/{actor}",
@@ -205,26 +211,34 @@ jobs:
                           f"Actor {actor!r} org membership is state={org_state!r}, role={org_role!r}; "
                           "expected active OWNER/MEMBER"
                       )
-                  print(f"Verified org {org_role.upper()} (OWNER/MEMBER) + repo {permission!r} for actor {actor!r}.")
-              elif status_org == 404:
-                  fail(f"Actor {actor!r} is not an active OWNER/MEMBER of organization {owner!r}")
-              else:
+                  author_association = "OWNER" if org_role == "admin" else "MEMBER"
+                  print(f"Verified org {author_association} + repo {permission!r} for actor {actor!r}.")
+              elif status_org in (401, 403) and not explicit_project_token:
                   status_pub, _ = gh_request(f"/orgs/{owner}/members/{actor}", token=gh_token)
                   if status_pub == 204:
-                      print(f"Verified org MEMBER + repo {permission!r} for actor {actor!r}.")
+                      author_association = "MEMBER"
+                      print(f"Verified public org MEMBER + repo {permission!r} for actor {actor!r}.")
                   else:
-                      print(
-                          f"::notice::Org membership endpoint returned HTTP {status_org} for {actor!r}; "
-                          f"verified repo collaborator permission={permission!r}. Set secrets.ADLC_PROJECT_TOKEN "
-                          "(with read:org) to enforce strict org OWNER/MEMBER visibility."
+                      fail(
+                          f"Actor {actor!r} could not be verified as an active org OWNER/MEMBER "
+                          f"(memberships HTTP {status_org}, public members HTTP {status_pub}); "
+                          "outside collaborators are denied and private org membership requires "
+                          "secrets.ADLC_PROJECT_TOKEN (read:org)"
                       )
-          else:
-              if actor != owner and permission != "admin":
-                  print(f"Verified personal repo collaborator permission={permission!r} for actor {actor!r}.")
               else:
-                  print(f"Verified repo OWNER ({actor!r}) permission={permission!r}.")
+                  fail(
+                      f"Actor {actor!r} is not an active OWNER/MEMBER of organization {owner!r} "
+                      f"(HTTP {status_org})"
+                  )
+          elif owner_type == "User":
+              if actor != owner:
+                  fail(f"Actor {actor!r} is not repository owner {owner!r}; personal repo dispatch is restricted to OWNER")
+              author_association = "OWNER"
+              print(f"Verified personal repo OWNER ({actor!r}) permission={permission!r}.")
+          else:
+              fail(f"Unsupported repository owner type {owner_type!r}")
 
-          # 4. Query Issue Spec Bar, linked PRs, and optional Project V2 status via GraphQL.
+          # 4. Query Issue Spec Bar, linked PRs, and Project V2 status/IDs via GraphQL.
           gql = """
           query($owner: String!, $repo: String!, $number: Int!) {
             repository(owner: $owner, name: $repo) {
@@ -235,6 +249,7 @@ jobs:
                 body
                 issueType { name }
                 labels(first: 50) { nodes { name } }
+                assignees(first: 20) { nodes { login } }
                 closedByPullRequestsReferences(first: 20, includeClosedPrs: false) {
                   nodes { number state url }
                 }
@@ -250,7 +265,8 @@ jobs:
                 }
                 projectItems(first: 20) {
                   nodes {
-                    project { number title }
+                    id
+                    project { id number title }
                     fieldValueByName(name: "Status") {
                       ... on ProjectV2ItemFieldSingleSelectValue { name }
                     }
@@ -260,8 +276,7 @@ jobs:
             }
           }
           """
-          query_token = project_token if os.environ.get("ADLC_PROJECT_NUMBER", "").strip() else gh_token
-          gql_data = gh_graphql(gql, {"owner": owner, "repo": repo, "number": issue_number}, token=query_token)
+          gql_data = gh_graphql(gql, {"owner": owner, "repo": repo, "number": issue_number}, token=project_token)
           issue = ((gql_data.get("repository") or {}).get("issue"))
           if not isinstance(issue, dict):
               fail(f"Issue #{issue_number} not found in {repo_full}")
@@ -269,7 +284,8 @@ jobs:
           if issue.get("state") != "OPEN":
               fail(f"Issue #{issue_number} is {issue.get('state')!r}, expected OPEN")
 
-          body = (issue.get("body") or "").strip()
+          raw_body = issue.get("body") or ""
+          body = raw_body.strip()
           if not body:
               fail(f"Issue #{issue_number} has an empty body; Ready-gate requires Acceptance Criteria")
 
@@ -320,55 +336,76 @@ jobs:
           if open_blockers:
               fail(f"Issue #{issue_number} has {len(open_blockers)} open blocked_by dependency(ies): {', '.join(open_blockers)}")
 
-          # 7. Enforce Project V2 Status == Ready when ADLC_PROJECT_NUMBER is configured.
-          project_number = os.environ.get("ADLC_PROJECT_NUMBER", "").strip()
-          project_status = ""
-          if project_number:
-              items = (issue.get("projectItems") or {}).get("nodes") or []
-              matched = next(
-                  (
-                      node
-                      for node in items
-                      if isinstance(node, dict)
-                      and str((node.get("project") or {}).get("number", "")) == project_number
-                  ),
-                  None,
+          # 7. Enforce Project V2 Status == Ready and capture project_id + project_item_id.
+          items = (issue.get("projectItems") or {}).get("nodes") or []
+          matched = next(
+              (
+                  node
+                  for node in items
+                  if isinstance(node, dict)
+                  and str((node.get("project") or {}).get("number", "")) == project_number
+              ),
+              None,
+          )
+          if matched is None:
+              fail(f"Issue #{issue_number} is not linked to Project V2 #{project_number}")
+          project_status = ((matched.get("fieldValueByName") or {}).get("name") or "").strip()
+          if project_status != "Ready":
+              fail(
+                  f"Issue #{issue_number} Project V2 #{project_number} Status is {project_status!r}, "
+                  "expected 'Ready'"
               )
-              if matched is None:
-                  fail(f"Issue #{issue_number} is not linked to Project V2 #{project_number}")
-              project_status = ((matched.get("fieldValueByName") or {}).get("name") or "").strip()
-              if project_status != "Ready":
-                  fail(
-                      f"Issue #{issue_number} Project V2 #{project_number} Status is {project_status!r}, "
-                      "expected 'Ready'"
-                  )
+          project_id = ((matched.get("project") or {}).get("id") or "").strip()
+          project_item_id = (matched.get("id") or "").strip()
+          if not project_id or not project_item_id:
+              fail(
+                  f"Issue #{issue_number} Project V2 #{project_number} missing GraphQL IDs "
+                  f"(project_id={project_id!r}, project_item_id={project_item_id!r})"
+              )
 
           labels = [
               n["name"]
               for n in ((issue.get("labels") or {}).get("nodes") or [])
               if isinstance(n, dict) and n.get("name")
           ]
+          assignees = [
+              n["login"]
+              for n in ((issue.get("assignees") or {}).get("nodes") or [])
+              if isinstance(n, dict) and n.get("login")
+          ]
           run_id = os.environ.get("GITHUB_RUN_ID", "0").strip()
           run_attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "1").strip()
+          event_id = f"{run_id}-{run_attempt}-{issue_number}"
           payload = {
-              "source": "github-actions",
+              "source": "adlc-dispatch",
               "event": event_name,
               "action": event_action or "manual",
-              "repository": repo_full,
+              "repo": repo_full,
               "issue_number": issue_number,
-              "issue_url": issue.get("url", ""),
-              "issue_title": issue.get("title", ""),
+              "url": issue.get("url", ""),
+              "title": issue.get("title", ""),
+              "body": raw_body,
               "issue_type": issue_type or None,
               "labels": labels,
+              "assignees": assignees,
               "actor": actor,
-              "project_number": project_number or None,
-              "project_status": project_status or None,
-              "delivery_id": f"{run_id}-{run_attempt}-{issue_number}",
+              "author_association": author_association,
+              "project_number": project_number,
+              "project_status": "Ready",
+              "project_id": project_id,
+              "project_item_id": project_item_id,
+              "blocked_by_open": 0,
+              "open_linked_prs": 0,
+              "event_id": event_id,
           }
           runner_temp = pathlib.Path(os.environ.get("RUNNER_TEMP", "/tmp"))
           out_file = runner_temp / "adlc-payload.json"
           out_file.write_text(json.dumps(payload), encoding="utf-8")
-          print(f"Ready-gate PASSED for {repo_full}#{issue_number} (open_blockers=0, open_prs=0, project_status={project_status or 'unconfigured'}).")
+          print(
+              f"Ready-gate PASSED for {repo_full}#{issue_number} "
+              f"(actor={actor}, author_association={author_association}, "
+              f"blocked_by_open=0, open_linked_prs=0, project_status=Ready)."
+          )
           PY
 
       - name: Authenticate to Google Cloud (OIDC ID token)
@@ -424,11 +461,12 @@ jobs:
           body_bytes = payload_path.read_bytes()
           payload = json.loads(body_bytes.decode("utf-8"))
 
+          event_id = str(payload.get("event_id", ""))
           headers = {
               "Content-Type": "application/json",
               "User-Agent": "chassis-adlc-dispatch/1.0",
               "X-GitHub-Event": os.environ.get("EVENT_NAME", "issues"),
-              "X-GitHub-Delivery": str(payload.get("delivery_id", "")),
+              "X-GitHub-Delivery": event_id,
           }
           if id_token:
               headers["Authorization"] = f"Bearer {id_token}"
@@ -440,7 +478,7 @@ jobs:
           try:
               with urllib.request.urlopen(req, timeout=30) as resp:
                   resp_body = resp.read().decode("utf-8", errors="replace")
-                  print(f"Dispatched {payload['repository']}#{payload['issue_number']} to {target_url} -> HTTP {resp.status}: {resp_body[:300]}")
+                  print(f"Dispatched {payload['repo']}#{payload['issue_number']} to {target_url} -> HTTP {resp.status}: {resp_body[:300]}")
           except urllib.error.HTTPError as exc:
               err_body = exc.read().decode("utf-8", errors="replace")
               fail(f"Workforce ingress {target_url} rejected dispatch (HTTP {exc.code}): {err_body[:300]}")
