@@ -26,7 +26,7 @@ src/{{ python_package_name }}/agent_contract/ — runtime-agent baseline: caps, 
 evals/runtime/                   — product-agent evals: pass^k gate, trace-to-eval loop, red-team slot (`just eval-runtime`)
 {%- endif %}
 docs/tutorials/                  — learning-oriented guides
-docs/how-to/                     — task-oriented recipes (review-agent-changes.md: who reviews agent PRs)
+docs/how-to/                     — task-oriented recipes (review-agent-changes.md: who reviews agent PRs{% if has_adlc_dispatch %}; adlc-ready-gate.md: Ready-for-Agent dispatch contract{% endif %})
 docs/feature-map.md              — feature → entry point → code → tests; start here to find where to change
 docs/reference/                  — API / config reference
 docs/explanation/                — concepts, theory, and customers.md (ICP & discovery log)
