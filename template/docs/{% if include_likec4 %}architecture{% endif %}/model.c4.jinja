@@ -1,0 +1,34 @@
+specification {
+  element actor { style { shape person } }
+  element system
+  element container
+  element component
+  tag external
+}
+
+model {
+  user = actor 'User / Operator' 'Primary persona from OUTCOMES.md'
+  externalDep = system 'External Service' 'Upstream dependency or API' { #external }
+
+  app = system '{{ project_name }}' '{{ description }}' {
+    service = container '{{ python_package_name }}' 'Application runtime' {
+      core = component 'core' 'Domain logic and ports'
+      adapters = component 'adapters' 'External SDK and storage integrations'
+    }
+  }
+
+  user -> app.service 'invokes'
+  app.service.adapters -> app.service.core 'implements ports'
+  app.service.adapters -> externalDep 'calls'
+}
+
+views {
+  view index {
+    title '{{ project_name }} — System Context'
+    include *
+  }
+  view components of app.service {
+    title '{{ project_name }} — Components'
+    include *
+  }
+}

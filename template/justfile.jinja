@@ -362,54 +362,87 @@ _ci-skills:
         print(f"{len(entries)} skills checked.")
     sys.exit(1 if errors else 0)
 
-# Two-stage ratchet for OUTCOMES.md + customers.md: day-0 `status: draft` warns/passes;
-# once promoted to `status: active`, placeholders and invalid evidence tiers fail CI.
+# Two-stage ratchet for OUTCOMES.md + docs/explanation/customers.md: day-0 `status: draft`
+# warns/passes; once promoted to `status: active`, placeholders and invalid evidence tiers fail CI.
 [private]
 _ci-outcomes:
     #!/usr/bin/env python3
     import pathlib, re, sys
-    outcomes = pathlib.Path("OUTCOMES.md")
-    if not outcomes.is_file():
-        sys.exit(0)
-    text = outcomes.read_text(errors="replace")
-    required = [
-        "Working backwards",
-        "ICP & personas",
-        "North Star",
-        "KPIs",
-        "Guardrail counter-metrics",
-        "Discovery & assumption log",
-        "Sunset and prune triggers",
-    ]
-    missing = [h for h in required if not re.search(rf"^## {re.escape(h)}\b", text, re.MULTILINE)]
-    if missing:
-        print(f"::error file=OUTCOMES.md::missing section(s): {', '.join(missing)}", file=sys.stderr)
-        sys.exit(1)
-    fm = re.match(r"^---\n(.*?)\n---\n", text, re.DOTALL)
-    status = "draft"
-    if fm:
-        m = re.search(r"^status:\s*(\S+)", fm.group(1), re.MULTILINE)
-        if m:
-            status = m.group(1).strip().strip('"\'').lower()
-    if status != "active":
-        print(f"OUTCOMES.md: status={status} (fill slots and set status: active to enforce)")
-        sys.exit(0)
-    errors = []
-    if "<!--" in re.sub(r"<!--\s*update when reviewing\s*-->", "", text):
-        errors.append("::error file=OUTCOMES.md::status is active but template <!-- ... --> placeholders remain")
     valid_ev = {"observed", "inferred", "hypothesis", "unknown"}
-    sec = re.search(r"^## Discovery & assumption log\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
-    if sec:
+
+    def parse_status(text: str) -> str:
+        fm = re.match(r"^---\n(.*?)\n---\n", text, re.DOTALL)
+        if fm:
+            m = re.search(r"^status:\s*(\S+)", fm.group(1), re.MULTILINE)
+            if m:
+                return m.group(1).strip().strip('"\'').lower()
+        return "draft"
+
+    def check_table_evidence(text: str, heading: str, header_prefix: str, col_idx: int, label: str, errors: list[str]) -> None:
+        sec = re.search(rf"^## {re.escape(heading)}\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
+        if not sec:
+            return
         for line in sec.group(1).splitlines():
-            if not line.startswith("|") or line.startswith("| Assumption") or line.startswith("| ---"):
+            if not line.startswith("|") or line.startswith(header_prefix) or line.startswith("| ---"):
                 continue
             cols = [c.strip().strip("`") for c in line.strip("|").split("|")]
-            if len(cols) >= 3 and cols[2] not in valid_ev:
-                errors.append(f"::error file=OUTCOMES.md::invalid evidence tag '{cols[2]}' (expected one of {sorted(valid_ev)})")
-    if errors:
-        print("\n".join(errors), file=sys.stderr)
-        sys.exit(1)
-    print("OUTCOMES.md: active contract verified.")
+            if len(cols) > col_idx and cols[col_idx] not in valid_ev:
+                errors.append(f"::error file={label}::invalid evidence tag '{cols[col_idx]}' (expected one of {sorted(valid_ev)})")
+
+    outcomes = pathlib.Path("OUTCOMES.md")
+    if outcomes.is_file():
+        text = outcomes.read_text(errors="replace")
+        required = [
+            "Working backwards",
+            "ICP & personas",
+            "North Star",
+            "KPIs",
+            "Guardrail counter-metrics",
+            "Discovery & assumption log",
+            "Sunset and prune triggers",
+        ]
+        missing = [h for h in required if not re.search(rf"^## {re.escape(h)}(?:\s|$)", text, re.MULTILINE)]
+        if missing:
+            print(f"::error file=OUTCOMES.md::missing section(s): {', '.join(missing)}", file=sys.stderr)
+            sys.exit(1)
+        status = parse_status(text)
+        if status != "active":
+            print(f"OUTCOMES.md: status={status} (fill slots and set status: active to enforce)")
+        else:
+            errors: list[str] = []
+            if "<!--" in re.sub(r"<!--\s*update when reviewing\s*-->", "", text):
+                errors.append("::error file=OUTCOMES.md::status is active but template <!-- ... --> placeholders remain")
+            check_table_evidence(text, "Discovery & assumption log", "| Assumption", 2, "OUTCOMES.md", errors)
+            if errors:
+                print("\n".join(errors), file=sys.stderr)
+                sys.exit(1)
+            print("OUTCOMES.md: active contract verified.")
+
+    customers = pathlib.Path("docs/explanation/customers.md")
+    if customers.is_file():
+        ctext = customers.read_text(errors="replace")
+        crequired = [
+            "Ideal Customer Profile (ICP)",
+            "Personas",
+            "Discovery & Assumption Log",
+            "Evolution Log",
+        ]
+        cmissing = [h for h in crequired if not re.search(rf"^## {re.escape(h)}(?:\s|$)", ctext, re.MULTILINE)]
+        if cmissing:
+            print(f"::error file=docs/explanation/customers.md::missing section(s): {', '.join(cmissing)}", file=sys.stderr)
+            sys.exit(1)
+        cstatus = parse_status(ctext)
+        if cstatus != "active":
+            print(f"docs/explanation/customers.md: status={cstatus} (fill slots and set status: active to enforce)")
+        else:
+            cerrors: list[str] = []
+            if "<!--" in re.sub(r"<!--\s*update when reviewing\s*-->", "", ctext):
+                cerrors.append("::error file=docs/explanation/customers.md::status is active but template <!-- ... --> placeholders remain")
+            check_table_evidence(ctext, "Discovery & Assumption Log", "| ID", 3, "docs/explanation/customers.md", cerrors)
+            if cerrors:
+                print("\n".join(cerrors), file=sys.stderr)
+                sys.exit(1)
+            print("docs/explanation/customers.md: active contract verified.")
 
 # The checks an agent runs locally and the checks CI runs must be the same list. Fails when
 # .github/workflows/ci.yaml runs a `just` step that `ci` does not list, or skips one it does.
@@ -465,6 +498,19 @@ eval-runtime:
 # Run the dev-coach skill's analysis (also invokable as /dev-coach in Claude Code)
 coach:
     @echo "Run '/dev-coach' in Claude Code, or see .agents/skills/dev-coach/SKILL.md"
+
+{%- if include_likec4 %}
+
+# Validate the LikeC4 architecture-as-code model (catches broken refs and invalid views)
+arch-validate:
+    @command -v npx >/dev/null || (echo "install Node.js / npx first to run likec4" && exit 1)
+    npx --yes likec4 validate docs/architecture
+
+# Build the interactive LikeC4 static architecture site into build/arch-site
+arch-build:
+    @command -v npx >/dev/null || (echo "install Node.js / npx first to run likec4" && exit 1)
+    npx --yes likec4 build -o build/arch-site docs/architecture
+{%- endif %}
 
 {%- if include_ub_mode %}
 
