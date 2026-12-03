@@ -21,12 +21,18 @@ fi
 # ── Default stamp (has_adlc_dispatch=false): zero extra files or refs ─────────
 for path in \
   ".github/workflows/adlc-dispatch.yaml" \
-  "docs/how-to/adlc-ready-gate.md"; do
+  "docs/how-to/adlc-ready-gate.md" \
+  "docs/how-to/.md"; do
   test ! -e "$tmpdir/$path" || {
     echo "FAIL: $path exists in the default stamp — has_adlc_dispatch should default to false"
     exit 1
   }
 done
+
+if [ -e "$tmpdir/.github/workflows/.yaml" ] && grep -q 'adlc-dispatch' "$tmpdir/.github/workflows/.yaml"; then
+  echo "FAIL: adlc-dispatch leaked into .github/workflows/.yaml in the default stamp"
+  exit 1
+fi
 
 grep -q 'has_adlc_dispatch: false' "$tmpdir/.copier-answers.yml" || {
   echo "FAIL: .copier-answers.yml missing has_adlc_dispatch: false"
