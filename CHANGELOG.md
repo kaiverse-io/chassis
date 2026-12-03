@@ -9,6 +9,13 @@ changed, tersely. Anything longer is in git history or an ADR.
 
 ---
 
+## [0.23.0](https://github.com/kaiverse-io/chassis/compare/v0.22.0...v0.23.0) (2026-12-03)
+
+
+### Features
+
+* enforce customers.md CODEOWNERS, feat PR product-gate, and FAQ path claims ([#58](https://github.com/kaiverse-io/chassis/issues/58)) ([0983597](https://github.com/kaiverse-io/chassis/commit/09835970b593b4d396c30661a181766deee1030e))
+
 ## [0.22.0](https://github.com/kaiverse-io/chassis/compare/v0.21.0...v0.22.0) (2026-12-03)
 
 
