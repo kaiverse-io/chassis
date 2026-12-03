@@ -32,4 +32,15 @@ grep -q 'customers.md' "$skill" || { echo "FAIL: docs-drafter SKILL.md does not 
 grep -q 'feature-map.md' "$skill" || { echo "FAIL: docs-drafter SKILL.md does not reference docs/feature-map.md"; exit 1; }
 test -f "$on/.claude/skills/docs-drafter/SKILL.md" || { echo "FAIL: docs-drafter not reachable via .claude/skills"; exit 1; }
 (cd "$on" && just _ci-skills) || { echo "FAIL: just _ci-skills fails with include_docs_drafter=true"; exit 1; }
+grep -q '_ci-faq-claims' "$on/justfile" || { echo "FAIL: _ci-faq-claims missing when include_docs_drafter=true"; exit 1; }
+(cd "$on" && just _ci-faq-claims 2>&1 | grep -q 'not yet drafted') || { echo "FAIL: _ci-faq-claims missing-faq notice failed"; exit 1; }
+
+mkdir -p "$on/docs/reference"
+printf '# FAQ\nSee `src/nonexistent_module.py`.\n' > "$on/docs/reference/faq.md"
+if (cd "$on" && just _ci-faq-claims >/dev/null 2>&1); then
+  echo "FAIL: _ci-faq-claims accepted a nonexistent path reference in faq.md"
+  exit 1
+fi
+printf '# FAQ\nSee `docs/feature-map.md`.\n' > "$on/docs/reference/faq.md"
+(cd "$on" && just _ci-faq-claims >/dev/null) || { echo "FAIL: _ci-faq-claims rejected valid faq.md path reference"; exit 1; }
 echo "ok: docs-drafter skill opt-in check passed"

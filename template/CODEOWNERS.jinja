@@ -21,8 +21,10 @@ pyproject.toml            @{{ github_owner }}
 .mcp.json                 @{{ github_owner }}
 AGENTS.md                 @{{ github_owner }}
 CONSTITUTION.md           @{{ github_owner }}
-# OUTCOMES.md defines what `just verify` must prove; weakening it unreviewed weakens the gate.
-OUTCOMES.md               @{{ github_owner }}
+# OUTCOMES.md + customers.md define who this serves and what `just verify` must prove;
+# weakening them unreviewed weakens the product/outcome gates.
+OUTCOMES.md                    @{{ github_owner }}
+docs/explanation/customers.md  @{{ github_owner }}
 scripts/check-no-push-main.sh  @{{ github_owner }}
 # Skills are steering files too: an agent that can rewrite its own skills unreviewed can change
 # what it does. .agents/memory/ is deliberately not listed; agents write there routinely.
