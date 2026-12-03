@@ -73,6 +73,11 @@ include_docs_drafter:
   help: "Add the opt-in /docs-drafter skill for verified-facts-only FAQ and customer-wiki drafting aligned to OUTCOMES.md / customers.md personas? Off by default; keeps just accept fast and recommends external static-site generators rather than bundling one."
   default: false
 
+include_likec4:
+  type: bool
+  help: "Add an opt-in LikeC4 Architecture-as-Code slot (docs/architecture/model.c4 + just arch-validate / arch-build) for multi-service or infra repos? Off by default: single-package repos keep zero-dependency ASCII diagrams in ARCHITECTURE.md."
+  default: false
+
 enable_release_automation:
   type: bool
   help: "Add automated release-PR + tagging via release-please? Opt-in — once enabled, merges to main accumulate into an auto-maintained release PR; merging *that* PR bumps pyproject.toml's version, updates CHANGELOG.md, and pushes a git tag + GitHub Release automatically. Off by default: not every stamped project wants versioned releases (e.g. an internal app, or one with an existing release process)."

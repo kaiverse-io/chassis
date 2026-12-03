@@ -38,7 +38,7 @@ copier copy . "$on" --vcs-ref=HEAD --defaults --trust \
   --data "license=Proprietary" --data "include_ub_mode=true" --data "include_security_audit=true" \
   --data "include_docs_drafter=true" \
   --overwrite --quiet >/dev/null 2>&1 || { echo "FAIL: stamping with all opt-in skills failed"; exit 1; }
-for s in arch-review dev-coach example state-machine-audit ub-mode security-audit docs-drafter; do
+for s in arch-review dev-coach example product-discovery state-machine-audit ub-mode security-audit docs-drafter; do
   test -f "$on/.agents/skills/$s/SKILL.md" || { echo "FAIL: $s missing from the opted-in stamp"; exit 1; }
 done
 (cd "$on" && just _ci-skills) || { echo "FAIL: just _ci-skills fails with both skills opted in"; exit 1; }
