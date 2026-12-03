@@ -18,6 +18,15 @@ done
 grep -q 'OUTCOMES.md' "$tmpdir/AGENTS.md" || { echo "FAIL: AGENTS.md does not reference OUTCOMES.md"; exit 1; }
 grep -q 'OUTCOMES.md' "$tmpdir/justfile" || { echo "FAIL: justfile verify recipe does not reference OUTCOMES.md"; exit 1; }
 grep -q '^OUTCOMES.md ' "$tmpdir/CODEOWNERS" || { echo "FAIL: OUTCOMES.md is not under CODEOWNERS"; exit 1; }
+grep -q '^docs/explanation/customers.md ' "$tmpdir/CODEOWNERS" || { echo "FAIL: customers.md is not under CODEOWNERS"; exit 1; }
+test -f "$tmpdir/.github/PULL_REQUEST_TEMPLATE.md" || { echo "FAIL: PULL_REQUEST_TEMPLATE.md not stamped"; exit 1; }
+grep -q 'Customer & Outcome' "$tmpdir/.github/PULL_REQUEST_TEMPLATE.md" || { echo "FAIL: PR template missing Customer & Outcome"; exit 1; }
+test -f "$tmpdir/.github/workflows/product-gate.yaml" || { echo "FAIL: product-gate.yaml not stamped"; exit 1; }
+python3 - "$tmpdir/.github/workflows/product-gate.yaml" <<'PY'
+import sys, yaml
+data = yaml.safe_load(open(sys.argv[1]))
+assert "jobs" in data and "product-gate" in data["jobs"], data
+PY
 # Still just ci: the slot is documentation until a project wires real checks.
 (cd "$tmpdir" && just --show verify | grep -qE '^verify: ci$') || { echo "FAIL: verify no longer runs ci"; exit 1; }
 # _ci-outcomes passes on draft default, fails when active with placeholders, passes when active and filled.
