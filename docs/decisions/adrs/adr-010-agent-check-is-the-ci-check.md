@@ -2,7 +2,7 @@
 kind: adr
 status: accepted
 owner: founder
-last_reviewed: 2026-11-06
+last_reviewed: 2026-12-03
 ---
 
 # ADR-010 — The agent's check is the CI check, and a missing check fails
@@ -58,3 +58,32 @@ a giant file, or a broken doc link fails the build.
 **Bad:** `just ci` now needs lychee locally (installed by `post-create.sh`; a session outside the
 devcontainer must install it). Existing projects pick all of this up on `copier update` and may
 find broken links or files over 500 lines on their first run.
+
+## Amendment (2026-12-03) — Inner loop vs. handoff, bounded test threads, and dispatchable CI
+
+ADR-010's invariant stands: `just ci` and `.github/workflows/ci.yaml` stay identical, and `just
+verify` remains the pre-handoff gate. Practice surfaced three refinements that keep the loop fast
+and safe without weakening that invariant:
+
+- **Inner loop vs. handoff in `AGENTS.md`:** Running the entire `just ci` suite after every small
+  edit wastes compute during iteration. `template/AGENTS.md.jinja` now distinguishes the **inner
+  loop** (`just test-fast <paths>` + `uv run ruff check <paths>` on changed files) from the
+  **pre-handoff gate** (`just verify` green on `HEAD`, or an explicit handoff note when an
+  environment cannot run it — noting that a green CI run for `HEAD` covers `just ci`, not
+  `verify`'s project-specific extensions).
+- **Bounded test threads in `tests/conftest.py`:** `template/tests/conftest.py` sets
+  `OMP_NUM_THREADS`, `MKL_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, and `NUMEXPR_NUM_THREADS` to `"1"`
+  via `os.environ.setdefault` at module import time (before test modules are imported) so parallel
+  test workers do not oversubscribe cores, while preserving explicit caller presets.
+  `cgroup_cpu_count()` also honors `PYTEST_XDIST_AUTO_NUM_WORKERS` ahead of
+  `PYTEST_XDIST_WORKER_COUNT` for compatibility with `pytest-xdist`'s standard variable.
+- **Dispatchable CI with safe concurrency:** Both `template/.github/workflows/ci.yaml.jinja` and
+  chassis's own `.github/workflows/ci.yml` add `workflow_dispatch:` and use an isolated concurrency
+  group (`ci-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.ref }}`)
+  that cancels superseded PR or feature-branch runs without letting a fork PR from `main` or a
+  manual dispatch cancel `refs/heads/main` (or `refs/tags/*` in chassis) or a PR's required check.
+
+**Kept outside `chassis`, on purpose:** Host-local thermal or resource blocks (for example,
+forbidding heavy local suites on a constrained developer machine in favor of remote runners) belong
+in personal/machine harness hooks, never in the stamped template — autonomous cloud sandboxes and
+devcontainers must always be able to self-verify via `just verify`.

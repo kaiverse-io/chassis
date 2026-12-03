@@ -4,9 +4,14 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${% raw %}{{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.ref }}{% endraw %}
+  cancel-in-progress: ${% raw %}{{ github.ref != 'refs/heads/main' }}{% endraw %}
 
 jobs:
   ci:
