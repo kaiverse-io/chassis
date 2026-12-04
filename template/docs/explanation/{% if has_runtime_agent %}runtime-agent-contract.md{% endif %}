@@ -16,7 +16,7 @@ works *on* the repo is governed separately, by `AGENTS.md`, CI and the harness c
 | Operator-only agent definition | `agent_contract/definition.py`, CODEOWNERS | A `sha256sum`-format manifest of `prompts/` and the policy; `require_intact()` at startup refuses to run on a mismatch |
 | Scrubbed subprocess environment | `agent_contract/sandbox.py` | `run_sandboxed()`: allowlisted env, no shell, mandatory timeout |
 | MCP tool-poisoning defence | `agent_contract/mcp_guard.py`, `.mcp.json` | Reviewed pins of each tool's name, description and schema; unpinned, changed or hidden-character tools are rejected |
-| Traces and cost | `agent_contract/telemetry.py` | OTel GenAI attribute names, pinned to `semantic-conventions-genai` v0.1.0 |
+| Traces, provenance and cost | `agent_contract/telemetry.py` | OTel GenAI (`semantic-conventions-genai` v0.1.0) + build/agent-state provenance attributes (`provenance_attributes`) |
 | Consistency and failure analysis | `evals/runtime/` | `pass^k` gate, trace-to-eval loop, red-team slot |
 
 ## What each piece does not do
@@ -50,5 +50,5 @@ works *on* the repo is governed separately, by `AGENTS.md`, CI and the harness c
 3. Route every agent-requested subprocess through `run_sandboxed(...)`.
 4. For each MCP server, review its tools, commit `pin_tools(...)`, and call `check_tools(...)` on
    every connection.
-5. Wrap each model call in a span and set `usage_attributes(...)` on it.
+5. Set `provenance_attributes(...)` on the runtime resource/root trace and `usage_attributes(...)` on each model call span.
 6. Fill `evals/runtime/golden/` from real traces (see `evals/runtime/README.md`).

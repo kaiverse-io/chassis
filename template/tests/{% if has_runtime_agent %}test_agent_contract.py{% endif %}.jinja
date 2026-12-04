@@ -134,3 +134,61 @@ def test_telemetry_attribute_names_match_pinned_semconv() -> None:
     assert attrs["gen_ai.usage.reasoning.output_tokens"] == 2
     assert attrs["gen_ai.provider.name"] == "anthropic"
     assert "v0.1.0" in telemetry.SEMCONV_VERSION
+
+
+def test_provenance_attributes_and_runtime_eval_gate(tmp_path: pathlib.Path) -> None:
+    import importlib.util
+    import json
+
+    prov = telemetry.provenance_attributes(
+        service_version="0.24.0",
+        vcs_revision="abc1234",
+        vcs_dirty=False,
+        deployment_revision="rev-1",
+        definition_sha256="d" * 64,
+    )
+    assert prov == {
+        "service.version": "0.24.0",
+        "vcs.revision": "abc1234",
+        "vcs.dirty": False,
+        "deployment.revision": "rev-1",
+        "agent.definition_sha256": "d" * 64,
+    }
+
+    gate_path = pathlib.Path(__file__).resolve().parents[1] / "evals" / "runtime" / "passk_gate.py"
+    spec = importlib.util.spec_from_file_location("passk_gate", gate_path)
+    assert spec is not None and spec.loader is not None
+    gate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gate)
+
+    manifest = tmp_path / "MANIFEST.sha256"
+    manifest.write_text("abc  prompts/system.md\n", encoding="utf-8")
+    golden = tmp_path / "golden"
+    golden.mkdir()
+    (golden / "r.json").write_text(
+        json.dumps(
+            {
+                "k": 2,
+                "min_pass_hat_k": 0.8,
+                "provenance": {"vcs.revision": "abc", "vcs.dirty": True},
+                "cases": [{"id": "c1", "trials": [True, True]}],
+            }
+        )
+    )
+    assert gate.main(["--dir", str(golden), "--manifest", str(manifest)]) == 1
+    (golden / "r.json").write_text(
+        json.dumps(
+            {
+                "k": 2,
+                "min_pass_hat_k": 0.8,
+                "provenance": {
+                    "vcs.revision": "abc",
+                    "vcs.dirty": False,
+                    "definition_sha256": "f" * 64,
+                },
+                "cases": [{"id": "c1", "trials": [True, True]}],
+            }
+        )
+    )
+    assert gate.main(["--dir", str(golden), "--manifest", str(manifest)]) == 1
+    assert gate.main(["--dir", str(golden), "--manifest", str(manifest), "--allow-stale"]) == 0

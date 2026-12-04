@@ -28,7 +28,12 @@ metrics = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(metrics)
 
 
-def evaluate(path: pathlib.Path) -> dict:
+def evaluate(
+    path: pathlib.Path,
+    *,
+    manifest: pathlib.Path | None = None,
+    allow_stale: bool = False,
+) -> dict:
     data = json.loads(path.read_text(encoding="utf-8"))
     cases, k = data.get("cases"), int(data.get("k", 1))
     if not isinstance(cases, list) or not cases:
@@ -52,33 +57,53 @@ def evaluate(path: pathlib.Path) -> dict:
         tokens += sum(arm["tokens"] or [])
         cost += sum(arm["cost_usd"] or [])
     mean_hat = sum(hat) / len(hat)
+    problems: list[str] = []
+    if mean_hat < floor:
+        problems.append(f"pass^{k} {round(mean_hat, 3)} below {floor}")
+    expected_hashes: dict[str, str] = {}
+    if manifest is not None and manifest.is_file():
+        expected_hashes["definition_sha256"] = metrics.sha256_file(manifest)
+    problems.extend(
+        metrics.check_provenance(
+            data.get("provenance"),
+            expected_hashes=expected_hashes,
+            allow_stale=allow_stale,
+            label=path.name,
+        )
+    )
     return {
         "file": path.name,
         "k": k,
         "cases": len(cases),
+        "provenance": data.get("provenance"),
         f"pass^{k}": round(mean_hat, 3),
         f"pass@{k}": round(sum(at) / len(at), 3),
         "tokens_per_pass": metrics.per_passing(tokens, passes) if have_tokens else None,
         "cost_usd_per_pass": metrics.per_passing(cost, passes) if have_cost else None,
         "min_pass_hat_k": floor,
-        "ok": mean_hat >= floor,
+        "problems": problems,
+        "ok": not problems,
     }
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--dir", default="evals/runtime/golden", type=pathlib.Path)
+    parser.add_argument("--manifest", default="MANIFEST.sha256", type=pathlib.Path)
+    parser.add_argument(
+        "--allow-stale", action="store_true", help="ignore drifted definition_sha256 in provenance"
+    )
     args = parser.parse_args(argv)
     files = sorted(p for p in args.dir.glob("*.json") if not p.name.endswith(".example.json"))
     if not files:
         print(f"::notice::no runtime fixtures in {args.dir}: no-op")
         return 0
-    results = [evaluate(p) for p in files]
+    results = [evaluate(p, manifest=args.manifest, allow_stale=args.allow_stale) for p in files]
     json.dump(results, sys.stdout, indent=2)
     sys.stdout.write("\n")
     bad = [r for r in results if not r["ok"]]
     for r in bad:
-        print(f"::error::{r['file']}: pass^{r['k']} below {r['min_pass_hat_k']}", file=sys.stderr)
+        print(f"::error::{r['file']}: {'; '.join(r['problems'])}", file=sys.stderr)
     return 1 if bad else 0
 
 

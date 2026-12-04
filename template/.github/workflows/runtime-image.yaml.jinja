@@ -38,5 +38,10 @@ jobs:
           tags: |
             ghcr.io/{{ github_owner }}/{{ python_package_name }}-runtime:latest
             ghcr.io/{{ github_owner }}/{{ python_package_name }}-runtime:sha-${% raw %}{{ github.sha }}{% endraw %}
+          build-args: |
+            BUILD_GIT_SHA=${% raw %}{{ github.sha }}{% endraw %}
+          labels: |
+            org.opencontainers.image.revision=${% raw %}{{ github.sha }}{% endraw %}
+            org.opencontainers.image.source=${% raw %}{{ github.server_url }}/${{ github.repository }}{% endraw %}
           cache-from: type=gha
           cache-to: type=gha,mode=max

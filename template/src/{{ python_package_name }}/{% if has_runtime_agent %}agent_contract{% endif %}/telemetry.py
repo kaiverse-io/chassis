@@ -18,6 +18,15 @@ INPUT_TOKENS = "gen_ai.usage.input_tokens"
 OUTPUT_TOKENS = "gen_ai.usage.output_tokens"
 REASONING_OUTPUT_TOKENS = "gen_ai.usage.reasoning.output_tokens"
 
+SERVICE_VERSION = "service.version"
+VCS_REVISION = "vcs.revision"
+VCS_DIRTY = "vcs.dirty"
+CONTAINER_IMAGE_ID = "container.image.id"
+DEPLOYMENT_REVISION = "deployment.revision"
+AGENT_DEFINITION_SHA256 = "agent.definition_sha256"
+AGENT_TOOLS_SHA256 = "agent.tools_sha256"
+AGENT_POLICY_SHA256 = "agent.policy_sha256"
+
 
 def usage_attributes(
     *,
@@ -42,4 +51,37 @@ def usage_attributes(
         attrs[REASONING_OUTPUT_TOKENS] = reasoning_tokens
     if response_model is not None:
         attrs[RESPONSE_MODEL] = response_model
+    return attrs
+
+
+def provenance_attributes(
+    *,
+    service_version: str,
+    vcs_revision: str,
+    vcs_dirty: bool = False,
+    container_image_id: str | None = None,
+    deployment_revision: str | None = None,
+    definition_sha256: str | None = None,
+    tools_sha256: str | None = None,
+    policy_sha256: str | None = None,
+) -> dict[str, str | bool]:
+    """Build-time, container, and agent-state provenance attributes (OTel Resource + agent state).
+
+    Attach once at startup / trace root alongside ``usage_attributes`` so logs, transcripts, and
+    eval scores can be attributed to exact code, prompt/policy manifests, and tool-pin snapshots.
+    """
+    attrs: dict[str, str | bool] = {
+        SERVICE_VERSION: service_version,
+        VCS_REVISION: vcs_revision,
+        VCS_DIRTY: vcs_dirty,
+    }
+    for key, val in (
+        (CONTAINER_IMAGE_ID, container_image_id),
+        (DEPLOYMENT_REVISION, deployment_revision),
+        (AGENT_DEFINITION_SHA256, definition_sha256),
+        (AGENT_TOOLS_SHA256, tools_sha256),
+        (AGENT_POLICY_SHA256, policy_sha256),
+    ):
+        if val is not None:
+            attrs[key] = val
     return attrs

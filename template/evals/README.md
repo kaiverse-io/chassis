@@ -32,6 +32,11 @@ with-skill arm exceeds its budget. See `golden/skill-ablation.example.json`.
   `pass^k` says it *reliably* does. Gate on `pass^k` for anything a user depends on.
 - **Cost per passing trial** counts every trial's tokens, failures included, so a skill that wins by
   burning 5x the tokens shows up.
+- **Provenance & freshness (Inspect AI rule):** Record a top-level `provenance` block
+  (`service.version`, `vcs.revision`, `vcs.dirty`, `skill_sha256` / `definition_sha256`,
+  `gen_ai.request.model`). Both `ablate_skill.py --gate` and `passk_gate.py` reject `vcs.dirty: true`
+  and fail when the recorded hash no longer matches the file on disk (pass `--allow-stale` to
+  override hash drift during local checks).
 
 ## Do not over-build the runner
 
