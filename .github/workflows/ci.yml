@@ -24,6 +24,7 @@ jobs:
   gates:
     name: just ci + just accept
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
@@ -132,6 +133,7 @@ jobs:
   devcontainer-build:
     name: devcontainer build
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 

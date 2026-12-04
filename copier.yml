@@ -111,6 +111,11 @@ github_owner:
   type: str
   help: "GitHub owner / org (e.g. 'kaiverse-io')"
 
+codeowners_handle:
+  type: str
+  help: "GitHub username or org/team handle for CODEOWNERS without '@' (e.g. 'km2411' or 'kaiverse-io/founders' — never an org root name)"
+  default: "{{ github_owner }}"
+
 license:
   type: str
   help: "License"

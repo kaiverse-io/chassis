@@ -28,6 +28,7 @@ jobs:
   dispatch:
     name: Ready-gate & dispatch to workforce
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'issues' && github.event.action == 'labeled' && github.event.label.name == 'adlc:auto') ||

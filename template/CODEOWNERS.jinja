@@ -3,44 +3,44 @@
 # Last matching pattern wins.
 
 # Default owner for everything
-*   @{{ github_owner }}
+*   @{{ codeowners_handle }}
 
 # ADRs require explicit sign-off
-docs/decisions/   @{{ github_owner }}
+docs/decisions/   @{{ codeowners_handle }}
 
 # The gates themselves. An agent that can edit the check can make any change pass it, so a
 # change here needs the owner's review, not just a green build (chassis#10).
-justfile                  @{{ github_owner }}
-.github/workflows/        @{{ github_owner }}
-.pre-commit-config.yaml   @{{ github_owner }}
-.opengrep/                @{{ github_owner }}
-.importlinter             @{{ github_owner }}
-pyproject.toml            @{{ github_owner }}
-.claude/settings.json     @{{ github_owner }}
-.codex/                   @{{ github_owner }}
-.mcp.json                 @{{ github_owner }}
-AGENTS.md                 @{{ github_owner }}
-CONSTITUTION.md           @{{ github_owner }}
+justfile                  @{{ codeowners_handle }}
+.github/workflows/        @{{ codeowners_handle }}
+.pre-commit-config.yaml   @{{ codeowners_handle }}
+.opengrep/                @{{ codeowners_handle }}
+.importlinter             @{{ codeowners_handle }}
+pyproject.toml            @{{ codeowners_handle }}
+.claude/settings.json     @{{ codeowners_handle }}
+.codex/                   @{{ codeowners_handle }}
+.mcp.json                 @{{ codeowners_handle }}
+AGENTS.md                 @{{ codeowners_handle }}
+CONSTITUTION.md           @{{ codeowners_handle }}
 # OUTCOMES.md + customers.md define who this serves and what `just verify` must prove;
 # weakening them unreviewed weakens the product/outcome gates.
-OUTCOMES.md                    @{{ github_owner }}
-docs/explanation/customers.md  @{{ github_owner }}
-scripts/check-no-push-main.sh  @{{ github_owner }}
+OUTCOMES.md                    @{{ codeowners_handle }}
+docs/explanation/customers.md  @{{ codeowners_handle }}
+scripts/check-no-push-main.sh  @{{ codeowners_handle }}
 # Skills are steering files too: an agent that can rewrite its own skills unreviewed can change
 # what it does. .agents/memory/ is deliberately not listed; agents write there routinely.
-.agents/skills/           @{{ github_owner }}
+.agents/skills/           @{{ codeowners_handle }}
 {%- if has_runtime_agent %}
 # Runtime-agent definition and its limits: operator-only. An agent that can edit these can lift
 # its own caps, rewrite its instructions or re-trust a poisoned tool.
-prompts/                  @{{ github_owner }}
-src/{{ python_package_name }}/agent_contract/  @{{ github_owner }}
-evals/runtime/            @{{ github_owner }}
+prompts/                  @{{ codeowners_handle }}
+src/{{ python_package_name }}/agent_contract/  @{{ codeowners_handle }}
+evals/runtime/            @{{ codeowners_handle }}
 {%- endif %}
 {%- if has_cli %}
 # Agent-CLI contract, schemas, and doc generators: chassis-owned boundary; extend via slots.
-src/{{ python_package_name }}/agent_cli/       @{{ github_owner }}
-scripts/gen_cli_ref.py                         @{{ github_owner }}
-scripts/gen_llms_txt.py                        @{{ github_owner }}
-schemas/cli/                                   @{{ github_owner }}
-docs/operator-rules.md                         @{{ github_owner }}
+src/{{ python_package_name }}/agent_cli/       @{{ codeowners_handle }}
+scripts/gen_cli_ref.py                         @{{ codeowners_handle }}
+scripts/gen_llms_txt.py                        @{{ codeowners_handle }}
+schemas/cli/                                   @{{ codeowners_handle }}
+docs/operator-rules.md                         @{{ codeowners_handle }}
 {%- endif %}

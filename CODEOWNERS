@@ -1,0 +1,19 @@
+# CODEOWNERS — https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+# Each pattern is matched against the file path from the repo root.
+# Last matching pattern wins.
+
+# Default owner for everything
+*                              @km2411
+
+# Copier template & governance
+copier.yml                     @km2411
+template/                      @km2411
+.github/workflows/             @km2411
+docs/decisions/                @km2411
+SECURITY.md                    @km2411
+justfile                       @km2411
+AGENTS.md                      @km2411
+CONSTITUTION.md                @km2411
+OUTCOMES.md                    @km2411
+docs/explanation/customers.md  @km2411
+.agents/skills/                @km2411
