@@ -94,6 +94,7 @@ clean:
 ci-docs:
     @command -v lychee >/dev/null || { echo "lychee required — run .devcontainer/post-create.sh"; exit 1; }
     lychee --offline --no-progress --exclude-path .venv --exclude-path .cache --exclude-path node_modules --exclude-path graphify-out '**/*.md'
+    @just _ci-feature-map
 {%- if include_docs_drafter %}
     @just _ci-faq-claims
 {%- endif %}
@@ -469,6 +470,11 @@ _ci-faq-claims:
         sys.exit(1)
     print(f"docs/reference/faq.md: verified {len(refs)} referenced path(s).")
 {%- endif %}
+
+# Verify docs/feature-map.md exists, referenced repo paths resolve, and CLI leaf commands appear
+[private]
+_ci-feature-map:
+    @py=python3; [ -x .venv/bin/python ] && py=.venv/bin/python; "$py" scripts/check_feature_map.py{% if has_cli %} --require-cli --package {{ python_package_name }}{% endif %}
 
 # The checks an agent runs locally and the checks CI runs must be the same list. Fails when
 # .github/workflows/ci.yaml runs a `just` step that `ci` does not list, or skips one it does.
