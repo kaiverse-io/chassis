@@ -412,6 +412,40 @@ def test_answer_schemas_loading_validation_and_mcp_output_schema(
     dir_errs = schemas.validate_schemas_dir(sdir)
     assert any("$schema" in e for e in dir_errs) and any("'type'" in e for e in dir_errs)
 
+    secret = tmp_path / "secret.json"
+    secret.write_text('{"$schema": "x", "type": "object"}', encoding="utf-8")
+    (sdir / "escape.schema.json").symlink_to(secret)
+    for bad_ref in ("../../secret.json", "../secret.json", str(secret), "escape.schema.json"):
+        assert schemas.resolve_schema_path(bad_ref, schemas_dir=sdir) is None
+        with pytest.raises(FileNotFoundError):
+            schemas.load_answer_schema(bad_ref, schemas_dir=sdir)
+
+    (sdir / "broken.schema.json").write_text("{not json", encoding="utf-8")
+    with pytest.raises(ValueError, match="invalid JSON"):
+        schemas.load_answer_schema("broken.schema.json", schemas_dir=sdir)
+
+    nested = {"const": "v1", "enum": "v1", "nested": {"count": 1}}
+    nested_schema = {
+        "type": "object",
+        "properties": {
+            "const": {"const": "v1"},
+            "enum": {"enum": ["v1", "v2"]},
+            "nested": {
+                "type": "object",
+                "required": ["count"],
+                "properties": {"count": {"type": "integer"}},
+            },
+        },
+    }
+    assert schemas.validate_against_schema(nested, nested_schema) == []
+    nested_errs = schemas.validate_against_schema(
+        {"const": "v2", "enum": "v3", "nested": {"count": "x"}},
+        nested_schema,
+    )
+    assert any("const" in e for e in nested_errs)
+    assert any("enum" in e for e in nested_errs)
+    assert any("$.nested.count" in e for e in nested_errs)
+
     srv = mcp.build_mcp_server(
         _sample_parser(),
         {"status": lambda a: {"job": a["job"], "state": "ready", "tags": [1]}},

@@ -33,14 +33,22 @@ def _candidate_paths(name: str, schemas_dir: Path) -> list[Path]:
     return seen
 
 
-def _resolve_relative_path(candidate: Path, schemas_dir: Path) -> Path | None:
-    if candidate.is_file():
-        return candidate
+def _contained_file(candidate: Path, base: Path) -> Path | None:
+    try:
+        resolved = candidate.resolve()
+    except OSError:
+        return None
+    if resolved == base or not resolved.is_relative_to(base):
+        return None
+    return resolved if resolved.is_file() else None
+
+
+def _resolve_path_candidate(candidate: Path, base: Path) -> Path | None:
     if not candidate.is_absolute():
-        rel = schemas_dir / candidate
-        if rel.is_file():
-            return rel
-    return None
+        inside = _contained_file(base / candidate, base)
+        if inside is not None:
+            return inside
+    return _contained_file(candidate, base)
 
 
 def resolve_schema_path(
@@ -48,21 +56,23 @@ def resolve_schema_path(
     *,
     schemas_dir: Path = Path("schemas/cli"),
 ) -> Path | None:
-    """Resolve a schema name or path to an existing file, or return None if absent."""
+    """Resolve a schema name or path strictly inside `schemas_dir`, or return None."""
+    if isinstance(schema_name_or_path, str) and not schema_name_or_path.strip():
+        raise ValueError("schema_name_or_path must not be empty")
+    if not schemas_dir.is_dir():
+        return None
+    base = schemas_dir.resolve()
     if isinstance(schema_name_or_path, Path):
-        return _resolve_relative_path(schema_name_or_path, schemas_dir)
+        return _resolve_path_candidate(schema_name_or_path, base)
 
     raw = schema_name_or_path.strip()
-    if not raw:
-        raise ValueError("schema_name_or_path must not be empty")
     direct = Path(raw)
     if "/" in raw or "\\" in raw or direct.is_absolute():
-        return _resolve_relative_path(direct, schemas_dir)
-    if direct.is_file():
-        return direct
-    for cand in _candidate_paths(raw, schemas_dir):
-        if cand.is_file():
-            return cand
+        return _resolve_path_candidate(direct, base)
+    for cand in _candidate_paths(raw, base):
+        found = _contained_file(cand, base)
+        if found is not None:
+            return found
     return None
 
 
