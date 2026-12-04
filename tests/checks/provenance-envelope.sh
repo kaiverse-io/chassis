@@ -21,6 +21,7 @@ cp -R "$tmpdir/." "$work/"
 cd "$work"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e.com
 git config commit.gpgsign false
+rm -f .agents/memory/skill-runs.jsonl
 git add -A && git commit -q -m "chore: base"
 printf '{"prompt":"/arch-review check"}\n' | bash .claude/hooks/log-skill-run.sh
 python3 - <<'PY'
