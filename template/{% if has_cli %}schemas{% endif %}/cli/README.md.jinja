@@ -1,0 +1,10 @@
+# CLI Answer Schemas (`schemas/cli/`)
+
+Place JSON Schema files here as `<command>.schema.json` (for example `status.schema.json` or
+`gate-approve.schema.json`).
+
+Requirements enforced by `just _ci-cli-contract`:
+
+- Every `*.schema.json` file must be valid JSON and declare `"$schema"` and `"type"`.
+- `agent_cli.schemas.load_answer_schema()` loads schemas from this directory by command name or path.
+- `agent_cli.mcp.load_tool_output_schema()` attaches matching schemas as `"outputSchema"` on MCP `tools/list` entries.

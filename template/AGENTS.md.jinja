@@ -26,7 +26,8 @@ src/{{ python_package_name }}/agent_contract/ — runtime-agent baseline: caps, 
 evals/runtime/                   — product-agent evals: pass^k gate, trace-to-eval loop, red-team slot (`just eval-runtime`)
 {%- endif %}
 {%- if has_cli %}
-src/{{ python_package_name }}/agent_cli/      — stdlib-only agent-CLI contract (cliout, manifest, guard, MCP, plugin export)
+src/{{ python_package_name }}/agent_cli/      — stdlib-only agent-CLI contract (cliout, schemas, manifest, guard, MCP, plugin export)
+schemas/cli/                     — JSON answer schemas (`<cmd>.schema.json`) attached as MCP `outputSchema`
 {%- endif %}
 docs/tutorials/                  — learning-oriented guides
 docs/how-to/                     — task-oriented recipes (review-agent-changes.md: who reviews agent PRs{% if has_adlc_dispatch %}; adlc-ready-gate.md: Ready-for-Agent dispatch contract{% endif %})
@@ -78,7 +79,7 @@ docs/decisions/adrs/             — MADR decision records
 - Conventional commits enforced: `feat:`, `fix:`, `docs:`, `chore:`, `refactor:`, `test:`.
 - All significant decisions → MADR ADR in `docs/decisions/adrs/` first.
 {%- if has_cli %}
-- CLI commands must `manifest.declare(...)` an effect; `_ci-cli-contract` enforces manifest, `gen_cli_ref.py --check`, and plugin drift.
+- CLI commands must `manifest.declare(...)` an effect; `_ci-cli-contract` enforces schemas, `llms.txt`, manifest, `gen_cli_ref.py --check`, and plugin drift. See `docs/operator-rules.md`.
 {%- endif %}
 - Coverage ratchet: `fail_under` in `[tool.coverage.report]` (and matching
   `--cov-fail-under` in `just ci-test`) — only ever increase it. Initial floor is

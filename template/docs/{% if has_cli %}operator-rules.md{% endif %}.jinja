@@ -1,0 +1,15 @@
+---
+kind: reference
+status: active
+last_reviewed: <!-- update when reviewing -->
+---
+
+# {{ project_name }} Operator Rules
+
+Rules for agents driving the `{{ python_package_name | replace('_', '-') }}` CLI or MCP server:
+
+1. **Discover before acting:** Run `{{ python_package_name | replace('_', '-') }} guide` or `{{ python_package_name | replace('_', '-') }} commands --json` first to inspect subcommands, options, and effect tiers.
+2. **Always request JSON:** Pass `--json` so stdout carries one pure JSON object (`ok`, `exit`) and diagnostics stay on stderr.
+3. **Halt at boundaries:** Stop immediately on exit `3` (`refused`) or exit `4` (`needs_person`) and escalate to a human operator.
+4. **Never run `person` or `spend` commands autonomously:** Do not invoke `effect=person` or `effect=spend` commands in shell without explicit human authorization; prefer `{{ python_package_name | replace('_', '-') }} mcp` (restricted to `read` and `prepare` tools).
+5. **Respect protected paths:** Never edit `OUTCOMES.md`, `docs/explanation/customers.md`, `schemas/cli/`, or other `CODEOWNERS`-guarded files unless explicitly tasked to change them in a reviewed PR.

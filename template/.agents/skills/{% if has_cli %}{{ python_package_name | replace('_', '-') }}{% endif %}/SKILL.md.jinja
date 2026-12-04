@@ -1,0 +1,17 @@
+---
+name: {{ python_package_name | replace('_', '-') }}
+description: "Route operator and agent tasks through the {{ python_package_name | replace('_', '-') }} CLI and MCP contract (guide, commands --json, mcp, and operator rules)."
+---
+
+# {{ project_name }} Operator Router
+
+Use this skill when driving `{{ python_package_name | replace('_', '-') }}` from a coding or operator agent.
+
+## Routing steps
+
+1. Read [docs/operator-rules.md](../../../docs/operator-rules.md) before invoking any command.
+2. Discover live commands, side-effect tiers, and exit codes:
+   - `{{ python_package_name | replace('_', '-') }} guide --json`
+   - `{{ python_package_name | replace('_', '-') }} commands --json`
+3. Prefer read-only / prepare MCP tools (`{{ python_package_name | replace('_', '-') }} mcp`) over shell commands when an MCP connection is available.
+4. Pass `--json` on CLI invocations and stop immediately on exit `3` (`refused`) or exit `4` (`needs_person`).

@@ -8,9 +8,11 @@ import json
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, TextIO
 
 from .manifest import MCP_ALLOWED_EFFECTS, CommandSpec, collect_manifest
+from .schemas import load_answer_schema, resolve_schema_path
 
 PROTOCOL = "2025-06-18"
 
@@ -22,7 +24,35 @@ class _ToolEntry:
     name: str
     description: str
     input_schema: dict[str, Any]
+    output_schema: dict[str, Any] | None
     handler: ToolHandler | None
+
+
+def load_tool_output_schema(
+    spec: CommandSpec,
+    *,
+    schemas_dir: Path | None = None,
+    output_schemas: Mapping[str, Mapping[str, Any]] | None = None,
+    tool_name: str = "",
+) -> dict[str, Any] | None:
+    """Resolve an MCP tool's outputSchema from overrides, schemas/cli/, or CommandSpec."""
+    if output_schemas is not None:
+        for key in (spec.path, tool_name, spec.path.replace(" ", "-"), spec.path.replace(" ", "_")):
+            if key and key in output_schemas:
+                return dict(output_schemas[key])
+    if spec.output_schema is not None:
+        return dict(spec.output_schema)
+    target_dir = schemas_dir if schemas_dir is not None else Path("schemas/cli")
+    if target_dir.is_dir():
+        for candidate in (spec.path, tool_name):
+            if not candidate:
+                continue
+            resolved = resolve_schema_path(candidate, schemas_dir=target_dir)
+            if resolved is not None:
+                return load_answer_schema(resolved, schemas_dir=target_dir)
+    if spec.schema is not None:
+        return dict(spec.schema)
+    return None
 
 
 def _tool_name(prefix: str, spec_path: str) -> str:
@@ -107,14 +137,16 @@ class McpServer:
         }
 
     def _handle_list(self, ident: Any) -> dict[str, Any]:
-        tools = [
-            {
+        tools: list[dict[str, Any]] = []
+        for entry in (self._tools[k] for k in sorted(self._tools)):
+            item: dict[str, Any] = {
                 "name": entry.name,
                 "description": entry.description,
                 "inputSchema": entry.input_schema,
             }
-            for entry in (self._tools[k] for k in sorted(self._tools))
-        ]
+            if entry.output_schema is not None:
+                item["outputSchema"] = entry.output_schema
+            tools.append(item)
         return {"jsonrpc": "2.0", "id": ident, "result": {"tools": tools}}
 
     def _handle_call(self, ident: Any, params: Any) -> dict[str, Any]:
@@ -161,6 +193,8 @@ def build_mcp_server(
     name: str,
     version: str,
     tool_descriptions: Mapping[str, str] | None = None,
+    schemas_dir: Path | None = None,
+    output_schemas: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> McpServer:
     """Build an McpServer exposing only read/prepare commands marked mcp=True."""
     specs = collect_manifest(parser)
@@ -179,9 +213,19 @@ def build_mcp_server(
         schema = (
             dict(spec.schema) if spec.schema is not None else {"type": "object", "properties": {}}
         )
+        out_schema = load_tool_output_schema(
+            spec,
+            schemas_dir=schemas_dir,
+            output_schemas=output_schemas,
+            tool_name=tname,
+        )
         handler = _resolve_handler(handlers, spec.path, tname)
         tools[tname] = _ToolEntry(
-            name=tname, description=desc, input_schema=schema, handler=handler
+            name=tname,
+            description=desc,
+            input_schema=schema,
+            output_schema=out_schema,
+            handler=handler,
         )
     return McpServer(name=name, version=version, tools=tools)
 

@@ -22,6 +22,7 @@ class _DeclaredSpec:
     mcp: bool
     schema: dict[str, Any] | None
     summary: str
+    output_schema: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,7 @@ class CommandSpec:
     mcp: bool
     schema: dict[str, Any] | None
     options: tuple[str, ...]
+    output_schema: dict[str, Any] | None = None
 
 
 def declare(
@@ -45,6 +47,7 @@ def declare(
     mcp: bool = False,
     schema: dict[str, Any] | None = None,
     summary: str = "",
+    output_schema: dict[str, Any] | None = None,
 ) -> argparse.ArgumentParser:
     """Attach agent-CLI effect and interface metadata to an argparse subparser."""
     if effect not in VALID_EFFECTS:
@@ -55,6 +58,7 @@ def declare(
         mcp=mcp,
         schema=dict(schema) if schema is not None else None,
         summary=summary,
+        output_schema=dict(output_schema) if output_schema is not None else None,
     )
     parser.set_defaults(**{_SPEC_ATTR: spec})
     return parser
@@ -129,6 +133,9 @@ def collect_manifest(parser: argparse.ArgumentParser, *, prog: str = "") -> list
                 mcp=declared.mcp,
                 schema=dict(declared.schema) if declared.schema is not None else None,
                 options=_option_flags(leaf),
+                output_schema=(
+                    dict(declared.output_schema) if declared.output_schema is not None else None
+                ),
             )
         )
     return sorted(specs, key=lambda item: item.path)

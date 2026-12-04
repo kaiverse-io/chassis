@@ -229,7 +229,13 @@ def register_standard_commands(
     )
     mcp_p.set_defaults(
         _handler=lambda _a: serve_stdio(
-            build_mcp_server(root_parser, handlers, name=engine_name, version=version)
+            build_mcp_server(
+                root_parser,
+                handlers,
+                name=engine_name,
+                version=version,
+                schemas_dir=root / "schemas" / "cli",
+            )
         )
     )
 

@@ -19,7 +19,17 @@ else
 fi
 
 # ── Default stamp (has_cli=false): zero agent_cli overhead ────────────────────
-for p in src/*/agent_cli scripts/gen_cli_ref.py tests/test_agent_cli_contract.py; do
+for p in \
+  src/*/agent_cli \
+  scripts/gen_cli_ref.py \
+  scripts/gen_llms_txt.py \
+  tests/test_agent_cli_contract.py \
+  schemas/cli \
+  docs/operator-rules.md \
+  docs/explanation/agent-friendly-cli.md \
+  docs/tutorials/give-your-agent-*.md \
+  .agents/skills/default-project \
+  .agents/skills/default_project; do
   if compgen -G "$tmpdir/$p" >/dev/null; then
     echo "FAIL: default stamp contains $p (zero overhead when has_cli=false)"
     exit 1
@@ -29,7 +39,7 @@ grep -q 'has_cli: false' "$tmpdir/.copier-answers.yml" || {
   echo "FAIL: .copier-answers.yml missing has_cli: false"
   exit 1
 }
-if grep -qE 'agent_cli|_ci-cli-contract|gen_cli_ref' \
+if grep -qE 'agent_cli|_ci-cli-contract|gen_cli_ref|gen_llms_txt|operator-rules|schemas/cli' \
   "$tmpdir/AGENTS.md" "$tmpdir/justfile" "$tmpdir/CODEOWNERS" \
   "$tmpdir/ARCHITECTURE.md" "$tmpdir/pyproject.toml"; then
   echo "FAIL: default stamp mentions agent_cli when has_cli=false"
@@ -48,6 +58,7 @@ cd "$s"
 for p in \
   src/cli_project/agent_cli/__init__.py \
   src/cli_project/agent_cli/cliout.py \
+  src/cli_project/agent_cli/schemas.py \
   src/cli_project/agent_cli/manifest.py \
   src/cli_project/agent_cli/guard.py \
   src/cli_project/agent_cli/playbooks.py \
@@ -56,6 +67,12 @@ for p in \
   src/cli_project/agent_cli/plugin.py \
   src/cli_project/agent_cli/cli_wiring.py \
   scripts/gen_cli_ref.py \
+  scripts/gen_llms_txt.py \
+  schemas/cli/README.md \
+  .agents/skills/cli-project/SKILL.md \
+  docs/operator-rules.md \
+  docs/explanation/agent-friendly-cli.md \
+  docs/tutorials/give-your-agent-cli_project.md \
   tests/test_agent_cli_contract.py; do
   test -f "$p" || { echo "FAIL: has_cli=true did not stamp $p"; exit 1; }
 done
@@ -63,6 +80,15 @@ done
 grep -q 'agent_cli/' CODEOWNERS || { echo "FAIL: CODEOWNERS missing agent_cli/"; exit 1; }
 grep -q 'scripts/gen_cli_ref.py' CODEOWNERS || {
   echo "FAIL: CODEOWNERS missing scripts/gen_cli_ref.py"
+  exit 1
+}
+grep -q 'scripts/gen_llms_txt.py' CODEOWNERS || {
+  echo "FAIL: CODEOWNERS missing scripts/gen_llms_txt.py"
+  exit 1
+}
+grep -q 'schemas/cli/' CODEOWNERS || { echo "FAIL: CODEOWNERS missing schemas/cli/"; exit 1; }
+grep -q 'docs/operator-rules.md' CODEOWNERS || {
+  echo "FAIL: CODEOWNERS missing docs/operator-rules.md"
   exit 1
 }
 grep -q '^\[tool\.cli_project\.agent_cli\]' pyproject.toml || {
@@ -77,6 +103,10 @@ uv run pytest -q tests/test_agent_cli_contract.py
 just ci-arch
 just _ci-file-size
 just _ci-agents-size
+just _ci-skills
+if command -v lychee >/dev/null 2>&1; then
+  just ci-docs
+fi
 just _ci-gate-integrity
 just _ci-cli-contract
 
@@ -143,7 +173,44 @@ PY
 
 uv run python scripts/gen_cli_ref.py
 uv run python scripts/gen_cli_ref.py --check
+uv run python scripts/gen_llms_txt.py
+uv run python scripts/gen_llms_txt.py --check
+grep -q 'docs/operator-rules.md' llms.txt || { echo "FAIL: llms.txt missing docs/operator-rules.md"; exit 1; }
+grep -q '.agents/skills/cli-project/SKILL.md' llms.txt || {
+  echo "FAIL: llms.txt missing cli-project router skill"
+  exit 1
+}
 just _ci-cli-contract
+
+# Validate schemas/cli/*.schema.json and live MCP outputSchema attachment
+cat > schemas/cli/status.schema.json <<'JSON'
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["id"],
+  "properties": {
+    "id": {"type": "string"}
+  }
+}
+JSON
+just _ci-cli-contract
+
+cat > schemas/cli/broken.schema.json <<'JSON'
+{"properties": {"id": {"type": "string"}}}
+JSON
+if just _ci-cli-contract >/dev/null 2>&1; then
+  echo "FAIL: _ci-cli-contract accepted schema without \$schema or type"
+  exit 1
+fi
+rm -f schemas/cli/broken.schema.json
+
+# Verify llms.txt drift fails _ci-cli-contract when llms.txt exists
+printf 'stale\n' > llms.txt
+if just _ci-cli-contract >/dev/null 2>&1; then
+  echo "FAIL: _ci-cli-contract accepted stale llms.txt"
+  exit 1
+fi
+uv run python scripts/gen_llms_txt.py
 
 # Guard must exit 3 on person command and protected path, and 0 on read command
 set +e
@@ -158,9 +225,10 @@ set -e
 [ "$rc_path" -eq 3 ] || { echo "FAIL: guard allowed protected path (rc=$rc_path)"; exit 1; }
 [ "$rc_ok" -eq 0 ] || { echo "FAIL: guard blocked read command (rc=$rc_ok)"; exit 1; }
 
-# MCP tools/list must include read mcp=True tool and never person command
+# MCP tools/list must include read mcp=True tool with outputSchema and never person command
 mcp_reply=$(printf '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n' | uv run python -m cli_project.sample_cli mcp)
 echo "$mcp_reply" | grep -q 'sample_cli_status' || { echo "FAIL: MCP missing sample_cli_status"; exit 1; }
+echo "$mcp_reply" | grep -q '"outputSchema"' || { echo "FAIL: MCP missing outputSchema"; exit 1; }
 if echo "$mcp_reply" | grep -q 'approve'; then
   echo "FAIL: MCP exposed person command"
   exit 1
