@@ -1,7 +1,7 @@
 ---
 kind: explanation
 status: active
-last_reviewed: 2026-08-09
+last_reviewed: 2026-12-04
 ---
 
 # Chassis design: the two planes, the buckets, and the layers
@@ -21,10 +21,10 @@ from four documents. Each links to the section or ADR that earns it.
 | **Observe, advise, or gate — never intercept** | A cockpit tool may read after the fact, answer when asked, or block loudly — never silently rewrite what the agent perceives | [The harness plane](#the-harness-plane-what-chassis-will-and-wont-put-between-an-agent-and-its-context), [ADR-004](../decisions/adrs/adr-004-no-silent-rewriters.md) |
 | **Guarantees don't depend on the harness** | Bucket A/B enforcement (Guardrails, Ratchet) runs in CI/git regardless of what wrote the commit; Governance has a real adapter per harness (Claude Code, Codex CLI, goose), each trust-gated or coarser than CI — real, but still not the safety floor. The Cockpit remains Claude-Code-specific | [Harness neutrality: what's guaranteed vs. what's harness-specific](#harness-neutrality-whats-guaranteed-vs-whats-harness-specific) |
 | **Reduce the need to read, don't compress the symptom** | Token frugality comes from structure/recall/memory tools and native platform features, not from filtering what the agent sees | [The harness plane](#the-harness-plane-what-chassis-will-and-wont-put-between-an-agent-and-its-context) |
-| **Two planes, one job** | Chassis is Plane 1 (how the software gets built) only; Plane 2 (what it does once shipped) is the product's own architecture, never chassis's | [The two planes](#the-two-planes) |
+| **Two planes, opt-in seams** | Default stamps are Plane 1 (how software gets built); Plane-2 runtime, CLI, and ADLC contracts (`has_runtime_agent`, `has_cli`, `has_adlc_dispatch`) are opt-in and off by default | [The two planes](#the-two-planes) |
 | **Own your prompts, own your context window** | Of 12-factor-agents' twelve factors, only F2 and F3 describe *any* agent's behavior — including the one building this repo — so they're the only two chassis claims | [The two planes](#the-two-planes) |
 | **Curated is not exhaustive** | Memory is small and deliberate (a human decided this mattered); Context Engineering is large and automatic (indexes everything, judges nothing) — conflating them breaks both | [Memory vs. Context Engineering](#memory-vs-context-engineering-curated-vs-exhaustive) |
-| **One canonical copy, thin adapters** | Content lives once, harness-agnostic; a symlink adapts it to whatever tool currently expects it — swap the harness, not the content | [Tools/Skills](#toolsskills-the-same-portability-pattern-twice) |
+| **One canonical copy, thin adapters** | Content lives once, harness-agnostic; a symlink adapts it to whatever tool currently expects it — swap the harness, not the content | [Skills](#skills-a-canonical-copy-symlinked-to-the-harness) |
 | **Compounding, not one-time** | A stamped project keeps receiving chassis's improvements via `copier update`; a one-time template copy doesn't | [The problem](#the-problem) |
 | **Thin by discipline** | The forcing function is `just accept` under ~2 minutes — the minimum that makes a project *start right*, not a superset that makes it *start slow* | [The thin-chassis discipline](#the-thin-chassis-discipline) |
 | **Generic only, nothing project-specific** | No consuming project's name or rule ever ships here — a project's own needs go in its own slots | [CONTRIBUTING.md](../../CONTRIBUTING.md#ground-rules) |
@@ -84,7 +84,16 @@ Claude Code writing the support agent's code, in a devcontainer chassis provisio
 cockpit watching *your* sessions and `/dev-coach` making sure you don't keep re-explaining the
 same architectural constraint. Plane 2 is the support agent itself, once deployed, deciding how
 to route a ticket and when to escalate to a human. Different agents, different failure modes,
-different loops. Chassis only ever touches the first one.
+different loops. The default chassis stamp stays on Plane 1. When a project explicitly opts into
+domain-agnostic Plane-2 contracts (`has_runtime_agent`, `has_cli`, or `has_adlc_dispatch` in
+`copier.yml`, all off by default), chassis stamps thin interface and safety boundaries
+(`agent_contract/` and `evals/runtime/`, `agent_cli/`, or `.github/workflows/adlc-dispatch.yaml`)
+while leaving all product logic in the repository's own slots.
+
+Likewise, `evals/` is split along this boundary: `evals/dev/` (default) validates Plane-1
+dev-process skills via golden ablation fixtures (`just eval-gate`), while `evals/runtime/` (opt-in
+via `has_runtime_agent`) provides the Plane-2 `pass^k` and red-team slot (`just eval-runtime`). Both
+enforce provenance envelopes so dirty working trees and stale artifact hashes fail the gate.
 
 ## The bucket axis: how strict is it
 
@@ -98,11 +107,13 @@ Every tool is wired in from day one. What varies is *how it behaves*:
   ([ADR-005](../decisions/adrs/adr-005-coverage-fail-under-stamp.md)).
 - **C (On-demand):** installed, never blocks. Run when useful. The AI-usage cockpit lives here.
 - **D (Wired-but-waiting):** the job/slot exists in CI and config from day one, but it's a no-op
-  until its input exists. The eval gate needs a model call; the ADLC agent-change gate needs
-  agent-affecting paths to actually change. The slot means the gate is trivially activatable —
-  no retrofit. (The former arch-drift slot needed an architecture model to check against — a
-  per-component `ARCHITECTURE.md` convention now supplies that, so it graduated to bucket A
-  (`just ci-arch`, coverage) plus bucket C (`/arch-review`, accuracy) instead of staying dormant.)
+  until its input exists. `evals/dev/` (`just eval-gate`) validates dev skills once golden
+  ablation fixtures exist, `evals/runtime/` (`just eval-runtime`, opt-in via `has_runtime_agent`)
+  waits for runtime-agent suites, and the ADLC agent-change gate waits for agent-affecting paths
+  to actually change. The slot means the gate is trivially activatable — no retrofit. (The former
+  arch-drift slot needed an architecture model to check against — a per-component `ARCHITECTURE.md`
+  convention now supplies that, so it graduated to bucket A (`just ci-arch`, coverage) plus
+  bucket C (`/arch-review`, accuracy) instead of staying dormant.)
 
 ## The layer axis: what is it for
 
@@ -152,8 +163,8 @@ flowchart BT
 | **Memory** | What did we deliberately choose to remember forever? | — (adjacent to F3, but curated not automatic) | `.agents/memory/` — git-tracked, one file per insight, `MEMORY.md` index | A (git-tracked) |
 | **Context Engineering** | How does the agent spend fewer tokens re-discovering what's already known? | F3 — Own your Context Window | `graphify` (structure), `ctx` (session recall) | C |
 | **Tools/Skills** | How do new capabilities get provisioned, portably? | — | `.agents/skills/` (SKILL.md open standard) + `.claude/skills` symlink — canonical-then-adapt | C |
-| **Coaching** | How does friction turn into a durable rule? | — (meta: F2/F3 applied reflexively) | `/dev-coach`, `/arch-review`, AI Engineer Coach, `codeburn`/`abtop` — consumes Memory + Context Engineering + Tools | C |
-| **Readiness** | What's provisioned now so it's trivial to activate later? | — | `evals/`, ADLC agent-change gate | D |
+| **Coaching** | How does friction turn into a durable rule? | — (meta: F2/F3 applied reflexively) | `/dev-coach`, `/arch-review`, `/product-discovery`, `/state-machine-audit`, AI Engineer Coach, `codeburn`/`abtop` — consumes Memory + Context Engineering + Tools | C |
+| **Readiness** | What's provisioned now so it's trivial to activate later? | — | `evals/dev/` (plus opt-in `evals/runtime/`), ADLC agent-change gate | D |
 
 ### Determinism is the point of the Foundation group
 
@@ -288,6 +299,10 @@ function: `just accept` stamps a throwaway project and checks its `just ci` pass
 
 - [The AI-usage cockpit](ai-usage-cockpit.md) — the Context Engineering and Coaching layers,
   expanded: what each of the five tools does and how the loop closes back into `AGENTS.md`.
+- [Harness & cockpit](harness-and-cockpit.md) — per-harness governance adapters and day-to-day usage.
+- [Skill lifecycle principles](skill-lifecycle-principles.md) — skill promotion, ablation, and pruning rules.
+- [Customers & ICP](customers.md) — who chassis serves and the evidence-tagged assumption log.
+- [Meta-KPIs](meta-kpis.md) — how chassis measures itself against the four persona KPIs.
 - [Devcontainer persistence](devcontainer-persistence.md) — the Substrate layer, expanded: what
   survives a rebuild and what doesn't.
 - [ADR log](../decisions/adrs/) — the decision records behind the lines drawn here.

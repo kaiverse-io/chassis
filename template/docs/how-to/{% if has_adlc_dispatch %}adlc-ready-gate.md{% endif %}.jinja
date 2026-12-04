@@ -1,6 +1,6 @@
 # Ready-for-Agent Issue Gate & ADLC Dispatch
 
-This repository opts into the `has_adlc_dispatch` workflow ([adlc-dispatch.yaml](../../.github/workflows/adlc-dispatch.yaml)), which validates that an issue meets the **Ready-for-Agent** contract before dispatching it to `kaiverse-io/workforce` (`POST /github-trigger`).
+This repository opts into the `has_adlc_dispatch` workflow ([adlc-dispatch.yaml](../../.github/workflows/adlc-dispatch.yaml)), which validates that an issue meets the **Ready-for-Agent** contract before dispatching it to an external ADLC worker ingress (`POST /github-trigger`).
 
 ## Ready-Gate Contract
 
@@ -82,4 +82,4 @@ The workflow sends a `POST` request to `<WORKFORCE_INGRESS_URL>/github-trigger` 
 }
 ```
 
-Workforce validates `source`, `author_association`, `project_status`, `blocked_by_open`, and `open_linked_prs` in its `RepoEventPort` / `evaluate_adlc_eligibility` gate, wraps the issue `body` in `delimit_untrusted_text`, deduplicates worker tasks by `(repo, issue_number)`, and uses `project_id` / `project_item_id` for Project V2 status transitions. Human merge review ([review-agent-changes.md](review-agent-changes.md)) and [OUTCOMES.md](../../OUTCOMES.md) gates remain mandatory.
+The worker ingress validates `source`, `author_association`, `project_status`, `blocked_by_open`, and `open_linked_prs` in its `RepoEventPort` / `evaluate_adlc_eligibility` gate, wraps the issue `body` in `delimit_untrusted_text`, deduplicates worker tasks by `(repo, issue_number)`, and uses `project_id` / `project_item_id` for Project V2 status transitions. Human merge review ([review-agent-changes.md](review-agent-changes.md)) and [OUTCOMES.md](../../OUTCOMES.md) gates remain mandatory.

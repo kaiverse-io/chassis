@@ -95,7 +95,7 @@ has_cli:
 
 has_adlc_dispatch:
   type: bool
-  help: "Add opt-in GitHub ADLC dispatcher workflow (.github/workflows/adlc-dispatch.yaml) and Ready-for-Agent issue contract (docs/how-to/adlc-ready-gate.md) for product repos dispatching Ready issues to kaiverse-io/workforce? Off by default so plain library repos carry zero extra workflow overhead."
+  help: "Add opt-in GitHub ADLC dispatcher workflow (.github/workflows/adlc-dispatch.yaml) and Ready-for-Agent issue contract (docs/how-to/adlc-ready-gate.md) for product repos dispatching Ready issues to an external ADLC worker ingress? Off by default so plain library repos carry zero extra workflow overhead."
   default: false
 
 author_name:

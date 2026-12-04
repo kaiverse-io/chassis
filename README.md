@@ -34,16 +34,37 @@ copier update --trust    # pulls the latest *tag*, not main HEAD
 
 | Bucket | Behavior | Contents |
 |---|---|---|
-| **A — Guardrails** | Blocks commit / CI when wrong is always wrong | `AGENTS.md`, ruff + mypy, import-linter slot, opengrep self-weakening + prompts-as-code, gitleaks, conventional commits, CODEOWNERS, Diátaxis docs, `prompts/` convention, `ARCHITECTURE.md` coverage (`just ci-arch`), 4-layer devcontainer, per-harness Governance (`.claude/settings.json`, `.codex/config.toml` + rules, `GOOSE_MODE`) |
-| **B — Ratcheting** | Present from day one; thresholds only rise | Coverage floor (`coverage_fail_under`, default `0`), complexity ceiling |
-| **C — On-demand** | Installed, never blocking | [AI-usage cockpit](docs/explanation/ai-usage-cockpit.md): `codeburn`, `abtop`, AI Engineer Coach, `graphify`, `ctx`; `/arch-review` and `/dev-coach` skills *(their signal-capture tools are agent-agnostic; the loop-closing skills themselves are Claude-Code-native today)*; opt-in `/security-audit` (Cloudflare's disprove-before-report audit, `include_security_audit`, off by default — [ADR-012](docs/decisions/adrs/adr-012-security-audit-skill.md)); opt-in `/ub-mode` coding discipline (`include_ub_mode`, off by default) with pinned `just crap` / `just dry` / `just mutate` quality gates ([ADR-008](docs/decisions/adrs/adr-008-ub-mode-and-pinned-quality-tools.md)); opt-in `/docs-drafter` verified FAQ & customer-wiki drafting skill (`include_docs_drafter`, off by default); opt-in automated releases (`enable_release_automation` → release-please) |
-| **D — Wired-but-waiting** | Slot exists; no-op until input exists | `evals/` gate, ADLC agent-change gate |
+| **A — Guardrails** | Blocks commit / CI when wrong is always wrong | `AGENTS.md`, `CONSTITUTION.md`, `OUTCOMES.md` + `customers.md` CODEOWNERS & `feat:` PR product-gate, ruff + mypy, import-linter slot, opengrep self-weakening + prompts-as-code, gitleaks, conventional commits, root & path `CODEOWNERS` (`codeowners_handle`), Diátaxis docs, `prompts/` convention, `ARCHITECTURE.md` coverage (`just ci-arch`), `just test-fast` / `just verify`, Layer-1 `runtime-image.yaml` build workflow (with VCS revision labels), 4-layer devcontainer, per-harness Governance (`.claude/settings.json`, `.codex/config.toml` + rules, `GOOSE_MODE`) |
+| **B — Ratcheting** | Present from day one; thresholds only rise | Coverage floor (`coverage_fail_under`, default `0`), complexity ceiling, active `OUTCOMES.md` + `customers.md` assumption/KPI ratchets |
+| **C — On-demand** | Installed, never blocking | [AI-usage cockpit](docs/explanation/ai-usage-cockpit.md): `codeburn`, `abtop`, AI Engineer Coach *(opt-in)*, `graphify`, `ctx`; default skills `/arch-review`, `/dev-coach`, `/product-discovery`, `/state-machine-audit` *(signal capture is agent-agnostic; loop-closing skills are Claude-Code-native today)*; plus opt-in features via the Copier flags below |
+| **D — Wired-but-waiting** | Slot exists; no-op until input exists | `evals/dev/` skill ablation gate (`just eval-gate`, with provenance checks), ADLC agent-change gate, plus opt-in `evals/runtime/` `pass^k` gate (`has_runtime_agent`) |
+
+### Copier options & opt-in flags
+
+All heavy or opinionated capabilities default to **`false`** (`default` stamps keep `just accept` fast):
+
+| Flag / Option | Default | What it enables |
+|---|---|---|
+| `coverage_fail_under` | `0` | Initial `pytest-cov` floor (`0`–`100`) stamped into `pyproject.toml` and `justfile` ([ADR-005](docs/decisions/adrs/adr-005-coverage-fail-under-stamp.md)) |
+| `codeowners_handle` | `github_owner` | GitHub user or `org/team` handle (without `@`) written to `CODEOWNERS` |
+| `include_ts` | `false` | TypeScript devcontainer cache & VS Code tooling (scaffolds no TS files) |
+| `include_iac` | `false` | Deterministic OpenTofu/Terraform `just ci-infra` gates + IaC OPA/Opengrep rules |
+| `install_ai_coach` | `false` | Builds AI Engineer Coach VS Code extension from upstream source at pinned commit |
+| `enable_docker_outside_of_docker` | `false` | Forwards host `docker.sock` inside the devcontainer |
+| `include_ub_mode` | `false` | `/ub-mode` skill + pinned `just crap` / `just dry` / `just mutate` gates ([ADR-008](docs/decisions/adrs/adr-008-ub-mode-and-pinned-quality-tools.md)) |
+| `include_security_audit` | `false` | Cloudflare's disprove-before-report `/security-audit` skill ([ADR-012](docs/decisions/adrs/adr-012-security-audit-skill.md)) |
+| `include_docs_drafter` | `false` | `/docs-drafter` verified-facts FAQ and customer-wiki drafting skill |
+| `include_likec4` | `false` | LikeC4 Architecture-as-Code slot (`docs/architecture/model.c4` + `just arch-validate`) |
+| `enable_release_automation` | `false` | Automated release PRs, `CHANGELOG.md`, and SemVer tags via `release-please` |
+| `has_runtime_agent` | `false` | Plane-2 runtime-agent contract (`agent_contract/`, OTel provenance, `evals/runtime/` `pass^k` gate) |
+| `has_cli` | `false` | Agent-friendly CLI contract (`agent_cli/`, NDJSON, schemas, `mcp`, `guard`, `llms.txt`, [ADR-015](docs/decisions/adrs/adr-015-agent-cli-contract.md)) |
+| `has_adlc_dispatch` | `false` | Opt-in Ready-for-Agent issue gate + GitHub ADLC dispatch workflow |
 
 The cockpit closes the loop: session history (`ctx`), cost/context (`codeburn` / `abtop`), codebase graph (`graphify`), and `/dev-coach` turning signal into durable `AGENTS.md` rules — asked-for, never silent.
 
 ## Working on chassis itself
 
-Chassis has a standalone devcontainer — clone this repo alone and reopen in container. `post-create.sh`, Claude Code settings/hooks, and `dev-coach` are **symlinks into `template/`**, so chassis dogfoods the identical cockpit it ships. `just ci` lints the chassis; `just accept` stamps a throwaway project and requires its `just ci` green (~2 minutes ceiling — if slower, the chassis is too heavy).
+Chassis has a standalone devcontainer — clone this repo alone and reopen in container. `post-create.sh`, Claude Code settings/hooks, `dev-coach`, and `harness-and-cockpit.md` are **symlinks into `template/`**, so chassis dogfoods the identical cockpit it ships. `just ci` lints the chassis; `just accept` stamps throwaway projects and runs all `tests/checks/*.sh` plus their `just ci` gates (~2 minutes ceiling — if slower, the chassis is too heavy).
 
 ## Versioning
 
@@ -54,8 +75,10 @@ SemVer tags + [`CHANGELOG.md`](CHANGELOG.md). Consumers resolve the **latest tag
 - [Design](docs/explanation/design.md) — principles, two-plane model, A/B/C/D buckets, thin-chassis discipline
 - [Meta-KPIs](docs/explanation/meta-kpis.md) — how chassis measures itself
 - [Customers & ICP](docs/explanation/customers.md) — personas, evidence-tagged assumptions, and evolution log
-- [AI-usage cockpit](docs/explanation/ai-usage-cockpit.md)
-- [Devcontainer persistence](docs/explanation/devcontainer-persistence.md)
+- [AI-usage cockpit](docs/explanation/ai-usage-cockpit.md) — signal capture and the `/dev-coach` feedback loop
+- [Harness & cockpit](docs/explanation/harness-and-cockpit.md) — per-harness governance adapters and daily cockpit usage
+- [Skill lifecycle principles](docs/explanation/skill-lifecycle-principles.md) — skill promotion, ablation (`evals/dev/`), and pruning
+- [Devcontainer persistence](docs/explanation/devcontainer-persistence.md) — Substrate caches and rebuild behavior
 - [ADR log](docs/decisions/adrs/)
 
 ## Contributing

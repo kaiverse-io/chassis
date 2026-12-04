@@ -14,7 +14,20 @@ just ci          # run all checks
 | Command | What it does |
 |---|---|
 | `just ci` | Exactly what CI runs: lint, types, import boundaries, shell lint, file size, gate integrity, tests, docs links, architecture coverage |
+| `just test-fast <paths>` | Fast targeted `pytest` run skipping the whole-package coverage floor |
 | `just verify` | Run before calling a task done: `just ci` plus the project's own end-to-end checks |
+{%- if has_runtime_agent %}
+| `just eval-runtime` | Run the runtime-agent `pass^k` gate (`evals/runtime/`, [contract](docs/explanation/runtime-agent-contract.md)) |
+{%- endif %}
+{%- if has_cli %}
+| `just _ci-cli-contract` | Validate agent-CLI schemas, `llms.txt`, manifest, and generated docs ([operator rules](docs/operator-rules.md)) |
+{%- endif %}
+{%- if include_likec4 %}
+| `just arch-validate` | Validate LikeC4 C4 architecture model (`docs/architecture/model.c4`) |
+{%- endif %}
+{%- if include_iac %}
+| `just ci-infra` | Run deterministic OpenTofu/Terraform, `tflint`, `trivy`, and Conftest/OPA gates |
+{%- endif %}
 | `just fmt` | Auto-format (ruff) |
 | `just sync` | Sync deps with uv |
 | `just lint` | Run all pre-commit hooks |
