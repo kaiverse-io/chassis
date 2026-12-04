@@ -1,7 +1,7 @@
 ---
 kind: agent-context
 status: active
-last_reviewed: 2026-08-09
+last_reviewed: 2026-12-04
 ---
 
 # Chassis — Agent Context
@@ -16,21 +16,25 @@ last_reviewed: 2026-08-09
 `kaiverse-io/chassis` is a [Copier](https://copier.readthedocs.io/) template. Running
 `copier copy gh:kaiverse-io/chassis <dest> --trust` stamps a new project with:
 
-- Guardrails (A): AGENTS.md, ruff/mypy, import-linter boundary slot, opengrep self-weakening,
-  gitleaks, conventional commits, CODEOWNERS, Diátaxis docs, pre-commit, `ARCHITECTURE.md`
-  coverage gate (`just ci-arch`).
+- Guardrails (A): `AGENTS.md`, `CONSTITUTION.md`, `OUTCOMES.md` + `customers.md`
+  CODEOWNERS & `feat:` PR product-gate, ruff/mypy, import-linter boundary slot, opengrep
+  self-weakening + prompts-as-code, gitleaks, conventional commits, root & path
+  `CODEOWNERS` (`codeowners_handle`), Diátaxis docs, pre-commit, `ARCHITECTURE.md`
+  coverage gate (`just ci-arch`), `just test-fast` / `just verify`, Layer-1 `runtime-image.yaml`.
 - Governance (A): per-harness config — `.claude/settings.json` (Claude Code),
   `.codex/config.toml` + `.codex/rules/` (Codex CLI), `GOOSE_MODE` (goose) — plus `AGENTS.md`
   Forbidden Patterns. Each requires a human to trust the project on their own machine first;
   see [design.md](docs/explanation/design.md#harness-neutrality-whats-guaranteed-vs-whats-harness-specific).
 - Ratcheting gates (B): coverage floor (only-increase; stamped via Copier
   `coverage_fail_under` into both `fail_under` and `--cov-fail-under`; enforced by
-  `just ci-test`). On `copier update`, projects must carry their current answer so a
-  default of `0` cannot silently lower a raised floor. Complexity ceiling.
-- On-demand tools (C): the AI-usage cockpit — codeburn, abtop, AI Engineer Coach, graphify,
-  ctx; the `/arch-review` skill (architecture-doc accuracy); opt-in automated releases
-  (`enable_release_automation` → release-please, off by default).
-- Wired-but-waiting slots (D): eval gate, ADLC agent-change gate.
+  `just ci-test`), complexity ceiling, active `OUTCOMES.md` + `customers.md` ratchets.
+- On-demand tools (C): the AI-usage cockpit (`codeburn`, `abtop`, opt-in AI Engineer Coach,
+  `graphify`, `ctx`), default skills (`/arch-review`, `/dev-coach`, `/product-discovery`,
+  `/state-machine-audit`), plus opt-in flags in `copier.yml` (`include_iac`, `include_likec4`,
+  `include_ub_mode`, `include_security_audit`, `include_docs_drafter`, `has_runtime_agent`,
+  `has_cli`, `has_adlc_dispatch`, `enable_release_automation`).
+- Wired-but-waiting slots (D): `evals/dev/` ablation gate (`just eval-gate`, with provenance
+  checks), ADLC agent-change gate, and opt-in `evals/runtime/` `pass^k` gate (`has_runtime_agent`).
 
 See [docs/explanation/design.md](docs/explanation/design.md) for the full breakdown of *why*
 each piece exists — the two-plane model, the buckets, the ten capability layers, and the
@@ -40,17 +44,21 @@ harness-plane rules for what may sit between an agent and its context.
 
 ```
 copier.yml             — Copier config: variables, tasks, subdirectory pointer
+CODEOWNERS             — Root governance ownership (@kaiverse-io/founders)
 template/              — Everything stamped into new projects (Jinja2 templates)
   AGENTS.md.jinja      — Canonical AI context for the stamped project
   pyproject.toml.jinja — uv + ruff + mypy + pytest + import-linter
-  justfile.jinja        — The one runner (just ci, just fmt, just sync …)
+  justfile.jinja       — The one runner (just ci, just test-fast, just verify …)
   .pre-commit-config.yaml.jinja
   .importlinter.jinja  — Boundary contract slot (project fills)
-  .opengrep/rules/     — self-weakening rules (generic, shipped by default)
-  .github/workflows/   — CI calling just ci-*
+  .opengrep/rules/     — self-weakening & prompts-as-code rules (plus opt-in IaC)
+  .github/workflows/   — CI calling just ci-*, ADLC gate, runtime image, opt-in workflows
   .claude/, .agents/   — Claude Code settings/hooks, skills, memory seed
-  src/ tests/ docs/    — Project skeleton
-docs/                  — Chassis's own Diátaxis docs
+  evals/               — dev/ skill ablation gate + opt-in runtime/ pass^k slot
+  src/ tests/ docs/    — Project skeleton (+ opt-in agent_contract/ & agent_cli/)
+docs/                  — Chassis's own Diátaxis docs + ADRs (adr-000..adr-015)
+evals/                 — Chassis's own evals (e.g. cockpit usage)
+tests/checks/          — Acceptance check scripts run by `just accept`
 .devcontainer/         — Chassis's OWN standalone dev environment (not stamped — see below)
 .agents/, .claude/     — Chassis's own cockpit, mostly symlinked into template/ (see below)
 ```
@@ -69,7 +77,10 @@ copy kept in sync by hand, the literal same file:
 - `.devcontainer/post-create.sh` → `template/.devcontainer/post-create.sh`
 - `.claude/settings.json` → `template/.claude/settings.json.jinja`
 - `.claude/hooks/session-start-cockpit.sh` → `template/.claude/hooks/session-start-cockpit.sh`
+- `.claude/hooks/log-skill-run.sh` → `template/.claude/hooks/log-skill-run.sh`
 - `.agents/skills/dev-coach/SKILL.md` → `template/.agents/skills/dev-coach/SKILL.md`
+- `.agents/skills/dev-coach/scripts` → `template/.agents/skills/dev-coach/scripts`
+- `docs/explanation/harness-and-cockpit.md` → `template/docs/explanation/harness-and-cockpit.md`
 
 A bugfix to any of these fixes chassis's own devcontainer and every future stamped project
 simultaneously — there is no second copy to remember.
