@@ -68,7 +68,7 @@ so a new component cannot land without a box. It does not check the arrows; `/ar
 {%- if has_cli %}
 
    ┌────────────────┐
-   │   agent_cli    │   cliout · manifest · guard · playbooks · doctor · mcp · plugin
+   │   agent_cli    │   cliout · schemas · manifest · guard · playbooks · doctor · mcp · plugin
    └────────────────┘   (stdlib-only; CLI & scripts call it)
 {%- endif %}
 ```
@@ -115,14 +115,16 @@ startup ──▶ definition.require_intact ──mismatch──▶ refuse to st
 {% if has_cli -%}
 ## agent_cli
 
-Purpose: stdlib-only contract for agent-driven CLIs. `cliout` enforces exit codes (`0..4`) and
-pure JSON envelopes; `manifest` binds effect declarations (`read`, `prepare`, `local-heavy`,
-`spend`, `person`) to `argparse`; `guard` evaluates `PreToolUse` hooks against `protected_paths`
-and `person` verbs; `playbooks` discovers non-developer skills; `doctor` validates version,
-manifest, and plugin SHA-256 digests; `mcp` serves stdio JSON-RPC 2.0 restricted to
-`read`/`prepare`; `plugin` exports harness bundles with `MANIFEST.json`.
-Public interface: `cliout`, `manifest`, `guard`, `playbooks`, `doctor`, `mcp`, `plugin`, `cli_wiring`.
-Depends on: the standard library only.
+Purpose: stdlib-only contract for agent-driven CLIs. `cliout` enforces exit codes (`0..4`),
+pure JSON envelopes, and NDJSON streaming (`emit_event`, `StreamEmitter`); `schemas` loads and
+validates `schemas/cli/*.schema.json` answer schemas with stdlib only; `manifest` binds effect
+declarations (`read`, `prepare`, `local-heavy`, `spend`, `person`) to `argparse`; `guard` evaluates
+`PreToolUse` hooks against `protected_paths` and `person` verbs; `playbooks` discovers
+non-developer skills; `doctor` validates version, manifest, and plugin SHA-256 digests; `mcp`
+serves stdio JSON-RPC 2.0 restricted to `read`/`prepare` with `outputSchema` support; `plugin`
+exports harness bundles with `MANIFEST.json`.
+Public interface: `cliout`, `schemas`, `manifest`, `guard`, `playbooks`, `doctor`, `mcp`, `plugin`, `cli_wiring`.
+Depends on: the standard library only. Detail: `docs/explanation/agent-friendly-cli.md`.
 
 ```
 CLI parser ──declare()──▶ manifest ──read/prepare──▶ mcp (stdio JSON-RPC 2.0)

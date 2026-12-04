@@ -1,0 +1,48 @@
+---
+kind: explanation
+status: active
+last_reviewed: <!-- update when reviewing -->
+---
+
+# Agent-Friendly CLI Contract
+
+`{{ project_name }}` opts into `chassis`'s `has_cli` contract (`src/{{ python_package_name }}/agent_cli/`). Every module under `agent_cli/` uses the Python standard library only and is chassis-owned: extend behavior through product slots rather than editing `agent_cli/` directly.
+
+## Exit codes and pure JSON envelopes
+
+| Exit code | Constant | Meaning |
+|---|---|---|
+| `0` | `cliout.OK` | Command completed as requested |
+| `1` | `cliout.FAILED` | Unexpected or runtime error |
+| `2` | `cliout.USAGE` | Invalid command-line arguments |
+| `3` | `cliout.REFUSED` | Policy, `guard`, or quality gate rejected the action |
+| `4` | `cliout.NEEDS_PERSON` | Next step requires human sign-off (`effect=person` / `NeedsPersonError`) |
+
+- `cliout.report()` and `cliout.error()` emit one JSON object to stdout when `--json` is passed and write diagnostics to stderr via `cliout.diag()`.
+- Exceptions can implement `envelope_fields() -> Mapping[str, Any]` to attach request or billing metadata to failure envelopes.
+- Long-running commands can emit single-line NDJSON progress events (`start`, `step`, `result`) via `cliout.emit_event()` or `cliout.StreamEmitter`.
+
+## Effect tiers and MCP boundary
+
+Every leaf subparser must declare an effect with `manifest.declare(subparser, effect=...)`:
+
+- `read` — non-mutating inspection (MCP-eligible when `mcp=True`)
+- `prepare` — local deterministic artifact preparation (MCP-eligible when `mcp=True`)
+- `local-heavy` — expensive local compute (CLI only; refused on MCP)
+- `spend` — incurs external API/compute cost (CLI only; refused on MCP)
+- `person` — requires human decision/sign-off (blocked by `guard` with exit `3`, refused on MCP)
+
+## Product extension slots
+
+- **`pyproject.toml` (`[tool.{{ python_package_name }}.agent_cli]`):** `parser_factory`, `protected_paths`, `extra_person_patterns`, `cli_names`, `plugin_dirs`, `mcp_descriptions`, and `require_llms_txt`.
+- **`schemas/cli/`:** Place `<command>.schema.json` answer schemas (must include `"$schema"` and `"type"`). `agent_cli.schemas` loads and validates payloads with stdlib only, and `agent_cli.mcp` attaches matching schemas as `"outputSchema"` in `tools/list`.
+- **`docs/operator-rules.md`:** Included in exported harness plugins (`plugin export`) and wheel data (`[tool.hatch.build.targets.wheel.force-include]`).
+- **`.agents/skills/{{ python_package_name | replace('_', '-') }}/SKILL.md`:** Router skill pointing agents to `guide`, `commands --json`, `mcp`, and [operator-rules.md](../operator-rules.md).
+- **`scripts/gen_cli_ref.py` & `scripts/gen_llms_txt.py`:** Generate `docs/reference/cli-commands.md` and `llms.txt`; checked in CI by `just _ci-cli-contract`.
+
+## Adding a new CLI command
+
+1. Register the subparser and annotate it with `manifest.declare(..., effect=..., mcp=...)`.
+2. Add an answer schema under `schemas/cli/<command>.schema.json` if the command returns structured JSON.
+3. Regenerate docs: run `uv run python scripts/gen_cli_ref.py`, then `uv run python scripts/gen_llms_txt.py`.
+4. Verify locally with `just _ci-cli-contract` and `uv run pytest tests/test_agent_cli_contract.py`.

@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Generate or verify root llms.txt from public docs/ and operator playbooks."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_TARGET = ROOT / "llms.txt"
+DEFAULT_PROJECT = {{ project_name | tojson }}
+DEFAULT_DESCRIPTION = {{ description | tojson }}
+_KEY_RE = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*):(?:\s+(.*))?$")
+
+
+@dataclass(frozen=True)
+class _IndexEntry:
+    title: str
+    rel_path: str
+    summary: str
+
+
+def _unquote(raw: str) -> str:
+    val = raw.strip()
+    if len(val) >= 2 and val[0] == '"' and val[-1] == '"':
+        try:
+            return str(json.loads(val))
+        except ValueError:
+            return val[1:-1]
+    if len(val) >= 2 and val[0] == "'" and val[-1] == "'":
+        return val[1:-1].replace("''", "'")
+    return re.split(r"\s+#", val, maxsplit=1)[0].strip()
+
+
+def _parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}, text
+    end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
+    if end is None:
+        return {}, text
+    meta: dict[str, str] = {}
+    idx = 1
+    while idx < end:
+        match = _KEY_RE.match(lines[idx])
+        idx += 1
+        if not match:
+            continue
+        key, raw = match.group(1), (match.group(2) or "").strip()
+        if raw in (">", "|", ">-", "|-"):
+            block: list[str] = []
+            while idx < end and (not lines[idx].strip() or lines[idx].startswith(" ")):
+                if lines[idx].strip():
+                    block.append(lines[idx].strip())
+                idx += 1
+            meta[key] = " ".join(block)
+        elif raw:
+            meta[key] = _unquote(raw)
+    body = "\n".join(lines[end + 1 :]).strip()
+    return meta, body
+
+
+def _first_heading(body: str) -> str:
+    for line in body.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            title = stripped.lstrip("#").strip()
+            if title:
+                return title
+    return ""
+
+
+def _first_summary(body: str) -> str:
+    for line in body.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith(("#", "<!--", "```", "|", "---")):
+            continue
+        cleaned = stripped.lstrip(">").strip()
+        if cleaned:
+            return cleaned[:160]
+    return ""
+
+
+def _entry_from_markdown(path: Path, *, root: Path, fallback_title: str) -> _IndexEntry | None:
+    text = path.read_text(encoding="utf-8", errors="replace")
+    meta, body = _parse_frontmatter(text)
+    if meta.get("audience", "").strip().lower() == "developer":
+        return None
+    raw_title = meta.get("title") or meta.get("name") or _first_heading(body) or fallback_title
+    title = raw_title.strip()
+    raw_summary = meta.get("description") or meta.get("summary") or _first_summary(body)
+    summary = raw_summary.strip()
+    rel = path.relative_to(root).as_posix()
+    return _IndexEntry(title=title, rel_path=rel, summary=summary)
+
+
+def _read_project_meta(root: Path) -> tuple[str, str]:
+    pyproject = root / "pyproject.toml"
+    if not pyproject.is_file():
+        return DEFAULT_PROJECT, DEFAULT_DESCRIPTION
+    data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    proj = data.get("project", {})
+    if not isinstance(proj, dict):
+        return DEFAULT_PROJECT, DEFAULT_DESCRIPTION
+    name = str(proj.get("name") or DEFAULT_PROJECT).strip()
+    desc = str(proj.get("description") or DEFAULT_DESCRIPTION).strip()
+    return name, desc
+
+
+def collect_entries(root: Path) -> tuple[list[_IndexEntry], list[_IndexEntry]]:
+    """Collect public `docs/` Markdown files and non-developer `.agents/skills/` playbooks."""
+    docs_entries: list[_IndexEntry] = []
+    docs_dir = root / "docs"
+    if docs_dir.is_dir():
+        for md_path in sorted(docs_dir.rglob("*.md")):
+            entry = _entry_from_markdown(md_path, root=root, fallback_title=md_path.stem)
+            if entry is not None:
+                docs_entries.append(entry)
+
+    playbook_entries: list[_IndexEntry] = []
+    skills_dir = root / ".agents" / "skills"
+    if skills_dir.is_dir():
+        for skill_dir in sorted(skills_dir.iterdir()):
+            skill_md = skill_dir / "SKILL.md"
+            if not skill_dir.is_dir() or not skill_md.is_file():
+                continue
+            entry = _entry_from_markdown(skill_md, root=root, fallback_title=skill_dir.name)
+            if entry is not None:
+                playbook_entries.append(entry)
+
+    return docs_entries, playbook_entries
+
+
+def render_llms_txt(
+    root: Path,
+    *,
+    project_name: str | None = None,
+    description: str | None = None,
+) -> str:
+    """Render deterministic `llms.txt` content for `root`."""
+    meta_name, meta_desc = _read_project_meta(root)
+    title = project_name or meta_name
+    summary = description or meta_desc
+    docs_entries, playbook_entries = collect_entries(root)
+
+    lines = [f"# {title}", "", f"> {summary}", ""]
+    if docs_entries:
+        lines.extend(["## Docs", ""])
+        for entry in docs_entries:
+            suffix = f": {entry.summary}" if entry.summary else ""
+            lines.append(f"- [{entry.title}]({entry.rel_path}){suffix}")
+        lines.append("")
+
+    if playbook_entries:
+        lines.extend(["## Operator Playbooks", ""])
+        for entry in playbook_entries:
+            suffix = f": {entry.summary}" if entry.summary else ""
+            lines.append(f"- [{entry.title}]({entry.rel_path}){suffix}")
+        lines.append("")
+
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Entry point for `llms.txt` generation and `--check` drift verification."""
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--check", action="store_true", help="Fail if llms.txt drifts")
+    ap.add_argument("--root", type=Path, default=ROOT, help="Repository root to index")
+    ap.add_argument("--output", type=Path, default=None, help="Output file path")
+    args = ap.parse_args(argv)
+
+    root = args.root.resolve()
+    target = args.output if args.output is not None else (root / "llms.txt")
+    expected = render_llms_txt(root)
+
+    if args.check:
+        if not target.exists() or target.read_text(encoding="utf-8") != expected:
+            rel = target.relative_to(root) if target.is_relative_to(root) else target
+            print(
+                f"{rel} is missing or out of date; run `uv run python scripts/gen_llms_txt.py`",
+                file=sys.stderr,
+            )
+            return 1
+        return 0
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(expected, encoding="utf-8")
+    rel = target.relative_to(root) if target.is_relative_to(root) else target
+    print(f"wrote {rel}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

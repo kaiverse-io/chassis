@@ -6,13 +6,16 @@ from __future__ import annotations
 import json
 import sys
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, Literal, TextIO
 
 OK = 0
 FAILED = 1
 USAGE = 2
 REFUSED = 3
 NEEDS_PERSON = 4
+
+EventKind = Literal["start", "step", "result"]
+_VALID_EVENT_KINDS: frozenset[str] = frozenset({"start", "step", "result"})
 
 MEANING: dict[int, str] = {
     OK: "ok: command completed as requested",
@@ -53,6 +56,106 @@ def emit(data: Mapping[str, Any]) -> None:
 def diag(msg: str) -> None:
     """Write diagnostic output strictly to stderr so stdout stays pure."""
     print(msg, file=sys.stderr)
+
+
+def emit_event(
+    kind: EventKind,
+    data: Mapping[str, Any] | None = None,
+    *,
+    engine: str = "",
+    stream: TextIO | None = None,
+) -> None:
+    """Emit one NDJSON progress/result event line to stdout or the configured stream."""
+    if kind not in _VALID_EVENT_KINDS:
+        raise ValueError(f"invalid event kind {kind!r}; expected start, step, or result")
+    payload: dict[str, Any] = {"event": kind}
+    if engine:
+        payload["engine"] = engine
+    if data is not None:
+        for key, value in data.items():
+            key_str = str(key)
+            if key_str == "event" or (key_str == "engine" and engine):
+                continue
+            payload[key_str] = value
+    dst = stream if stream is not None else sys.stdout
+    dst.write(json.dumps(payload, ensure_ascii=False, default=str) + "\n")
+    dst.flush()
+
+
+class StreamEmitter:
+    """Context manager and helper for balanced start/step/result NDJSON event streams."""
+
+    def __init__(
+        self,
+        engine: str = "",
+        *,
+        stream: TextIO | None = None,
+        auto_start: bool = True,
+        start_data: Mapping[str, Any] | None = None,
+    ) -> None:
+        self.engine = engine
+        self._stream = stream
+        self._auto_start = auto_start
+        self._start_data = dict(start_data) if start_data is not None else None
+        self._started = False
+        self._finished = False
+
+    def start(self, data: Mapping[str, Any] | None = None) -> None:
+        """Emit a `start` event."""
+        self._started = True
+        emit_event("start", data, engine=self.engine, stream=self._stream)
+
+    def step(self, data: Mapping[str, Any] | str | None = None, **fields: Any) -> None:
+        """Emit a `step` event from a mapping, step label string, and/or keyword fields."""
+        payload: dict[str, Any] = {}
+        if isinstance(data, str):
+            payload["step"] = data
+        elif data is not None:
+            payload.update({str(k): v for k, v in data.items()})
+        payload.update(fields)
+        emit_event("step", payload, engine=self.engine, stream=self._stream)
+
+    def result(
+        self,
+        data: Mapping[str, Any] | None = None,
+        *,
+        ok: bool = True,
+        code: int | None = None,
+    ) -> None:
+        """Emit a terminal `result` event."""
+        payload = {str(k): v for k, v in data.items()} if data is not None else {}
+        payload.setdefault("ok", ok)
+        if code is not None:
+            payload.setdefault("exit", code)
+        self._finished = True
+        emit_event("result", payload, engine=self.engine, stream=self._stream)
+
+    def __enter__(self) -> StreamEmitter:
+        if self._auto_start and not self._started:
+            self.start(self._start_data)
+        return self
+
+    def __exit__(
+        self,
+        _exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        _tb: Any,
+    ) -> Literal[False]:
+        if not self._finished:
+            if isinstance(exc, Exception):
+                code = _exception_code(exc)
+                self.result(failure(exc, code, engine=self.engine), ok=False, code=code)
+            elif exc is None:
+                self.result({"ok": True, "exit": OK}, ok=True, code=OK)
+        return False
+
+
+def _exception_code(exc: Exception) -> int:
+    if isinstance(exc, NeedsPersonError):
+        return NEEDS_PERSON
+    if isinstance(exc, RefusedError):
+        return REFUSED
+    return FAILED
 
 
 def failure(exc: Exception, code: int, *, engine: str = "") -> dict[str, Any]:
@@ -107,12 +210,7 @@ def error(
     duration_seconds: float | None = None,
 ) -> int:
     """Emit an exception as JSON on stdout (when --json) or human text on stderr."""
-    if isinstance(exc, NeedsPersonError):
-        code = NEEDS_PERSON
-    elif isinstance(exc, RefusedError):
-        code = REFUSED
-    else:
-        code = FAILED
+    code = _exception_code(exc)
     said = failure(exc, code, engine=engine)
     if duration_seconds is not None:
         said.setdefault("duration_seconds", round(duration_seconds, 6))
