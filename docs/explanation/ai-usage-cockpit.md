@@ -1,7 +1,7 @@
 ---
 kind: explanation
 status: active
-last_reviewed: 2026-07-13
+last_reviewed: 2026-12-04
 ---
 
 # The AI-usage cockpit: a repeatable practice for working with coding agents
@@ -77,10 +77,11 @@ build.
    already learned, instead of relearning it from a blank slate.
 
 This is the **dev-process loop** (how agents build whatever you're stamping from this chassis).
-It is a different loop from **product evals** (`evals/`, bucket D) — that one scores what a
-*shipped product's own agents* produce for end users, once there's live traffic to score. Don't
-conflate the two: this cockpit is about you and the agent working together, not about whatever
-the two of you eventually ship.
+Skill invocations logged to `.agents/memory/skill-runs.jsonl` and ablation suites in
+`evals/dev/` (`just eval-gate`, bucket D) measure whether dev-process skills deliver positive lift.
+**Product evals** live separately in `evals/runtime/` (opt-in via `has_runtime_agent`) — that
+slot scores what a *shipped product's own agents* produce for end users. Don't conflate the two:
+this cockpit is about you and the agent building the repo, not production traffic.
 
 ## Language and tool agnosticism
 
