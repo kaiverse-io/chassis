@@ -48,15 +48,15 @@ if grep -qE '[[:space:]]+@kaiverse-io$' "$override/CODEOWNERS"; then
   exit 1
 fi
 
-# 3. Root CODEOWNERS exists and protects required governance paths with @km2411.
+# 3. Root CODEOWNERS exists and protects required governance paths with @kaiverse-io/founders.
 root_co="$repo_root/CODEOWNERS"
 test -f "$root_co" || {
   echo "FAIL: missing root $root_co"
   exit 1
 }
 for pattern in '\*' 'copier\.yml' 'template/' '\.github/workflows/' 'docs/decisions/' 'SECURITY\.md' 'justfile' 'AGENTS\.md' 'CONSTITUTION\.md' 'OUTCOMES\.md' 'docs/explanation/customers\.md' '\.agents/skills/'; do
-  grep -qE "^${pattern}[[:space:]]+@km2411$" "$root_co" || {
-    echo "FAIL: root CODEOWNERS missing '${pattern} @km2411'"
+  grep -qE "^${pattern}[[:space:]]+@kaiverse-io/founders$" "$root_co" || {
+    echo "FAIL: root CODEOWNERS missing '${pattern} @kaiverse-io/founders'"
     exit 1
   }
 done

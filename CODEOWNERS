@@ -3,17 +3,17 @@
 # Last matching pattern wins.
 
 # Default owner for everything
-*                              @km2411
+*                              @kaiverse-io/founders
 
 # Copier template & governance
-copier.yml                     @km2411
-template/                      @km2411
-.github/workflows/             @km2411
-docs/decisions/                @km2411
-SECURITY.md                    @km2411
-justfile                       @km2411
-AGENTS.md                      @km2411
-CONSTITUTION.md                @km2411
-OUTCOMES.md                    @km2411
-docs/explanation/customers.md  @km2411
-.agents/skills/                @km2411
+copier.yml                     @kaiverse-io/founders
+template/                      @kaiverse-io/founders
+.github/workflows/             @kaiverse-io/founders
+docs/decisions/                @kaiverse-io/founders
+SECURITY.md                    @kaiverse-io/founders
+justfile                       @kaiverse-io/founders
+AGENTS.md                      @kaiverse-io/founders
+CONSTITUTION.md                @kaiverse-io/founders
+OUTCOMES.md                    @kaiverse-io/founders
+docs/explanation/customers.md  @kaiverse-io/founders
+.agents/skills/                @kaiverse-io/founders
