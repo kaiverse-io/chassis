@@ -36,3 +36,8 @@ prompts/                  @{{ github_owner }}
 src/{{ python_package_name }}/agent_contract/  @{{ github_owner }}
 evals/runtime/            @{{ github_owner }}
 {%- endif %}
+{%- if has_cli %}
+# Agent-CLI contract and reference generator: chassis-owned boundary; extend via slots.
+src/{{ python_package_name }}/agent_cli/       @{{ github_owner }}
+scripts/gen_cli_ref.py                         @{{ github_owner }}
+{%- endif %}

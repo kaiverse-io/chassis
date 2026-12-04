@@ -65,6 +65,12 @@ so a new component cannot land without a box. It does not check the arrows; `/ar
    │ agent_contract │   caps · operator-only definition · scrubbed env · MCP pins · OTel
    └────────────────┘   (no imports from other components; the agent loop calls it)
 {%- endif %}
+{%- if has_cli %}
+
+   ┌────────────────┐
+   │   agent_cli    │   cliout · manifest · guard · playbooks · doctor · mcp · plugin
+   └────────────────┘   (stdlib-only; CLI & scripts call it)
+{%- endif %}
 ```
 
 ## Components
@@ -103,6 +109,25 @@ agent loop ──begin_turn/record_turn──▶ PolicyEngine ──PolicyViolat
 agent loop ──tool list──▶ mcp_guard.check_tools ──problems──▶ refuse tool
 agent loop ──argv──▶ sandbox.run_sandboxed (scrubbed env, timeout, no shell)
 startup ──▶ definition.require_intact ──mismatch──▶ refuse to start
+```
+
+{% endif -%}
+{% if has_cli -%}
+## agent_cli
+
+Purpose: stdlib-only contract for agent-driven CLIs. `cliout` enforces exit codes (`0..4`) and
+pure JSON envelopes; `manifest` binds effect declarations (`read`, `prepare`, `local-heavy`,
+`spend`, `person`) to `argparse`; `guard` evaluates `PreToolUse` hooks against `protected_paths`
+and `person` verbs; `playbooks` discovers non-developer skills; `doctor` validates version,
+manifest, and plugin SHA-256 digests; `mcp` serves stdio JSON-RPC 2.0 restricted to
+`read`/`prepare`; `plugin` exports harness bundles with `MANIFEST.json`.
+Public interface: `cliout`, `manifest`, `guard`, `playbooks`, `doctor`, `mcp`, `plugin`, `cli_wiring`.
+Depends on: the standard library only.
+
+```
+CLI parser ──declare()──▶ manifest ──read/prepare──▶ mcp (stdio JSON-RPC 2.0)
+                                   ──effect=person─▶ guard (PreToolUse deny, exit 3)
+                                   ──all specs─────▶ plugin.export_plugin (MANIFEST.json)
 ```
 
 {% endif -%}

@@ -55,3 +55,12 @@ branch = true
 # Initial value stamped from Copier answer coverage_fail_under; enforced by `just ci-test`
 # (never lower; keep the Copier answer in sync).
 fail_under = {{ coverage_fail_under }}
+{%- if has_cli %}
+
+[tool.{{ python_package_name }}.agent_cli]
+parser_factory = ""
+protected_paths = ["OUTCOMES.md", "docs/explanation/customers.md"]
+extra_person_patterns = []
+cli_names = ["{{ python_package_name | replace('_', '-') }}"]
+plugin_dirs = []
+{%- endif %}
