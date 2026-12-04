@@ -9,6 +9,19 @@ changed, tersely. Anything longer is in git history or an ADR.
 
 ---
 
+## [0.24.0](https://github.com/kaiverse-io/chassis/compare/v0.23.0...v0.24.0) (2026-12-04)
+
+
+### Features
+
+* add codeowners_handle, root CODEOWNERS, and workflow job timeouts ([#66](https://github.com/kaiverse-io/chassis/issues/66)) ([660c567](https://github.com/kaiverse-io/chassis/commit/660c567d81d51902931b693ddd51748ba9ffae81))
+* add dispatchable CI, concurrency guards, and import-time test thread caps ([#61](https://github.com/kaiverse-io/chassis/issues/61)) ([eb192d4](https://github.com/kaiverse-io/chassis/commit/eb192d41d168d644e22279f89772be909a64025e))
+* add has_cli NDJSON streaming, answer schemas, llms.txt, docs, and Tool-Driving Agent persona ([#65](https://github.com/kaiverse-io/chassis/issues/65)) ([38a753f](https://github.com/kaiverse-io/chassis/commit/38a753fecf327dd1c09e91f72c9c1bba06a9c160))
+* add opt-in has_cli agent-CLI contract ([#64](https://github.com/kaiverse-io/chassis/issues/64)) ([7650160](https://github.com/kaiverse-io/chassis/commit/7650160b6756693c3883bd9b37642edb27161a04))
+* **adlc:** add opt-in GitHub ADLC dispatcher and Ready-gate contract ([#63](https://github.com/kaiverse-io/chassis/issues/63)) ([6b80b5c](https://github.com/kaiverse-io/chassis/commit/6b80b5cd1658eab1a72f4aa208f75884b9650303))
+* expand PR template safety checklist and add Copilot pointer files ([#71](https://github.com/kaiverse-io/chassis/issues/71)) ([80cda58](https://github.com/kaiverse-io/chassis/commit/80cda5887ae27beb84157e3ea99578bbbbb718b7))
+* release and agent-state provenance envelope ([#68](https://github.com/kaiverse-io/chassis/issues/68)) ([#69](https://github.com/kaiverse-io/chassis/issues/69)) ([2bffe9b](https://github.com/kaiverse-io/chassis/commit/2bffe9b65fbb969c0a8853ac342a7d2d6aa11927))
+
 ## [0.23.0](https://github.com/kaiverse-io/chassis/compare/v0.22.0...v0.23.0) (2026-12-03)
 
 
