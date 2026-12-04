@@ -100,8 +100,8 @@ Purpose: the baseline contract for a runtime agent. `policy` caps turns, tokens,
 cost and fails closed; `definition` refuses to start if prompts or policy differ from the
 operator's manifest; `sandbox` runs subprocesses with an allowlisted environment; `mcp_guard`
 rejects MCP tools that are unpinned, changed since review, or hide characters in their text;
-`telemetry` names the OpenTelemetry GenAI attributes (pinned, Development stability).
-Public interface: `PolicyEngine`, `require_intact`, `run_sandboxed`, `check_tools`, `usage_attributes`.
+`telemetry` names the OpenTelemetry GenAI & provenance attributes (pinned, Development stability).
+Public interface: `PolicyEngine`, `require_intact`, `run_sandboxed`, `check_tools`, `usage_attributes`, `provenance_attributes`.
 Depends on: the standard library only. Detail: `docs/explanation/runtime-agent-contract.md`.
 
 ```
