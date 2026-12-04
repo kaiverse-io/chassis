@@ -171,6 +171,57 @@ def test_guard_blocks_protected_paths_and_person_commands(tmp_path: pathlib.Path
     assert code2 == cliout.REFUSED
 
 
+def test_guard_resists_chaining_newline_flags_wrappers_and_shell_c(
+    tmp_path: pathlib.Path,
+) -> None:
+    ap = _sample_parser()
+    sub = next(a for a in ap._actions if isinstance(a, argparse._SubParsersAction))
+    manifest.declare(sub.add_parser("approve", help="Direct human sign-off"), effect="person")
+    specs = manifest.collect_manifest(ap)
+    cfg = guard.GuardConfig(cli_names=("sample",))
+
+    blocked_cmds = [
+        "echo ok; sample approve",
+        "echo ok;sample approve",
+        "echo ok&&sample approve",
+        "echo ok||sample gate approve",
+        "echo ok\nsample approve",
+        "sample --config foo.yml approve",
+        "sample --config foo.yml gate --dry-run approve",
+        "uv run --quiet sample approve",
+        "uv run --with pyyaml sample gate approve",
+        "python -u -m sample approve",
+        "python3 -B -m sample gate approve",
+        "bash -lc 'sample approve'",
+        "env bash -c 'sample approve'",
+        "echo $(sample approve)",
+        'echo "$(sample approve)"',
+    ]
+    for cmd in blocked_cmds:
+        allowed, reason = guard.evaluate_guard(
+            {"tool_input": {"command": cmd}},
+            manifest=specs,
+            config=cfg,
+            repo_root=tmp_path,
+        )
+        assert allowed is False, f"expected DENY for {cmd!r}, got ALLOW ({reason})"
+
+    allowed_cmds = [
+        "sample status --note approve",
+        "sample --config foo.yml status --note approve",
+        "echo 'sample approve'",
+        "uv run --quiet sample status job-1",
+    ]
+    for cmd in allowed_cmds:
+        allowed, reason = guard.evaluate_guard(
+            {"tool_input": {"command": cmd}},
+            manifest=specs,
+            config=cfg,
+            repo_root=tmp_path,
+        )
+        assert allowed is True, f"expected ALLOW for {cmd!r}, got DENY ({reason})"
+
+
 def test_mcp_filters_effects_and_serves_stdio() -> None:
     ap = _sample_parser()
     with pytest.raises(ValueError):
