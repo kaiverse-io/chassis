@@ -25,6 +25,9 @@ evals/                           — dev-agent evals: skill ablation gate, pass^
 src/{{ python_package_name }}/agent_contract/ — runtime-agent baseline: caps, operator-only definition, scrubbed env, MCP pins, OTel
 evals/runtime/                   — product-agent evals: pass^k gate, trace-to-eval loop, red-team slot (`just eval-runtime`)
 {%- endif %}
+{%- if has_cli %}
+src/{{ python_package_name }}/agent_cli/      — stdlib-only agent-CLI contract (cliout, manifest, guard, MCP, plugin export)
+{%- endif %}
 docs/tutorials/                  — learning-oriented guides
 docs/how-to/                     — task-oriented recipes (review-agent-changes.md: who reviews agent PRs{% if has_adlc_dispatch %}; adlc-ready-gate.md: Ready-for-Agent dispatch contract{% endif %})
 docs/feature-map.md              — feature → entry point → code → tests; start here to find where to change
@@ -74,6 +77,9 @@ docs/decisions/adrs/             — MADR decision records
 - `just sync` after changing `pyproject.toml`.
 - Conventional commits enforced: `feat:`, `fix:`, `docs:`, `chore:`, `refactor:`, `test:`.
 - All significant decisions → MADR ADR in `docs/decisions/adrs/` first.
+{%- if has_cli %}
+- CLI commands must `manifest.declare(...)` an effect; `_ci-cli-contract` enforces manifest, `gen_cli_ref.py --check`, and plugin drift.
+{%- endif %}
 - Coverage ratchet: `fail_under` in `[tool.coverage.report]` (and matching
   `--cov-fail-under` in `just ci-test`) — only ever increase it. Initial floor is
   stamped from the Copier answer `coverage_fail_under` (per package via

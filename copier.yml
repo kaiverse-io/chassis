@@ -88,6 +88,11 @@ has_runtime_agent:
   help: "Does this project ship a runtime agent (an LLM loop that calls tools for its users, not just a coding agent working on the repo)? Adds src/<pkg>/agent_contract/ (turn/token/reasoning/cost caps, operator-only agent definition, scrubbed subprocess env, MCP tool pinning, OTel GenAI attributes), evals/runtime/ (pass^k gate, trace-to-eval loop, red-team slot) and a contract doc. Off by default: a plain library carries none of it."
   default: false
 
+has_cli:
+  type: bool
+  help: "Does this project ship a CLI driven by coding or operator agents? Stamps src/<pkg>/agent_cli/ (stdlib-only cliout, effect-annotated manifest, guard, playbooks, doctor, stdio MCP server, harness plugin export), scripts/gen_cli_ref.py, CI contract gate, and tests/test_agent_cli_contract.py. Off by default: plain libraries carry zero overhead."
+  default: false
+
 has_adlc_dispatch:
   type: bool
   help: "Add opt-in GitHub ADLC dispatcher workflow (.github/workflows/adlc-dispatch.yaml) and Ready-for-Agent issue contract (docs/how-to/adlc-ready-gate.md) for product repos dispatching Ready issues to kaiverse-io/workforce? Off by default so plain library repos carry zero extra workflow overhead."

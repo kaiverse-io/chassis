@@ -1,0 +1,343 @@
+"""Behaviour contract for the stamped agent-CLI package (cliout, manifest, guard, MCP, plugin)."""
+
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import pathlib
+from typing import Any
+
+import pytest
+
+from {{ python_package_name }}.agent_cli import (
+    cliout,
+    doctor,
+    guard,
+    manifest,
+    mcp,
+    playbooks,
+    plugin,
+)
+from {{ python_package_name }}.agent_cli.cli_wiring import register_standard_commands
+
+
+class _EnrichedError(cliout.ContractError):
+    def envelope_fields(self) -> dict[str, Any]:
+        return {"billed": 1.25, "request_id": "req-42"}
+
+
+def _sample_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="sample")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p_status = manifest.declare(
+        sub.add_parser("status", help="Read job status"),
+        effect="read",
+        mcp=True,
+        schema={
+            "type": "object",
+            "properties": {"job": {"type": "string"}},
+            "required": ["job"],
+        },
+    )
+    p_status.add_argument("job")
+    p_status.add_argument("--json", action="store_true")
+
+    p_prep = manifest.declare(
+        sub.add_parser("package", help="Build sign-off package"),
+        effect="prepare",
+        mcp=True,
+    )
+    p_prep.add_argument("--json", action="store_true")
+
+    p_spend = manifest.declare(sub.add_parser("render", help="Run paid render"), effect="spend")
+    p_spend.add_argument("--json", action="store_true")
+
+    p_gate = sub.add_parser("gate", help="Human gates")
+    gate_sub = p_gate.add_subparsers(dest="gate_cmd", required=True)
+    manifest.declare(gate_sub.add_parser("approve", help="Sign off stage"), effect="person")
+    return ap
+
+
+def test_cliout_codes_envelopes_and_enrichment(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert (cliout.OK, cliout.FAILED, cliout.USAGE, cliout.REFUSED, cliout.NEEDS_PERSON) == (
+        0,
+        1,
+        2,
+        3,
+        4,
+    )
+    ns_json = argparse.Namespace(json=True)
+    code = cliout.report(
+        ns_json,
+        {"items": [1]},
+        cliout.OK,
+        ["ok"],
+        engine="sample",
+        duration_seconds=0.5,
+    )
+    assert code == cliout.OK
+    out = json.loads(capsys.readouterr().out)
+    assert out == {
+        "items": [1],
+        "ok": True,
+        "exit": 0,
+        "engine": "sample",
+        "duration_seconds": 0.5,
+    }
+
+    err_code = cliout.error(ns_json, _EnrichedError("stopped"), engine="sample")
+    assert err_code == cliout.FAILED
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    err_json = json.loads(captured.out)
+    assert err_json["ok"] is False
+    assert err_json["billed"] == 1.25
+    assert err_json["request_id"] == "req-42"
+
+    assert cliout.error(argparse.Namespace(json=False), cliout.RefusedError("no")) == cliout.REFUSED
+    assert (
+        cliout.error(argparse.Namespace(json=False), cliout.NeedsPersonError("human"))
+        == cliout.NEEDS_PERSON
+    )
+    err_text = capsys.readouterr().err
+    assert "error: no" in err_text and "error: human" in err_text
+
+
+def test_manifest_collect_and_validation() -> None:
+    ap = _sample_parser()
+    assert manifest.validate_manifest(ap) == []
+    specs = manifest.collect_manifest(ap)
+    assert [s.path for s in specs] == ["gate approve", "package", "render", "status"]
+    payload = manifest.commands_payload(ap, prog="sample")
+    assert payload["commands"][0]["path"] == "sample gate approve"
+
+    missing_ap = argparse.ArgumentParser(prog="bad")
+    bad_sub = missing_ap.add_subparsers(dest="cmd", required=True)
+    bad_sub.add_parser("undeclared")
+    bad_mcp = manifest.declare(bad_sub.add_parser("approve"), effect="person", mcp=True)
+    assert bad_mcp is not None
+    problems = manifest.validate_manifest(missing_ap)
+    assert any("undeclared" in p for p in problems)
+    assert any("effect 'person'" in p and "mcp=True" in p for p in problems)
+
+
+def test_guard_blocks_protected_paths_and_person_commands(tmp_path: pathlib.Path) -> None:
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text(
+        "[tool.{{ python_package_name }}.agent_cli]\n"
+        'protected_paths = ["OUTCOMES.md", "docs/explanation/customers.md"]\n'
+        'extra_person_patterns = ["--force-approve"]\n'
+        'cli_names = ["sample"]\n',
+        encoding="utf-8",
+    )
+    cfg = guard.load_guard_config(pyproject, package_name="{{ python_package_name }}")
+    specs = manifest.collect_manifest(_sample_parser())
+
+    ok, _ = guard.evaluate_guard(
+        {"tool_input": {"command": "sample status job-1"}},
+        manifest=specs,
+        config=cfg,
+        repo_root=tmp_path,
+    )
+    assert ok is True
+
+    allowed, reason = guard.evaluate_guard(
+        {"tool_input": {"file_path": str(tmp_path / "docs/../OUTCOMES.md")}},
+        manifest=specs,
+        config=cfg,
+        repo_root=tmp_path,
+    )
+    assert allowed is False and "protected path" in reason
+
+    code, deny = guard.run_guard_cli(
+        json.dumps({"tool_input": {"command": "uv run sample gate approve job-1"}}),
+        manifest=specs,
+        pyproject_path=pyproject,
+        config=cfg,
+        repo_root=tmp_path,
+    )
+    assert code == cliout.REFUSED
+    assert deny["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    code2, _ = guard.run_guard_cli(
+        json.dumps({"tool_input": {"command": "sample render --force-approve"}}),
+        manifest=specs,
+        config=cfg,
+        repo_root=tmp_path,
+    )
+    assert code2 == cliout.REFUSED
+
+
+def test_guard_resists_chaining_newline_flags_wrappers_and_shell_c(
+    tmp_path: pathlib.Path,
+) -> None:
+    ap = _sample_parser()
+    sub = next(a for a in ap._actions if isinstance(a, argparse._SubParsersAction))
+    manifest.declare(sub.add_parser("approve", help="Direct human sign-off"), effect="person")
+    specs = manifest.collect_manifest(ap)
+    cfg = guard.GuardConfig(cli_names=("sample",))
+
+    blocked_cmds = [
+        "echo ok; sample approve",
+        "echo ok;sample approve",
+        "echo ok&&sample approve",
+        "echo ok||sample gate approve",
+        "echo ok\nsample approve",
+        "sample --config foo.yml approve",
+        "sample --config foo.yml gate --dry-run approve",
+        "uv run --quiet sample approve",
+        "uv run --with pyyaml sample gate approve",
+        "python -u -m sample approve",
+        "python3 -B -m sample gate approve",
+        "bash -lc 'sample approve'",
+        "env bash -c 'sample approve'",
+        "echo $(sample approve)",
+        'echo "$(sample approve)"',
+    ]
+    for cmd in blocked_cmds:
+        allowed, reason = guard.evaluate_guard(
+            {"tool_input": {"command": cmd}},
+            manifest=specs,
+            config=cfg,
+            repo_root=tmp_path,
+        )
+        assert allowed is False, f"expected DENY for {cmd!r}, got ALLOW ({reason})"
+
+    allowed_cmds = [
+        "sample status --note approve",
+        "sample --config foo.yml status --note approve",
+        "echo 'sample approve'",
+        "uv run --quiet sample status job-1",
+    ]
+    for cmd in allowed_cmds:
+        allowed, reason = guard.evaluate_guard(
+            {"tool_input": {"command": cmd}},
+            manifest=specs,
+            config=cfg,
+            repo_root=tmp_path,
+        )
+        assert allowed is True, f"expected ALLOW for {cmd!r}, got DENY ({reason})"
+
+
+def test_mcp_filters_effects_and_serves_stdio() -> None:
+    ap = _sample_parser()
+    with pytest.raises(ValueError):
+        mcp.build_mcp_server(ap, {"render": lambda _a: {}}, name="sample", version="1.0")
+
+    bad_ap = argparse.ArgumentParser(prog="bad")
+    sub = bad_ap.add_subparsers(dest="cmd", required=True)
+    manifest.declare(sub.add_parser("approve"), effect="person", mcp=True)
+    with pytest.raises(ValueError):
+        mcp.build_mcp_server(bad_ap, {}, name="bad", version="1.0")
+
+    server = mcp.build_mcp_server(
+        ap,
+        {"status": lambda args: {"job": args["job"], "state": "ready"}},
+        name="sample",
+        version="1.0",
+    )
+    assert server.tool_names == ["sample_package", "sample_status"]
+
+    stdin = io.StringIO(
+        "\n".join(
+            [
+                json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+                json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+                json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+                json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 3,
+                        "method": "tools/call",
+                        "params": {"name": "sample_status", "arguments": {"job": "j1"}},
+                    }
+                ),
+            ]
+        )
+        + "\n"
+    )
+    stdout = io.StringIO()
+    assert mcp.serve_stdio(server, stdin=stdin, stdout=stdout) == 0
+    replies = [json.loads(line) for line in stdout.getvalue().splitlines()]
+    assert len(replies) == 3
+    assert [t["name"] for t in replies[1]["result"]["tools"]] == [
+        "sample_package",
+        "sample_status",
+    ]
+    assert json.loads(replies[2]["result"]["content"][0]["text"])["state"] == "ready"
+
+
+def test_playbooks_plugin_export_and_doctor(tmp_path: pathlib.Path) -> None:
+    skills_dir = tmp_path / ".agents" / "skills"
+    (skills_dir / "op-run").mkdir(parents=True)
+    (skills_dir / "op-run" / "SKILL.md").write_text(
+        "---\n"
+        "name: op-run\n"
+        "description: Run operator workflow\n"
+        "audience: operator\n"
+        "---\n\nRun it.\n",
+        encoding="utf-8",
+    )
+    (skills_dir / "dev-only").mkdir(parents=True)
+    (skills_dir / "dev-only" / "SKILL.md").write_text(
+        "---\nname: dev-only\ndescription: Internal dev\naudience: developer\n---\n\nDev.\n",
+        encoding="utf-8",
+    )
+
+    pbs = playbooks.list_playbooks(paths=[skills_dir])
+    assert [p.name for p in pbs] == ["op-run"]
+    guide = playbooks.render_guide(
+        "sample",
+        playbooks=pbs,
+        commands_summary=manifest.collect_manifest(_sample_parser()),
+    )
+    assert "op-run" in guide and "dev-only" not in guide
+
+    out_root = tmp_path / "dist"
+    written = plugin.export_plugin(
+        out_root,
+        target="all",
+        engine_name="sample",
+        version="0.0.0",
+        parser=_sample_parser(),
+        playbooks=pbs,
+        protected_paths=["OUTCOMES.md"],
+    )
+    assert len(written) == len(plugin.HARNESSES)
+    claude_dir = out_root / "claude"
+    assert (claude_dir / ".claude-plugin" / "plugin.json").is_file()
+    assert (claude_dir / "skills" / "op-run" / "SKILL.md").is_file()
+    assert not (claude_dir / "skills" / "dev-only").exists()
+    assert plugin.verify_plugin_manifest(claude_dir, expected_version="0.0.0") == []
+
+    ok, checks = doctor.run_doctor(
+        package_name="nonexistent_pkg_for_test",
+        parser=_sample_parser(),
+        exported_plugin_dirs=[claude_dir],
+    )
+    assert ok is True and all(c.ok for c in checks)
+
+    (claude_dir / "rules" / "AGENTS.md").write_text("tampered\n", encoding="utf-8")
+    (claude_dir / "extra.txt").write_text("extra\n", encoding="utf-8")
+    problems = plugin.verify_plugin_manifest(claude_dir, expected_version="0.0.0")
+    assert "changed: rules/AGENTS.md" in problems
+    assert "unlisted: extra.txt" in problems
+    ver_problems = plugin.verify_plugin_manifest(claude_dir, expected_version="9.9.9")
+    assert "version mismatch" in ver_problems[0]
+
+
+def test_cli_wiring_registers_declared_standard_commands() -> None:
+    ap = argparse.ArgumentParser(prog="sample")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    register_standard_commands(
+        sub,
+        root_parser=ap,
+        engine_name="sample",
+        package_name="{{ python_package_name }}",
+    )
+    assert manifest.validate_manifest(ap) == []
+    paths = {s.path for s in manifest.collect_manifest(ap)}
+    assert {"commands", "doctor", "guard", "guide", "mcp", "plugin export", "skills list"} <= paths

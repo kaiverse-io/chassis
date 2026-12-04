@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""Generate or verify docs/reference/cli-commands.md from the live CLI parser."""
+
+from __future__ import annotations
+
+import argparse
+import importlib
+import os
+import sys
+import tomllib
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_TARGET = ROOT / "docs" / "reference" / "cli-commands.md"
+PACKAGE_NAME = "{{ python_package_name }}"
+DEFAULT_PROG = "{{ python_package_name | replace('_', '-') }}"
+
+
+def _read_agent_cli_config() -> dict[str, Any]:
+    pyproject = ROOT / "pyproject.toml"
+    if not pyproject.is_file():
+        return {}
+    data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    tool = data.get("tool", {})
+    pkg = tool.get(PACKAGE_NAME, {}) if isinstance(tool, dict) else {}
+    section = pkg.get("agent_cli", {}) if isinstance(pkg, dict) else {}
+    return section if isinstance(section, dict) else {}
+
+
+def _load_parser(factory: str) -> argparse.ArgumentParser:
+    if ":" not in factory:
+        raise ValueError(f"parser factory must be 'module:callable', got {factory!r}")
+    mod_name, attr_name = factory.split(":", 1)
+    src_dir = str(ROOT / "src")
+    if src_dir not in sys.path:
+        sys.path.insert(0, src_dir)
+    module = importlib.import_module(mod_name)
+    builder = getattr(module, attr_name)
+    parser = builder()
+    if not isinstance(parser, argparse.ArgumentParser):
+        raise TypeError(f"{factory} did not return an argparse.ArgumentParser")
+    return parser
+
+
+def render(parser: argparse.ArgumentParser, *, prog: str) -> str:
+    """Render deterministic Markdown reference for every command declared on parser."""
+    from {{ python_package_name }}.agent_cli import cliout, manifest
+
+    specs = manifest.collect_manifest(parser, prog="")
+    lines = [
+        "# CLI Command Reference",
+        "",
+        "Generated from the live CLI parser. Do not edit by hand; run:",
+        "",
+        "```bash",
+        "uv run python scripts/gen_cli_ref.py",
+        "```",
+        "",
+        "## Exit Codes",
+        "",
+        "| Code | Meaning |",
+        "|---|---|",
+    ]
+    for code, text in cliout.MEANING.items():
+        lines.append(f"| `{code}` | {text} |")
+
+    lines.extend(
+        [
+            "",
+            "## Commands",
+            "",
+            "| Command | Effect | `--json` | MCP | Options | Summary |",
+            "|---|---|---|---|---|---|",
+        ]
+    )
+    for spec in specs:
+        cmd_label = f"{prog} {spec.path}".strip() if prog else spec.path
+        json_col = "yes" if spec.json else "no"
+        mcp_col = "yes" if spec.mcp else "no"
+        opts = ", ".join(f"`{opt}`" for opt in spec.options) or "—"
+        summary = (spec.summary or "—").replace("|", "\\|")
+        lines.append(
+            f"| `{cmd_label}` | `{spec.effect}` | {json_col} | {mcp_col} | {opts} | {summary} |"
+        )
+    lines.append("")
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Entry point for CLI reference generation and drift checking."""
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--check", action="store_true", help="Fail if reference doc drifts")
+    ap.add_argument("--factory", default="", help="Parser factory as module:callable")
+    ap.add_argument("--prog", default="", help="Program name prefix for command table")
+    ap.add_argument("--output", type=Path, default=DEFAULT_TARGET, help="Output Markdown path")
+    args = ap.parse_args(argv)
+
+    cfg = _read_agent_cli_config()
+    factory = (
+        args.factory.strip()
+        or os.environ.get("AGENT_CLI_PARSER_FACTORY", "").strip()
+        or str(cfg.get("parser_factory") or "").strip()
+    )
+    if not factory:
+        print(
+            "error: parser_factory is not configured; pass --factory mod:func or set "
+            f"[tool.{PACKAGE_NAME}.agent_cli].parser_factory",
+            file=sys.stderr,
+        )
+        return 1
+
+    cli_names = cfg.get("cli_names")
+    default_prog = str(cli_names[0]) if isinstance(cli_names, list) and cli_names else DEFAULT_PROG
+    prog = args.prog.strip() or default_prog
+
+    parser = _load_parser(factory)
+    from {{ python_package_name }}.agent_cli.manifest import validate_manifest
+
+    errors = validate_manifest(parser)
+    if errors:
+        for err in errors:
+            print(f"error: {err}", file=sys.stderr)
+        return 1
+
+    expected = render(parser, prog=prog)
+    target: Path = args.output
+    if args.check:
+        if not target.exists() or target.read_text(encoding="utf-8") != expected:
+            rel = target.relative_to(ROOT) if target.is_relative_to(ROOT) else target
+            print(
+                f"{rel} is missing or out of date; run `uv run python scripts/gen_cli_ref.py`",
+                file=sys.stderr,
+            )
+            return 1
+        return 0
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(expected, encoding="utf-8")
+    rel = target.relative_to(ROOT) if target.is_relative_to(ROOT) else target
+    print(f"wrote {rel}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -36,6 +36,9 @@ ci-lint:
     @just _ci-agents-size
     @just _ci-skills
     @just _ci-outcomes
+{%- if has_cli %}
+    @just _ci-cli-contract
+{%- endif %}
 
 ci-test:
     uv run pytest --cov={{ python_package_name }} --cov-report=term-missing --cov-fail-under={{ coverage_fail_under }} ${TEST_ARGS:-}
@@ -480,6 +483,54 @@ _ci-gate-integrity:
     if ran != wanted:
         print(f"::error::ci.yaml runs {ran} but `just ci` is {wanted} — keep them identical", file=sys.stderr)
         sys.exit(1)
+{%- if has_cli %}
+
+# Verify agent-CLI manifest completeness, MCP effect guard, reference doc freshness, and plugin drift.
+[private]
+_ci-cli-contract:
+    #!/usr/bin/env python3
+    import importlib, importlib.metadata, pathlib, subprocess, sys, tomllib
+    pyproject = pathlib.Path("pyproject.toml")
+    data = tomllib.loads(pyproject.read_text(encoding="utf-8")) if pyproject.is_file() else {}
+    cfg = data.get("tool", {}).get("{{ python_package_name }}", {}).get("agent_cli", {})
+    factory = str(cfg.get("parser_factory") or "").strip()
+    if not factory:
+        print("agent_cli: parser_factory not configured in pyproject.toml yet — skipping live parser check.")
+        sys.exit(0)
+    if ":" not in factory:
+        print(f"::error::invalid agent_cli.parser_factory: {factory!r}", file=sys.stderr)
+        sys.exit(1)
+    src = str(pathlib.Path("src").resolve())
+    if src not in sys.path:
+        sys.path.insert(0, src)
+    mod_name, attr_name = factory.split(":", 1)
+    parser = getattr(importlib.import_module(mod_name), attr_name)()
+    from {{ python_package_name }}.agent_cli.manifest import validate_manifest
+    from {{ python_package_name }}.agent_cli.plugin import verify_plugin_manifest
+    errors = validate_manifest(parser)
+    if errors:
+        for err in errors:
+            print(f"::error::{err}", file=sys.stderr)
+        sys.exit(1)
+    res = subprocess.run(["uv", "run", "python", "scripts/gen_cli_ref.py", "--check"], check=False)
+    if res.returncode != 0:
+        sys.exit(res.returncode)
+    try:
+        version = importlib.metadata.version("{{ python_package_name }}")
+    except importlib.metadata.PackageNotFoundError:
+        version = None
+    for raw_dir in cfg.get("plugin_dirs", []):
+        pdir = pathlib.Path(raw_dir)
+        if not pdir.exists():
+            print(f"::error::configured agent_cli.plugin_dirs entry missing: {pdir}", file=sys.stderr)
+            sys.exit(1)
+        drift = verify_plugin_manifest(pdir, expected_version=version)
+        if drift:
+            for item in drift:
+                print(f"::error::{pdir}: {item}", file=sys.stderr)
+            sys.exit(1)
+    print("agent_cli: manifest, CLI reference, and plugin manifests verified.")
+{%- endif %}
 
 # ── Dev helpers ───────────────────────────────────────────────────────────────
 

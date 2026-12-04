@@ -1,0 +1,198 @@
+# CHASSIS-OWNED (has_cli): stamped by chassis — extend via product slots, do not edit here.
+"""Stdlib-only playbook discovery and guide rendering, filtering developer-only docs."""
+
+from __future__ import annotations
+
+import importlib.resources
+import json
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from .manifest import CommandSpec
+
+_KEY_RE = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*):(?:\s+(.*))?$")
+
+
+@dataclass(frozen=True)
+class Playbook:
+    """An operator-visible skill or how-to playbook discovered from repo or wheel data."""
+
+    name: str
+    description: str
+    audience: str
+    source: str
+    body: str
+
+
+def _unquote(raw: str) -> str:
+    val = raw.strip()
+    if len(val) >= 2 and val[0] == '"' and val[-1] == '"':
+        try:
+            decoded = json.loads(val)
+            return str(decoded)
+        except ValueError:
+            return val[1:-1]
+    if len(val) >= 2 and val[0] == "'" and val[-1] == "'":
+        return val[1:-1].replace("''", "'")
+    return re.split(r"\s+#", val, maxsplit=1)[0].strip()
+
+
+def _parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}, text
+    end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
+    if end is None:
+        return {}, text
+    meta: dict[str, str] = {}
+    idx = 1
+    while idx < end:
+        match = _KEY_RE.match(lines[idx])
+        idx += 1
+        if not match:
+            continue
+        key, raw = match.group(1), (match.group(2) or "").strip()
+        if raw in (">", "|", ">-", "|-"):
+            block: list[str] = []
+            while idx < end and (not lines[idx].strip() or lines[idx].startswith(" ")):
+                if lines[idx].strip():
+                    block.append(lines[idx].strip())
+                idx += 1
+            meta[key] = " ".join(block)
+        elif raw:
+            meta[key] = _unquote(raw)
+    body = "\n".join(lines[end + 1 :]).strip()
+    return meta, body
+
+
+def _parse_playbook(text: str, *, fallback_name: str, source: str) -> Playbook | None:
+    meta, body = _parse_frontmatter(text)
+    audience = meta.get("audience", "operator").strip().lower()
+    if audience == "developer":
+        return None
+    name = meta.get("name") or fallback_name
+    description = meta.get("description") or _first_heading_or_line(body)
+    return Playbook(
+        name=name.strip(),
+        description=description.strip(),
+        audience=audience or "operator",
+        source=source,
+        body=body,
+    )
+
+
+def _first_heading_or_line(body: str) -> str:
+    for line in body.splitlines():
+        cleaned = line.strip().lstrip("#").strip()
+        if cleaned:
+            return cleaned
+    return ""
+
+
+def _scan_filesystem(paths: Sequence[Path]) -> list[Playbook]:
+    found: list[Playbook] = []
+    for root in paths:
+        if not root.exists():
+            continue
+        if root.is_file() and root.suffix == ".md":
+            item = _parse_playbook(
+                root.read_text(encoding="utf-8", errors="replace"),
+                fallback_name=root.stem,
+                source=root.as_posix(),
+            )
+            if item is not None:
+                found.append(item)
+            continue
+        for cand in sorted(root.rglob("*.md")):
+            fallback = cand.parent.name if cand.name == "SKILL.md" else cand.stem
+            item = _parse_playbook(
+                cand.read_text(encoding="utf-8", errors="replace"),
+                fallback_name=fallback,
+                source=cand.as_posix(),
+            )
+            if item is not None:
+                found.append(item)
+    return found
+
+
+def _scan_resources(package_name: str) -> list[Playbook]:
+    found: list[Playbook] = []
+    try:
+        pkg_root = importlib.resources.files(package_name)
+    except (ModuleNotFoundError, ValueError):
+        return found
+    for subdir in ("skills", "playbooks"):
+        branch = pkg_root.joinpath(subdir)
+        if not branch.is_dir():
+            continue
+        for entry in sorted(branch.iterdir(), key=lambda p: p.name):
+            if entry.is_dir():
+                skill = entry.joinpath("SKILL.md")
+                if skill.is_file():
+                    pb = _parse_playbook(
+                        skill.read_bytes().decode("utf-8", errors="replace"),
+                        fallback_name=entry.name,
+                        source=f"{package_name}/{subdir}/{entry.name}/SKILL.md",
+                    )
+                    if pb is not None:
+                        found.append(pb)
+            elif entry.is_file() and entry.name.endswith(".md"):
+                pb = _parse_playbook(
+                    entry.read_bytes().decode("utf-8", errors="replace"),
+                    fallback_name=entry.name[:-3],
+                    source=f"{package_name}/{subdir}/{entry.name}",
+                )
+                if pb is not None:
+                    found.append(pb)
+    return found
+
+
+def list_playbooks(
+    *,
+    paths: Sequence[Path] = (),
+    resource_package: str | None = None,
+) -> list[Playbook]:
+    """Discover operator playbooks from paths and wheel resources, skipping audience: developer."""
+    collected: list[Playbook] = []
+    if resource_package:
+        collected.extend(_scan_resources(resource_package))
+    collected.extend(_scan_filesystem(paths))
+    by_name: dict[str, Playbook] = {}
+    for pb in collected:
+        by_name.setdefault(pb.name, pb)
+    return sorted(by_name.values(), key=lambda p: p.name)
+
+
+def render_guide(
+    prog: str,
+    *,
+    playbooks: Sequence[Playbook],
+    commands_summary: Sequence[CommandSpec | Mapping[str, Any]] = (),
+) -> str:
+    """Render concise operator guide combining commands and discovered playbooks."""
+    lines = [f"# {prog} Operator Guide", "", "## Commands", ""]
+    if not commands_summary:
+        lines.append("(no commands registered)")
+    else:
+        lines.extend(["| Command | Effect | Summary |", "|---|---|---|"])
+        for entry in commands_summary:
+            if isinstance(entry, CommandSpec):
+                path = entry.path
+                effect_val: str = entry.effect
+                summary = entry.summary
+            else:
+                path = str(entry.get("path", ""))
+                effect_val = str(entry.get("effect", ""))
+                summary = str(entry.get("summary", ""))
+            lines.append(f"| `{path}` | `{effect_val}` | {summary} |")
+    lines.extend(["", "## Playbooks", ""])
+    if not playbooks:
+        lines.append("(no operator playbooks found)")
+    else:
+        for pb in playbooks:
+            lines.append(f"- **{pb.name}**: {pb.description}")
+    lines.append("")
+    return "\n".join(lines)
