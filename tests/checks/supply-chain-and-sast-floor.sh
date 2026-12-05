@@ -155,6 +155,18 @@ if command -v zizmor >/dev/null 2>&1; then
     echo "FAIL: zizmor found medium+ issues in default stamped workflows"
     exit 1
   }
+  opt_in="$work/opt_in"
+  copier copy "$repo_root" "$opt_in" --vcs-ref=HEAD --defaults --skip-tasks --quiet \
+    --data "project_name=OptInProject" --data "python_package_name=opt_in_project" \
+    --data "description=Opt-in workflow audit" --data "author_name=Test" \
+    --data "author_email=test@example.com" --data "github_owner=kaiverse-io" \
+    --data "license=Proprietary" --data "has_adlc_dispatch=true" \
+    --data "enable_release_automation=true" --data "has_runtime_agent=true" \
+    --data "include_iac=true" --overwrite >/dev/null
+  zizmor --offline --min-severity medium "$opt_in/.github/workflows" || {
+    echo "FAIL: zizmor found medium+ issues in opt-in stamped workflows"
+    exit 1
+  }
 fi
 
 echo "ok: supply-chain and SAST floor verified"
