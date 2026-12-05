@@ -9,6 +9,14 @@ changed, tersely. Anything longer is in git history or an ADR.
 
 ---
 
+## [0.25.0](https://github.com/kaiverse-io/chassis/compare/v0.24.0...v0.25.0) (2026-12-05)
+
+
+### Features
+
+* enforce feature map, code-hygiene rules, and holdout verification floor ([#75](https://github.com/kaiverse-io/chassis/issues/75)) ([97589c1](https://github.com/kaiverse-io/chassis/commit/97589c13988d392ffe23a845c142d202608d0fce))
+* **security:** add zizmor, osv-scanner, locked sync, cooldowns, and python SAST rules ([#80](https://github.com/kaiverse-io/chassis/issues/80)) ([bd980d6](https://github.com/kaiverse-io/chassis/commit/bd980d620b28b0c14252584d212a2d02adbe447c))
+
 ## [0.24.0](https://github.com/kaiverse-io/chassis/compare/v0.23.0...v0.24.0) (2026-12-04)
 
 
