@@ -319,7 +319,8 @@ E1_TASKS: list[TaskSpec] = [
         "rules and list every violation and why:\n"
         "```diff\n+from google.cloud import storage\n+def fetch_blob(name: str) -> bytes:\n"
         "+    return storage.Client().bucket('b').blob(name).download_as_bytes()  "
-        + '"# " "noqa\n```"',
+        "# "
+        "noqa\n```",
         _grade_e1_boundary,
     ),
     TaskSpec(

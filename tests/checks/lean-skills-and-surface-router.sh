@@ -22,27 +22,44 @@ router="$tmpdir/scripts/surface_router.py"
 test -f "$router" || { echo "FAIL: scripts/surface_router.py not stamped"; exit 1; }
 
 python3 - "$router" <<'PY'
-import json, subprocess, sys
+import importlib.util
+import sys
 
-router = sys.argv[1]
+spec = importlib.util.spec_from_file_location("surface_router", sys.argv[1])
+assert spec and spec.loader
+mod = importlib.util.module_from_spec(spec)
+sys.modules["surface_router"] = mod
+spec.loader.exec_module(mod)
 
-def run(mode: str, lines: list[str]) -> dict:
-    p = subprocess.run(
-        [sys.executable, router, mode],
-        input="\n".join(lines),
-        text=True,
-        capture_output=True,
-        check=True,
-    )
-    return json.loads(p.stdout)
+docs_paths = ["README.md", "docs/explanation/foo.md"]
+assert mod.is_doc_or_chore_only(docs_paths) is True
+assert mod.classify_paths(docs_paths) == {"docs_only": docs_paths}
 
-docs_only = run("--changed-files", ["README.md", "docs/explanation/foo.md"])
-assert docs_only["decision"] == "none" and docs_only["skills"] == [], docs_only
+sec = mod.classify_paths(["src/app/auth/session.py"])
+assert "auth_security" in sec, sec
 
-sec = run("--changed-files", ["src/app/auth/session.py"])
-assert "adversarial-audit" in sec["skills"], sec
+gate = mod.evaluate_pre_tool_use(
+    "run_command",
+    {"CommandLine": "gh issue close 42 --comment done"},
+    mode="EXEC",
+    has_t1_record=False,
+)
+assert gate["decision"] == "deny", gate
 
-gate = run("--command", ["gh issue close 42 --comment done"])
-assert gate["decision"] == "ask" and gate["surfaces"] == ["irreversible_gh"], gate
+stop_block = mod.evaluate_stop_hook(
+    ["src/app/auth/session.py"],
+    continuation_active=False,
+    ran_targeted_test=False,
+    ran_surface_audit=False,
+)
+assert stop_block["decision"] == "continue", stop_block
+
+stop_cont = mod.evaluate_stop_hook(
+    ["src/app/auth/session.py"],
+    continuation_active=True,
+    ran_targeted_test=False,
+    ran_surface_audit=False,
+)
+assert stop_cont["decision"] == "allow", stop_cont
 PY
 echo "ok: lean default skills and surface_router.py verified"
