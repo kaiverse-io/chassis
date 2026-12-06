@@ -13,6 +13,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -97,11 +98,12 @@ def _extract_claude_error(payload: dict) -> str:
 
 def _uncommitted_risk_reason(payload: dict, conv_key: str) -> str | None:
     cwd = str(payload.get("cwd") or "")
-    if not cwd or not os.path.isdir(cwd):
+    git_exe = shutil.which("git")
+    if not cwd or not os.path.isdir(cwd) or not git_exe:
         return None
     try:
-        proc = subprocess.run(
-            ["git", "-C", cwd, "status", "--porcelain"],
+        proc = subprocess.run(  # noqa: S603 -- git resolved via shutil.which
+            [git_exe, "-C", cwd, "status", "--porcelain"],
             capture_output=True,
             text=True,
             timeout=2,

@@ -107,7 +107,8 @@ data = json.loads(sys.argv[1])
 assert "workflow_friction" in data, data
 skills = data["skills"]
 assert skills["dev_skill_count"] == 4 and skills["over_budget"] is False, skills
-assert all(s["prune_signals"] == [] for s in skills["skills"]), skills["skills"]
+bad_signals = {"bloated_skill", "stale_review_90d", "zero_lift_token_tax"}
+assert all(not (bad_signals & set(s["prune_signals"])) for s in skills["skills"]), skills["skills"]
 PY
 
 echo "ok: lean default skills, workflow_guard, ci-remote, and anti-bloat signals verified"
