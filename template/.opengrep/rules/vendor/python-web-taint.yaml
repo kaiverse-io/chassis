@@ -1,0 +1,206 @@
+rules:
+  - id: vendor-python-taint-ssrf
+    mode: taint
+    languages: [python]
+    paths:
+      include:
+        - "src/**"
+    pattern-sources:
+      - pattern: request.$ATTR
+      - patterns:
+          - pattern-inside: |
+              @$APP.$METHOD(...)
+              def $FN(..., $SRC: $TYPE, ...):
+                ...
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: ^(get|post|put|patch|delete|api_route)$
+          - focus-metavariable: $SRC
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: requests.$REQ($URL, ...)
+              - pattern: httpx.$REQ($URL, ...)
+              - pattern: urllib.request.urlopen($URL, ...)
+          - focus-metavariable: $URL
+    pattern-sanitizers:
+      - pattern: validate_url(...)
+      - pattern: allowlist_host(...)
+    message: >
+      Security (SSRF): untrusted user input flows into an outbound HTTP/URL request sink.
+      Validate scheme and resolved host against an explicit allowlist before requesting.
+    severity: ERROR
+    metadata:
+      category: security
+      cwe: "CWE-918: Server-Side Request Forgery (SSRF)"
+      technology: [python, fastapi]
+
+  - id: vendor-python-taint-path-traversal
+    mode: taint
+    languages: [python]
+    paths:
+      include:
+        - "src/**"
+    pattern-sources:
+      - pattern: request.$ATTR
+      - patterns:
+          - pattern-inside: |
+              @$APP.$METHOD(...)
+              def $FN(..., $SRC: $TYPE, ...):
+                ...
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: ^(get|post|put|patch|delete|api_route)$
+          - focus-metavariable: $SRC
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: open($PATH, ...)
+              - pattern: pathlib.Path($PATH)
+              - pattern: Path($PATH)
+          - focus-metavariable: $PATH
+    pattern-sanitizers:
+      - pattern: os.path.basename(...)
+      - pattern: $P.is_relative_to(...)
+    message: >
+      Security (Path Traversal): untrusted input flows into a filesystem path sink.
+      Sanitize with os.path.basename() or enforce resolve().is_relative_to(base_dir).
+    severity: ERROR
+    metadata:
+      category: security
+      cwe: "CWE-22: Improper Limitation of a Pathname to a Restricted Directory"
+      technology: [python, fastapi]
+
+  - id: vendor-python-taint-command-injection
+    mode: taint
+    languages: [python]
+    paths:
+      include:
+        - "src/**"
+    pattern-sources:
+      - pattern: request.$ATTR
+      - patterns:
+          - pattern-inside: |
+              @$APP.$METHOD(...)
+              def $FN(..., $SRC: $TYPE, ...):
+                ...
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: ^(get|post|put|patch|delete|api_route)$
+          - focus-metavariable: $SRC
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: subprocess.$FUNC($CMD, ..., shell=True, ...)
+              - pattern: os.system($CMD)
+              - pattern: os.popen($CMD, ...)
+              - pattern: asyncio.create_subprocess_shell($CMD, ...)
+          - focus-metavariable: $CMD
+    pattern-sanitizers:
+      - pattern: shlex.quote(...)
+    message: >
+      Security (Command Injection): untrusted input flows into a shell execution sink.
+      Pass an argv list with shell=False instead of invoking a shell.
+    severity: ERROR
+    metadata:
+      category: security
+      cwe: "CWE-78: OS Command Injection"
+      technology: [python, fastapi]
+
+  - id: vendor-python-taint-sql-injection
+    mode: taint
+    languages: [python]
+    paths:
+      include:
+        - "src/**"
+    pattern-sources:
+      - pattern: request.$ATTR
+      - patterns:
+          - pattern-inside: |
+              @$APP.$METHOD(...)
+              def $FN(..., $SRC: $TYPE, ...):
+                ...
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: ^(get|post|put|patch|delete|api_route)$
+          - focus-metavariable: $SRC
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $DB.execute($QUERY, ...)
+              - pattern: sqlalchemy.text($QUERY)
+          - focus-metavariable: $QUERY
+    message: >
+      Security (SQL Injection): untrusted input flows into a SQL query string.
+      Use bound parameters instead of interpolating untrusted strings into SQL.
+    severity: ERROR
+    metadata:
+      category: security
+      cwe: "CWE-89: SQL Injection"
+      technology: [python, fastapi]
+
+  - id: vendor-python-jwt-verification-bypass
+    languages: [python]
+    paths:
+      include:
+        - "src/**"
+    pattern-either:
+      - pattern: jwt.decode(..., options={..., "verify_signature": False, ...}, ...)
+      - pattern: jwt.decode(..., verify=False, ...)
+      - pattern: jwt.decode(..., algorithms=["none"], ...)
+      - pattern: jwt.get_unverified_header(...)
+    message: >
+      Security (JWT Bypass): JWT signature verification is disabled or allows algorithm 'none'.
+      Require explicit verified algorithms (e.g., algorithms=["RS256"]) and verify_signature=True.
+    severity: ERROR
+    metadata:
+      category: security
+      cwe: "CWE-347: Improper Verification of Cryptographic Signature"
+      technology: [python, fastapi]
+
+  - id: vendor-python-unsafe-deserialization
+    languages: [python]
+    paths:
+      include:
+        - "src/**"
+    pattern-either:
+      - pattern: marshal.loads(...)
+      - pattern: marshal.load(...)
+      - pattern: shelve.open(...)
+      - pattern: dill.loads(...)
+      - pattern: dill.load(...)
+      - pattern: cloudpickle.loads(...)
+      - pattern: jsonpickle.decode(...)
+    message: >
+      Security (Unsafe Deserialization): deserializing untrusted data with marshal/shelve/dill/
+      cloudpickle/jsonpickle can execute arbitrary code. Use JSON and schema validation.
+    severity: ERROR
+    metadata:
+      category: security
+      cwe: "CWE-502: Deserialization of Untrusted Data"
+      technology: [python]
+
+  - id: vendor-python-timing-unsafe-secret-compare
+    languages: [python]
+    paths:
+      include:
+        - "src/**"
+    patterns:
+      - pattern-either:
+          - pattern: $SECRET == $OTHER
+          - pattern: $SECRET != $OTHER
+      - pattern-not: $SECRET == None
+      - pattern-not: $SECRET != None
+      - pattern-not: $SECRET == ""
+      - pattern-not: $SECRET != ""
+      - metavariable-regex:
+          metavariable: $SECRET
+          regex: ^(?i:.*(?:secret|signature|hmac_sig|api_token|auth_token|webhook_secret).*)$
+    message: >
+      Security (Timing Side-Channel): comparing secrets or signatures with == / != leaks timing
+      information. Use hmac.compare_digest() for constant-time comparison.
+    severity: ERROR
+    metadata:
+      category: security
+      cwe: "CWE-208: Observable Timing Discrepancy"
+      technology: [python, fastapi]
