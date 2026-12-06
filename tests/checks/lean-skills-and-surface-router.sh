@@ -34,6 +34,7 @@ spec.loader.exec_module(mod)
 docs_paths = ["README.md", "docs/explanation/foo.md"]
 assert mod.is_doc_or_chore_only(docs_paths) is True
 assert mod.classify_paths(docs_paths) == {"docs_only": docs_paths}
+assert mod.classify_paths(["employees/foo.md"]) == {"docs_only": ["employees/foo.md"]}
 
 sec = mod.classify_paths(["src/app/auth/session.py"])
 assert "auth_security" in sec, sec
@@ -81,6 +82,31 @@ import json, pathlib, subprocess, sys, tempfile
 
 hooks = json.loads(pathlib.Path(sys.argv[1]).read_text())
 assert "workflow-guard" in hooks and set(hooks["workflow-guard"]) >= {"PreToolUse", "PostToolUse", "Stop"}, hooks
+
+repo_root = pathlib.Path(sys.argv[1]).resolve().parent.parent
+pre_cmd = hooks["workflow-guard"]["PreToolUse"][0]["hooks"][0]["command"]
+post_cmd = hooks["workflow-guard"]["PostToolUse"][0]["hooks"][0]["command"]
+stop_cmd = hooks["workflow-guard"]["Stop"][0]["hooks"][0]["command"]
+
+def run_hook_cmd(cmd: str, cwd: pathlib.Path, payload: dict) -> dict:
+    p = subprocess.run(cmd, shell=True, cwd=cwd, input=json.dumps(payload), text=True, capture_output=True, check=True)
+    return json.loads(p.stdout)
+
+# Verify .agents/hooks.json resolves scripts/workflow_guard.py from both .agents/ and repo root,
+# and fails open when the script is absent.
+agents_cwd = repo_root / ".agents"
+assert run_hook_cmd(pre_cmd, agents_cwd, {"toolCall": {"args": {"CommandLine": "gh issue close 1"}}})["decision"] == "ask"
+assert run_hook_cmd(pre_cmd, agents_cwd, {"toolCall": {"args": {"CommandLine": "git status"}}})["decision"] == "allow"
+assert run_hook_cmd(post_cmd, agents_cwd, {}) == {}
+assert run_hook_cmd(stop_cmd, agents_cwd, {"continuationActive": True, "cwd": str(repo_root)}) == {}
+
+assert run_hook_cmd(pre_cmd, repo_root, {"toolCall": {"args": {"CommandLine": "gh issue close 1"}}})["decision"] == "ask"
+
+with tempfile.TemporaryDirectory() as empty_td:
+    empty_dir = pathlib.Path(empty_td)
+    assert run_hook_cmd(pre_cmd, empty_dir, {"toolCall": {"args": {"CommandLine": "git status"}}}) == {"decision": "allow"}
+    assert run_hook_cmd(post_cmd, empty_dir, {}) == {}
+    assert run_hook_cmd(stop_cmd, empty_dir, {}) == {}
 
 guard = sys.argv[2]
 def call_guard(mode: str, payload: dict) -> dict:

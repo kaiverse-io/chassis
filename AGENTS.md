@@ -12,7 +12,7 @@ last_reviewed: 2026-12-06
 
 - **Guardrails & Ratchets (Buckets A/B):** `AGENTS.md` (<=120 lines), `CONSTITUTION.md`, `OUTCOMES.md` + `customers.md` ratchets & `feat:` PR product-gate, ruff/mypy/import-linter, opengrep rules, gitleaks, conventional commits, `CODEOWNERS`, Diátaxis docs, `just ci-arch` (`grimp`-checked), `.agents/hooks.json` + `.claude/settings.json` (`workflow_guard.py` + `surface_router.py`), `runtime-image.yaml`, and per-harness config.
 - **On-demand & Eval Slots (Buckets C/D):** Cockpit (`codeburn`, `abtop`, `graphify`, `ctx`), default lean skills (`/adversarial-audit`, `/dev-coach`, `/research`, `/state-machine-audit`), `just ci-remote`, `evals/dev/` ablation gate, `adlc-gate.yaml`, and Copier opt-ins (`copier.yml`).
-- **Structure:** `template/` (Copier Jinja2 source), `tests/checks/` (`just accept` acceptance suite), `docs/` (Diátaxis + ADRs), `evals/` (`harness-ab/` + cockpit evals), `scripts/` (`bootstrap-global-harness.sh`), and root `.devcontainer/` + `.claude/` + `.agents/`.
+- **Structure:** `template/` (Copier Jinja2 source), `tests/checks/` (`just accept` acceptance suite), `docs/` (Diátaxis + ADRs), `evals/` (`governance-ab/` + cockpit evals), `scripts/` (`bootstrap-global-harness.sh`), and root `.devcontainer/` + `.claude/` + `.agents/`.
 
 ## Template symlinks vs standalone files
 
@@ -23,7 +23,7 @@ Zero-project-content cockpit/config files at chassis root are symlinks into `tem
 ## Hard rules & workflow
 
 - **Generic only / zero consuming-project references:** Never add project-specific rules or name downstream repos anywhere in `chassis`; downstream specifics belong in those repos.
-- **Thin & self-dogfooding:** Validate changes with `just ci` (`ci-lint` + `ci-secrets`, including synced `cockpit-section`) and `just accept` (via `ci-remote` on this MacBook; `uv sync` in containers).
+- **Thin & self-dogfooding:** Validate changes with `just ci` (`ci-lint` + `ci-secrets`, including synced `cockpit-section`) and `just accept` (via `ci-remote` for cloud CI; `uv sync` in containers).
 - **Agent memory & friction:** `.agents/memory/` is git-tracked and **public** (one file per insight + `MEMORY.md` index). Log recurring friction to `.agents/memory/papercuts.md` for `/dev-coach`.
 - **Forbidden:** `--no-verify`, bare `# noqa` / `# type: ignore`, hardcoded secrets, project-specific rules/names in `template/`, and `Co-authored-by` commit trailers.
 

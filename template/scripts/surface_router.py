@@ -25,7 +25,6 @@ SURFACE_GLOBS: dict[str, tuple[str, ...]] = {
         ".agents/**",
         ".claude/**",
         ".codex/**",
-        "employees/**",
         "CONSTITUTION.md",
         "AGENTS.md",
         "CLAUDE.md",
@@ -97,7 +96,7 @@ def is_doc_or_chore_only(paths: Iterable[str]) -> bool:
         base = p.rsplit("/", 1)[-1]
         if base in _PROTECTED_DOC_BASENAMES:
             return False
-        if p.startswith(("prompts/", ".agents/", ".claude/", ".github/", "employees/")):
+        if p.startswith(("prompts/", ".agents/", ".claude/", ".github/")):
             return False
         if p.startswith("docs/") or p.lower().endswith(_DOCS_EXTENSIONS):
             continue
