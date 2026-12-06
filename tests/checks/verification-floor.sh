@@ -211,18 +211,18 @@ for dc in "$tmpdir/.agents/skills/dev-coach/SKILL.md" "$repo_root/.agents/skills
   grep -q '\.agents/memory/papercuts\.md' "$dc" || { echo "FAIL: $dc missing papercuts.md"; exit 1; }
 done
 
-# ── #74: statechart skill + CODEOWNERS holdouts ──────────────────────────────
-sc="$tmpdir/.agents/skills/statechart/SKILL.md"
-test -f "$sc" || { echo "FAIL: statechart SKILL.md not stamped"; exit 1; }
-test -e "$tmpdir/.claude/skills/statechart/SKILL.md" || {
-  echo "FAIL: statechart skill not reachable via .claude/skills"
+# ── #74: merged statechart guidance in state-machine-audit + CODEOWNERS holdouts ──
+sc="$tmpdir/.agents/skills/state-machine-audit/SKILL.md"
+test -f "$sc" || { echo "FAIL: state-machine-audit SKILL.md not stamped"; exit 1; }
+test -e "$tmpdir/.claude/skills/state-machine-audit/SKILL.md" || {
+  echo "FAIL: state-machine-audit skill not reachable via .claude/skills"
   exit 1
 }
-for needle in 'stateDiagram-v2' 'invariant' 'state-machine-audit'; do
-  grep -qi "$needle" "$sc" || { echo "FAIL: statechart SKILL.md missing '$needle'"; exit 1; }
+for needle in 'stateDiagram-v2' 'invariant'; do
+  grep -qi "$needle" "$sc" || { echo "FAIL: state-machine-audit SKILL.md missing '$needle'"; exit 1; }
 done
 (cd "$tmpdir" && just _ci-skills >/dev/null) || {
-  echo "FAIL: _ci-skills failed with statechart and updated dev-coach"
+  echo "FAIL: _ci-skills failed with updated state-machine-audit and dev-coach"
   exit 1
 }
 

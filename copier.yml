@@ -60,12 +60,12 @@ enable_docker_outside_of_docker:
 
 include_ub_mode:
   type: bool
-  help: "Add the opt-in /ub-mode coding-discipline skill and its `just crap` / `just dry` / `just mutate` quality tools (unclebob/crapper, dryer, mutator, fetched at pinned commits on first use)? Off by default: mutation testing is heavy, and the skill is a style choice, not a guardrail every project needs (chassis ADR-008)."
+  help: "Opt-in pinned quality gates (`just crap` / `just dry` / `just mutate` via unclebob/crapper, dryer, mutator). Deprecated note: only the deterministic `just` tools are stamped (the 214L prose skill was retired after showing 0.0 ablation lift). Default: false."
   default: false
 
 include_security_audit:
   type: bool
-  help: "Add Cloudflare's /security-audit skill (cloudflare/security-audit-skill, MIT, vendored verbatim at a pinned commit)? A six-phase, multi-agent audit where a second agent tries to disprove every finding before it is reported confirmed. Off by default: a full audit fans out many agents and is an on-demand review, not a gate (chassis ADR-012)."
+  help: "Deprecated opt-in flag (kept for `copier update` compatibility). Use the lean `/adversarial-audit` skill shipped by default; heavy vendored multi-agent pack retired after 2.88x token ablation showed 0.0 lift. Default: false."
   default: false
 
 include_docs_drafter:

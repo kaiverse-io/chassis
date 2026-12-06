@@ -23,19 +23,19 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e.com GIT_COMMITTER_NAME=t GIT_COMMI
 git config commit.gpgsign false
 rm -f .agents/memory/skill-runs.jsonl
 git add -A && git commit -q -m "chore: base"
-printf '{"prompt":"/arch-review check"}\n' | bash .claude/hooks/log-skill-run.sh
+printf '{"prompt":"/adversarial-audit check"}\n' | bash .claude/hooks/log-skill-run.sh
 python3 - <<'PY'
 import json, pathlib
 rows = pathlib.Path(".agents/memory/skill-runs.jsonl").read_text().splitlines()
 assert len(rows) == 1, rows
 entry = json.loads(rows[0])
-assert entry["skill"] == "arch-review", entry
+assert entry["skill"] == "adversarial-audit", entry
 assert isinstance(entry["vcs.revision"], str) and len(entry["vcs.revision"]) >= 7, entry
 assert entry["vcs.dirty"] is False, entry
 PY
 
 echo "dirty" >> README.md
-printf '{"prompt":"/arch-review check"}\n' | bash .claude/hooks/log-skill-run.sh
+printf '{"prompt":"/adversarial-audit check"}\n' | bash .claude/hooks/log-skill-run.sh
 python3 - <<'PY'
 import json, pathlib
 rows = pathlib.Path(".agents/memory/skill-runs.jsonl").read_text().splitlines()
@@ -44,7 +44,7 @@ assert entry["vcs.dirty"] is True, entry
 PY
 
 cat > evals/dev/golden/dirty.json <<'JSON'
-{"skill":"arch-review","k":1,"provenance":{"vcs.revision":"abc1234","vcs.dirty":true},"cases":[{"id":"c1","baseline":{"trials":[true]},"with_skill":{"trials":[true]}}]}
+{"skill":"adversarial-audit","k":1,"provenance":{"vcs.revision":"abc1234","vcs.dirty":true},"cases":[{"id":"c1","baseline":{"trials":[true]},"with_skill":{"trials":[true]}}]}
 JSON
 if just eval-gate >/dev/null 2>&1; then
   echo "FAIL: eval-gate accepted vcs.dirty: true provenance fixture"

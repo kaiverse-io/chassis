@@ -1,0 +1,49 @@
+{
+  "skill": "ub-mode",
+  "description": "E3b empirical ablation (codex): baseline vs 214L ub-mode on complexity refactor",
+  "k": 3,
+  "provenance": {
+    "vcs.revision": "db849ae",
+    "vcs.dirty": false,
+    "gen_ai.request.model": "gpt-6.2-sol"
+  },
+  "cases": [
+    {
+      "id": "e3b-refactor-invoice",
+      "baseline": {
+        "trials": [
+          true,
+          true,
+          true
+        ],
+        "tokens": [
+          15760,
+          33714,
+          14212
+        ],
+        "cost_usd": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "with_skill": {
+        "trials": [
+          true,
+          true,
+          true
+        ],
+        "tokens": [
+          21625,
+          25903,
+          42431
+        ],
+        "cost_usd": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    }
+  ]
+}

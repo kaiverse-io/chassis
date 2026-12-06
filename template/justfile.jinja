@@ -100,9 +100,8 @@ ci-docs:
 {%- endif %}
 
 # Architecture coverage: every top-level src/{{ python_package_name }}/ component must have a
-# matching ARCHITECTURE.md section and a box in its Component Diagram (see AGENTS.md
-# "Architecture documentation"). Mechanical presence check only — semantic accuracy (are the
-# arrows right? does the section still match the code?) is the /arch-review skill's job.
+# matching ARCHITECTURE.md section and a box in its Component Diagram (see AGENTS.md). When
+# grimp is installed in the project environment, ci-arch also inspects cross-component edges.
 ci-arch:
     #!/usr/bin/env python3
     import pathlib, re, sys
@@ -141,7 +140,7 @@ ci-arch:
         sys.exit(1)
 
     # Component Diagram: every component must be named inside that section's fenced block(s),
-    # so a new component cannot land without a box. Arrows are /arch-review's job, not this gate's.
+    # so a new component cannot land without a box.
     text = arch_doc.read_text()
     section = re.search(r"^## Component Diagram[ \t]*\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
     if not section:
@@ -156,7 +155,33 @@ ci-arch:
         print("::error::Draw it in the '## Component Diagram' fenced block, with arrows for what it imports — see AGENTS.md.", file=sys.stderr)
         sys.exit(1)
 
-    print(f"Architecture coverage: all {len(components)} component(s) documented in ARCHITECTURE.md and drawn in its Component Diagram.")
+    edges: list[str] = []
+    for sp in pathlib.Path(".venv").glob("lib/python*/site-packages"):
+        if str(sp) not in sys.path:
+            sys.path.insert(0, str(sp))
+    if pathlib.Path("src").is_dir() and "src" not in sys.path:
+        sys.path.insert(0, "src")
+    try:
+        import grimp
+        g = grimp.build_graph("{{ python_package_name }}")
+        for a in components:
+            for b in components:
+                if a != b and g.direct_import_exists(
+                    importer=f"{{ python_package_name }}.{a}",
+                    imported=f"{{ python_package_name }}.{b}",
+                    as_packages=True,
+                ):
+                    edges.append(f"{a} -> {b}")
+                    for node in (a, b):
+                        tok = " " + re.sub(r"[^a-z0-9]+", " ", normalize(node)) + " "
+                        if tok not in drawn:
+                            print(f"::error::grimp edge {a} -> {b} references undrawn component: {node}", file=sys.stderr)
+                            sys.exit(1)
+    except ImportError:
+        pass
+
+    edge_note = f" | grimp edges: {', '.join(edges)}" if edges else ""
+    print(f"Architecture coverage: all {len(components)} component(s) documented in ARCHITECTURE.md and drawn in its Component Diagram{edge_note}.")
 
 # import-linter >= 2.16 exits 1 on a config with no contracts; the template ships the slot empty
 # ("No contracts = linter passes" — see .importlinter), so run it once one exists. Shared by
@@ -188,7 +213,7 @@ _ci-file-size:
 # Every session loads AGENTS.md before doing anything, so each line costs context on every task.
 # Keep it an index that points at docs/, not the docs themselves. Raising the limit is a reviewed
 # change (CODEOWNERS).
-max_agents_lines := "200"
+max_agents_lines := "120"
 
 [private]
 _ci-agents-size:
@@ -559,6 +584,10 @@ fmt:
 sync:
     uv sync
 
+# Run full repository CI on GitHub Actions cloud runners (0% local CPU)
+ci-remote *args="":
+    bash scripts/ci-remote {% raw %}{{args}}{% endraw %}
+
 lint:
     pre-commit run --all-files
 
@@ -606,12 +635,12 @@ arch-build:
 
 {%- if include_ub_mode %}
 
-# ── Code-quality gates for /ub-mode (bucket C, on-demand) ────────────────────
+# ── Opt-in deterministic code-quality gates (bucket C, on-demand) ─────────────
 # unclebob/crapper, /dryer, /mutator — CRAP score, structural duplication, mutation testing.
 # Pinned to a commit, not a release: upstream publishes none, so (like AEC_COMMIT) bumping a pin
 # is a deliberate manual act — read what changed first. Fetched into .cache/ub-tools/ on first
 # use; each tool builds its own .venv there. mutator reads crapper from ../crapper, which this
-# layout satisfies. See .agents/skills/ub-mode/SKILL.md and chassis ADR-008.
+# layout satisfies. See chassis ADR-008.
 {% raw -%}
 ub_tools := ".cache/ub-tools"
 crapper_commit := "6fd92c4c9bcc56efb64a2f8743d5a2993bcfd42d"

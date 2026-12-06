@@ -13,7 +13,7 @@ for key in ("memory", "git_rework", "skills"):
     assert key in data, f"missing {key}"
 assert data["skills"]["run_log_present"] is False
 names = {s["name"] for s in data["skills"]["skills"]}
-assert "dev-coach" in names and "arch-review" in names, names
+assert {"dev-coach", "adversarial-audit", "research", "state-machine-audit"}.issubset(names), names
 PY
 
 # 2. Run-log hook records skill name on /dev-coach without storing prompt text
