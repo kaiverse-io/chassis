@@ -35,6 +35,10 @@ jobs:
       (github.event_name == 'issues' && github.event.action == 'assigned' && (github.event.assignee.type == 'Bot' || endsWith(github.event.assignee.login, '[bot]') || (vars.ADLC_BOT_ASSIGNEES != '' && contains(vars.ADLC_BOT_ASSIGNEES, github.event.assignee.login))))
 
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
       - name: Validate actor, Ready-gate spec bar, and blockers
         env:
           GH_TOKEN: ${% raw %}{{ github.token }}{% endraw %}
