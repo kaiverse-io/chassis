@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 scripts/workflow_guard.py --harness antigravity-pre-tool",
+            "command": "sh -c 'f=../scripts/workflow_guard.py; [ -f \"$f\" ] || f=scripts/workflow_guard.py; [ -f \"$f\" ] && exec python3 \"$f\" --harness antigravity-pre-tool; echo \"{\\\"decision\\\":\\\"allow\\\"}\"'",
             "timeout": 5
           }
         ]
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 scripts/workflow_guard.py --harness antigravity-post-tool",
+            "command": "sh -c 'f=../scripts/workflow_guard.py; [ -f \"$f\" ] || f=scripts/workflow_guard.py; [ -f \"$f\" ] && exec python3 \"$f\" --harness antigravity-post-tool; echo \"{}\"'",
             "timeout": 5
           }
         ]
@@ -25,9 +25,13 @@
     ],
     "Stop": [
       {
-        "type": "command",
-        "command": "python3 scripts/workflow_guard.py --harness antigravity-stop",
-        "timeout": 5
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'f=../scripts/workflow_guard.py; [ -f \"$f\" ] || f=scripts/workflow_guard.py; [ -f \"$f\" ] && exec python3 \"$f\" --harness antigravity-stop; echo \"{}\"'",
+            "timeout": 5
+          }
+        ]
       }
     ]
   }

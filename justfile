@@ -189,7 +189,7 @@ ci-secrets:
 
 ci-lint:
     #!/usr/bin/env python3
-    import pathlib, re, sys
+    import pathlib, re, subprocess, sys
     print("Chassis lint: checking YAML/JINJA files are well-formed …")
     errors = []
     for f in pathlib.Path("template").rglob("*.jinja"):
@@ -233,6 +233,28 @@ ci-lint:
         )
         sys.exit(1)
     print("Cockpit sections match.")
+
+    print("Chassis lint: checking tracked files for local-path or machine-name leaks …")
+    needles = ("/" + "Users/", "Mac" + "Book")
+    leak_hits = []
+    tracked = subprocess.check_output(["git", "ls-files", "-z"]).split(b"\x00")
+    for raw in tracked:
+        if not raw:
+            continue
+        rel = raw.decode("utf-8", errors="replace")
+        p = pathlib.Path(rel)
+        if not p.is_file():
+            continue
+        for lineno, line in enumerate(
+            p.read_text(encoding="utf-8", errors="ignore").splitlines(), start=1
+        ):
+            for needle in needles:
+                if needle in line:
+                    leak_hits.append(f"{rel}:{lineno}: contains forbidden token {needle!r}")
+    if leak_hits:
+        print("\n".join(leak_hits), file=sys.stderr)
+        sys.exit(1)
+    print("OSS hygiene check passed (zero local-path or machine-name leaks).")
 
 # ── Evals (chassis testing itself — bucket C, not a gate) ────────────────────
 
