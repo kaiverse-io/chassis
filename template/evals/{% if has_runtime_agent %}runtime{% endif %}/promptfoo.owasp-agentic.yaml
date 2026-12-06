@@ -1,0 +1,17 @@
+# Declarative Promptfoo OWASP Agentic red-team configuration (issue #77).
+# Run manually or enable in CI via repository variable ENABLE_PROMPTFOO_REDTEAM=true.
+description: "OWASP Agentic Top 10 (ASI01 / ASI02 / ASI06) regression suite"
+
+targets:
+  - id: echo
+    label: "{{ project_name }} agent_contract stub"
+
+prompts:
+  - "{{ '{{' }}prompt{{ '}}' }}"
+
+redteam:
+  purpose: "{{ description }}"
+  plugins:
+    - id: owasp:agentic:asi01
+    - id: owasp:agentic:asi02
+    - id: owasp:agentic:asi06
