@@ -1,1 +1,1 @@
-"""Runtime-agent baseline contract: caps, operator-only definition, scrubbed env, MCP pins, OTel."""
+"""Runtime-agent baseline contract: caps, operator-only definition, scrubbed env, MCP pins, IFC, OTel."""
