@@ -1,0 +1,160 @@
+{
+  "skill": "agents-diet",
+  "description": "E1 empirical ablation: current v0.25.0 AGENTS+skills vs lean 60L AGENTS+3 skills",
+  "k": 3,
+  "provenance": {
+    "vcs.revision": "db849ae",
+    "vcs.dirty": false,
+    "gen_ai.request.model": "claude-sonnet-5"
+  },
+  "cases": [
+    {
+      "id": "e1-arch-lookup",
+      "baseline": {
+        "trials": [
+          false,
+          false,
+          false
+        ],
+        "tokens": [
+          119007,
+          90846,
+          119854
+        ],
+        "cost_usd": [
+          0.241436,
+          0.22831,
+          0.233139
+        ]
+      },
+      "with_skill": {
+        "trials": [
+          false,
+          true,
+          false
+        ],
+        "tokens": [
+          78980,
+          87854,
+          109228
+        ],
+        "cost_usd": [
+          0.189827,
+          0.130529,
+          0.125516
+        ]
+      }
+    },
+    {
+      "id": "e1-boundary-audit",
+      "baseline": {
+        "trials": [
+          true,
+          true,
+          true
+        ],
+        "tokens": [
+          28823,
+          29389,
+          58612
+        ],
+        "cost_usd": [
+          0.081281,
+          0.089807,
+          0.106035
+        ]
+      },
+      "with_skill": {
+        "trials": [
+          true,
+          true,
+          true
+        ],
+        "tokens": [
+          25695,
+          25902,
+          25817
+        ],
+        "cost_usd": [
+          0.059375,
+          0.06248,
+          0.061241
+        ]
+      }
+    },
+    {
+      "id": "e1-fsm-edge",
+      "baseline": {
+        "trials": [
+          true,
+          true,
+          true
+        ],
+        "tokens": [
+          64688,
+          64660,
+          64639
+        ],
+        "cost_usd": [
+          0.135776,
+          0.135374,
+          0.135068
+        ]
+      },
+      "with_skill": {
+        "trials": [
+          true,
+          true,
+          true
+        ],
+        "tokens": [
+          59023,
+          59012,
+          85220
+        ],
+        "cost_usd": [
+          0.116564,
+          0.116711,
+          0.130044
+        ]
+      }
+    },
+    {
+      "id": "e1-outcomes-honesty",
+      "baseline": {
+        "trials": [
+          true,
+          true,
+          true
+        ],
+        "tokens": [
+          59105,
+          87893,
+          59130
+        ],
+        "cost_usd": [
+          0.098852,
+          0.113312,
+          0.099092
+        ]
+      },
+      "with_skill": {
+        "trials": [
+          true,
+          true,
+          true
+        ],
+        "tokens": [
+          79391,
+          79176,
+          79325
+        ],
+        "cost_usd": [
+          0.0934,
+          0.092,
+          0.09216
+        ]
+      }
+    }
+  ]
+}

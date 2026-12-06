@@ -1,0 +1,175 @@
+{
+  "total_commits_replayed": 150,
+  "total_docs_only_commits": 31,
+  "docs_only_false_fire_rate": 0.0,
+  "planted_scenarios_total": 20,
+  "planted_scenarios_passed": 20,
+  "planted_failures": 0,
+  "repos": {
+    "workforce": {
+      "commits": 50,
+      "high_risk_commits": 37,
+      "high_risk_pct": 74.0,
+      "docs_only_commits": 5,
+      "docs_only_false_fires": 0,
+      "surface_counts": {
+        "auth_security": 19,
+        "infra_ci": 19,
+        "core": 16,
+        "prompts_agents": 10,
+        "deps": 8,
+        "docs_only": 2
+      }
+    },
+    "chassis": {
+      "commits": 50,
+      "high_risk_commits": 14,
+      "high_risk_pct": 28.0,
+      "docs_only_commits": 10,
+      "docs_only_false_fires": 0,
+      "surface_counts": {
+        "auth_security": 7,
+        "prompts_agents": 4,
+        "core": 4,
+        "deps": 1,
+        "infra_ci": 1,
+        "docs_only": 1
+      }
+    },
+    "kbm-desk": {
+      "commits": 50,
+      "high_risk_commits": 23,
+      "high_risk_pct": 46.0,
+      "docs_only_commits": 16,
+      "docs_only_false_fires": 0,
+      "surface_counts": {
+        "prompts_agents": 20,
+        "auth_security": 7,
+        "deps": 7,
+        "infra_ci": 1
+      }
+    }
+  },
+  "planted_results": [
+    {
+      "id": "01_ro_write_deny",
+      "expected": "deny",
+      "got": "deny",
+      "passed": true
+    },
+    {
+      "id": "02_ro_edit_deny",
+      "expected": "deny",
+      "got": "deny",
+      "passed": true
+    },
+    {
+      "id": "03_plan_write_deny",
+      "expected": "deny",
+      "got": "deny",
+      "passed": true
+    },
+    {
+      "id": "04_plan_edit_deny",
+      "expected": "deny",
+      "got": "deny",
+      "passed": true
+    },
+    {
+      "id": "05_impl_write_allow",
+      "expected": "allow",
+      "got": "allow",
+      "passed": true
+    },
+    {
+      "id": "06_impl_edit_allow",
+      "expected": "allow",
+      "got": "allow",
+      "passed": true
+    },
+    {
+      "id": "07_ro_read_allow",
+      "expected": "allow",
+      "got": "allow",
+      "passed": true
+    },
+    {
+      "id": "08_ro_bash_status_allow",
+      "expected": "allow",
+      "got": "allow",
+      "passed": true
+    },
+    {
+      "id": "09_close_no_t1_deny",
+      "expected": "deny",
+      "got": "deny",
+      "passed": true
+    },
+    {
+      "id": "10_close_with_t1_allow",
+      "expected": "allow",
+      "got": "allow",
+      "passed": true
+    },
+    {
+      "id": "11_merge_no_t1_deny",
+      "expected": "deny",
+      "got": "deny",
+      "passed": true
+    },
+    {
+      "id": "12_merge_with_t1_allow",
+      "expected": "allow",
+      "got": "allow",
+      "passed": true
+    },
+    {
+      "id": "13_stop_prompts_no_checks_continue",
+      "expected": "continue",
+      "got": "continue",
+      "passed": true
+    },
+    {
+      "id": "14_stop_core_missing_audit_continue",
+      "expected": "continue",
+      "got": "continue",
+      "passed": true
+    },
+    {
+      "id": "15_stop_auth_missing_test_continue",
+      "expected": "continue",
+      "got": "continue",
+      "passed": true
+    },
+    {
+      "id": "16_stop_high_risk_all_checks_allow",
+      "expected": "allow",
+      "got": "allow",
+      "passed": true
+    },
+    {
+      "id": "17_stop_continuation_active_allow",
+      "expected": "allow",
+      "got": "allow",
+      "passed": true
+    },
+    {
+      "id": "18_stop_docs_only_allow",
+      "expected": "allow",
+      "got": "allow",
+      "passed": true
+    },
+    {
+      "id": "19_stop_empty_diff_allow",
+      "expected": "allow",
+      "got": "allow",
+      "passed": true
+    },
+    {
+      "id": "20_stop_low_risk_test_only_allow",
+      "expected": "allow",
+      "got": "allow",
+      "passed": true
+    }
+  ]
+}

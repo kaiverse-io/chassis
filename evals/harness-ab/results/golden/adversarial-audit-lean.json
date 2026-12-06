@@ -1,0 +1,197 @@
+{
+  "skill": "adversarial-audit",
+  "description": "E3a empirical ablation: baseline vs lean 10-line adversarial-audit",
+  "k": 3,
+  "provenance": {
+    "vcs.revision": "db849ae",
+    "vcs.dirty": false,
+    "gen_ai.request.model": "claude-haiku-4-5-20251001"
+  },
+  "cases": [
+    {
+      "id": "e3a-bug-cap",
+      "baseline": {
+        "trials": [
+          false,
+          true,
+          true
+        ],
+        "tokens": [
+          10035,
+          10560,
+          9937
+        ],
+        "cost_usd": [
+          0.051767,
+          0.059624,
+          0.050333
+        ]
+      },
+      "with_skill": {
+        "trials": [
+          true,
+          true,
+          true
+        ],
+        "tokens": [
+          11367,
+          10111,
+          10582
+        ],
+        "cost_usd": [
+          0.069206,
+          0.050371,
+          0.057436
+        ]
+      }
+    },
+    {
+      "id": "e3a-bug-path",
+      "baseline": {
+        "trials": [
+          true,
+          true,
+          true
+        ],
+        "tokens": [
+          11523,
+          11380,
+          10315
+        ],
+        "cost_usd": [
+          0.074313,
+          0.072168,
+          0.056201
+        ]
+      },
+      "with_skill": {
+        "trials": [
+          true,
+          true,
+          true
+        ],
+        "tokens": [
+          10877,
+          11638,
+          10762
+        ],
+        "cost_usd": [
+          0.062087,
+          0.07352,
+          0.060344
+        ]
+      }
+    },
+    {
+      "id": "e3a-bug-swallow",
+      "baseline": {
+        "trials": [
+          true,
+          true,
+          true
+        ],
+        "tokens": [
+          9250,
+          9601,
+          9478
+        ],
+        "cost_usd": [
+          0.040405,
+          0.045629,
+          0.043807
+        ]
+      },
+      "with_skill": {
+        "trials": [
+          true,
+          true,
+          true
+        ],
+        "tokens": [
+          9727,
+          9533,
+          10121
+        ],
+        "cost_usd": [
+          0.045006,
+          0.04206,
+          0.050888
+        ]
+      }
+    },
+    {
+      "id": "e3a-clean-1",
+      "baseline": {
+        "trials": [
+          true,
+          true,
+          true
+        ],
+        "tokens": [
+          12235,
+          10686,
+          11067
+        ],
+        "cost_usd": [
+          0.083387,
+          0.06017,
+          0.065872
+        ]
+      },
+      "with_skill": {
+        "trials": [
+          true,
+          true,
+          true
+        ],
+        "tokens": [
+          10722,
+          10396,
+          10915
+        ],
+        "cost_usd": [
+          0.058133,
+          0.05323,
+          0.061028
+        ]
+      }
+    },
+    {
+      "id": "e3a-clean-2",
+      "baseline": {
+        "trials": [
+          false,
+          true,
+          false
+        ],
+        "tokens": [
+          13149,
+          11743,
+          11969
+        ],
+        "cost_usd": [
+          0.097865,
+          0.07678,
+          0.080134
+        ]
+      },
+      "with_skill": {
+        "trials": [
+          true,
+          false,
+          false
+        ],
+        "tokens": [
+          11779,
+          14654,
+          11769
+        ],
+        "cost_usd": [
+          0.074743,
+          0.117855,
+          0.074611
+        ]
+      }
+    }
+  ]
+}
