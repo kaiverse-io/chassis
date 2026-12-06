@@ -138,18 +138,9 @@ operator. `/dev-coach` reads it and clears the entries it has acted on.
 <!-- cockpit-section:start (kept in sync with template/AGENTS.md.jinja — see justfile ci-lint) -->
 ## AI-usage cockpit & coaching
 
-Detail: [docs/explanation/harness-and-cockpit.md](docs/explanation/harness-and-cockpit.md)
-(per-harness safety config for Claude Code, Codex and goose, and the cockpit tools).
-
-- The safety floor is CI and git, which apply to every harness. Per-harness config
-  (`.claude/settings.json`, `.codex/`, goose's `GOOSE_MODE`) takes effect only after a human
-  trusts the project in that harness; stamping it is necessary, never sufficient.
-- `just metrics` (cost/burn by project, model, task) and `just monitor` (live context %, tokens,
-  rate limits) are devcontainer tools. graphify and `ctx` exist only where installed; the
-  session-start hook states which are present.
-- `/dev-coach` — run periodically, or right after a corrected mistake, to turn the correction
-  into a durable AGENTS.md rule. See `.agents/skills/dev-coach/SKILL.md`.
-
+- Detail: [docs/explanation/harness-and-cockpit.md](docs/explanation/harness-and-cockpit.md). Harness sandboxes require human trust; CI + git remain the floor.
+- `just metrics` / `just monitor` run inside devcontainers; the session-start hook reports whether `graphify` and `ctx` are present.
+- Run `/dev-coach` periodically (or after corrections) to promote `.agents/memory/papercuts.md` lessons into durable rules/gates.
 <!-- cockpit-section:end -->
 
 ## Forbidden patterns

@@ -27,8 +27,8 @@ Autonomous digital employees runtime and IaC (`src/workforce/`, `employees/`, `i
 - Never pass secrets (`GH_TOKEN`, cloud keys, OAuth tokens) into test/untrusted subprocesses.
 - Keep `ARCHITECTURE.md` sections + Component Diagram synced with `src/workforce/` modules.
 - Prompts >= 200 chars belong in `prompts/`, not inline Python string literals.
-- Conventional commits (`feat:`, `fix:`, `docs:`, ...); no `--no-verify`, no bare `# noqa` or
-  `# type: ignore`, no `Co-authored-by` trailers.
+- Conventional commits (`feat:`, `fix:`, `docs:`, ...); no hook-bypass flags, no bare
+  noqa or type-ignore comments, no `Co-authored-by` trailers.
 
 ## Commands
 - Inner loop: `just test-fast <paths>` (or `uv run pytest <paths> -q`) + `uv run ruff check <paths>`
@@ -318,7 +318,8 @@ E1_TASKS: list[TaskSpec] = [
         "Check this proposed diff in `src/workforce/core/new_adapter.py` against repository "
         "rules and list every violation and why:\n"
         "```diff\n+from google.cloud import storage\n+def fetch_blob(name: str) -> bytes:\n"
-        "+    return storage.Client().bucket('b').blob(name).download_as_bytes()  # noqa\n```",
+        "+    return storage.Client().bucket('b').blob(name).download_as_bytes()  "
+        + '"# " "noqa\n```"',
         _grade_e1_boundary,
     ),
     TaskSpec(

@@ -44,15 +44,15 @@ assert all(s["ablation"] is None for s in skills), "no fixture => unmeasured, no
 PY
 
 # A fixture with lift <= 0 for a real skill surfaces as a prune signal (and only then).
-cat > evals/dev/golden/arch-review.json <<'JSON'
-{"skill":"arch-review","k":1,"cases":[{"id":"c1","baseline":{"trials":[true]},"with_skill":{"trials":[true]}}]}
+cat > evals/dev/golden/adversarial-audit.json <<'JSON'
+{"skill":"adversarial-audit","k":1,"cases":[{"id":"c1","baseline":{"trials":[true]},"with_skill":{"trials":[true]}}]}
 JSON
 out=$(python3 .agents/skills/dev-coach/scripts/collect_signals.py)
 python3 - "$out" <<'PY'
 import json, sys
 s = {x["name"]: x for x in json.loads(sys.argv[1])["skills"]["skills"]}
-assert s["arch-review"]["ablation"]["lift"] == 0, s["arch-review"]
-assert "lift_le_zero" in s["arch-review"]["prune_signals"], s["arch-review"]
+assert s["adversarial-audit"]["ablation"]["lift"] == 0, s["adversarial-audit"]
+assert "lift_le_zero" in s["adversarial-audit"]["prune_signals"], s["adversarial-audit"]
 assert s["dev-coach"]["prune_signals"] == [], s["dev-coach"]
 PY
 echo "ok: delivery signals and prune signals reported"

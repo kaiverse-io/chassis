@@ -23,15 +23,7 @@ copier copy . "$on" --vcs-ref=HEAD --defaults --trust \
   --data "license=Proprietary" --data "include_ub_mode=true" \
   --overwrite --quiet >/dev/null 2>&1 || { echo "FAIL: stamping with include_ub_mode=true failed"; exit 1; }
 
-skill="$on/.agents/skills/ub-mode/SKILL.md"
-test -f "$skill" || { echo "FAIL: include_ub_mode=true did not stamp $skill"; exit 1; }
-grep -q '^name: ub-mode$' "$skill" || { echo "FAIL: ub-mode SKILL.md has no 'name: ub-mode' frontmatter"; exit 1; }
-# Only the rules count — the Adaptations table at the end quotes the removed rule on purpose.
-if sed '/^## Adaptations/,$d' "$skill" | grep -qi 'push to the main line'; then
-  echo "FAIL: ub-mode still tells agents to push to the main line"; exit 1
-fi
-grep -q 'Copyright (c) 2026 Robert C. Martin' "$skill" || { echo "FAIL: ub-mode is missing upstream's MIT notice"; exit 1; }
-test -f "$on/.claude/skills/ub-mode/SKILL.md" || { echo "FAIL: ub-mode not reachable via .claude/skills"; exit 1; }
+test ! -e "$on/.agents/skills/ub-mode" || { echo "FAIL: retired ub-mode skill should not be stamped even when include_ub_mode=true"; exit 1; }
 
 for recipe in ub-tools crap dry mutate; do
   grep -qE "^$recipe( |:)" "$on/justfile" || { echo "FAIL: justfile has no '$recipe' recipe"; exit 1; }

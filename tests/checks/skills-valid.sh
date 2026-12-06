@@ -38,10 +38,10 @@ copier copy . "$on" --vcs-ref=HEAD --defaults --trust \
   --data "license=Proprietary" --data "include_ub_mode=true" --data "include_security_audit=true" \
   --data "include_docs_drafter=true" \
   --overwrite --quiet >/dev/null 2>&1 || { echo "FAIL: stamping with all opt-in skills failed"; exit 1; }
-for s in arch-review dev-coach example product-discovery state-machine-audit ub-mode security-audit docs-drafter; do
+for s in adversarial-audit dev-coach research state-machine-audit docs-drafter; do
   test -f "$on/.agents/skills/$s/SKILL.md" || { echo "FAIL: $s missing from the opted-in stamp"; exit 1; }
 done
-(cd "$on" && just _ci-skills) || { echo "FAIL: just _ci-skills fails with both skills opted in"; exit 1; }
+(cd "$on" && just _ci-skills) || { echo "FAIL: just _ci-skills fails with docs-drafter opted in"; exit 1; }
 validate_with_pyyaml "$on" || { echo "FAIL: an opted-in skill is not valid YAML frontmatter"; exit 1; }
 
 # ── Fixtures: each broken skill must fail for the stated reason; valid variants must pass ───
@@ -50,8 +50,9 @@ fixture() { # <skill SKILL.md content, printf format> -> fresh copy of the skill
   cp "$tmpdir/justfile" "$bad/justfile"
   mkdir -p "$bad/.agents"
   cp -rL "$tmpdir/.agents/skills" "$bad/.agents/skills"
+  mkdir -p "$bad/.agents/skills/fixture-skill"
   # shellcheck disable=SC2059
-  printf -- "$1" > "$bad/.agents/skills/example/SKILL.md"
+  printf -- "$1" > "$bad/.agents/skills/fixture-skill/SKILL.md"
 }
 expect_fail() { # <label> <expected message fragment> <printf content>
   fixture "$3"
@@ -62,14 +63,14 @@ expect_pass() { # <label> <printf content>
   fixture "$2"
   out=$(cd "$bad" && just _ci-skills 2>&1) || { echo "FAIL: just _ci-skills rejected valid frontmatter: $1"; echo "$out"; exit 1; }
   # The same block must also be valid for a real YAML parser, with string name and description.
-  python3 - "$bad/.agents/skills/example/SKILL.md" <<'PY' || { echo "FAIL: fixture '$1' is not valid for PyYAML, so the test itself is wrong"; exit 1; }
+  python3 - "$bad/.agents/skills/fixture-skill/SKILL.md" <<'PY' || { echo "FAIL: fixture '$1' is not valid for PyYAML, so the test itself is wrong"; exit 1; }
 import sys, yaml
 text = open(sys.argv[1]).read()
 d = yaml.safe_load(text.split("\n---\n", 1)[0][4:])
 assert isinstance(d["name"], str) and isinstance(d["description"], str), d
 PY
 }
-hdr='---\nname: example\n'
+hdr='---\nname: fixture-skill\n'
 expect_fail "no frontmatter" "no frontmatter block" '# Example\n'
 expect_fail "an unquoted ': ' in the description" "quote it" "${hdr}description: Use when: the user asks\n---\n\nbody\n"
 python3 -c 'import yaml; yaml.safe_load("description: Use when: the user asks")' 2>/dev/null \
@@ -87,7 +88,7 @@ expect_fail "a missing description" "no usable 'description'" "${hdr}---\n\nbody
 expect_fail "a tab-indented line" "tab" "${hdr}description: ok\n\tfoo: bar\n---\n\nbody\n"
 expect_fail "an over-long description" "limit 1024" "${hdr}description: $(printf 'x%.0s' $(seq 1 1025))\n---\n\nbody\n"
 expect_fail "a 501-line body" "limit 500" "${hdr}description: ok\n---\n$(awk 'BEGIN{for(i=0;i<501;i++)printf "line\\n"}')\n"
-fixture "${hdr}description: ok\n---\n\nbody\n"; echo '{}' > "$bad/.agents/skills/example/.mcp.json"
+fixture "${hdr}description: ok\n---\n\nbody\n"; echo '{}' > "$bad/.agents/skills/fixture-skill/.mcp.json"
 out=$(cd "$bad" && just _ci-skills 2>&1) && { echo "FAIL: accepted a skill with its own .mcp.json"; exit 1; }
 grep -qF 'must not carry its own .mcp.json' <<<"$out" || { echo "FAIL: .mcp.json failed for the wrong reason"; echo "$out"; exit 1; }
 fixture "${hdr}description: ok\n---\n\nbody\n"; mkdir "$bad/.agents/skills/empty"
@@ -98,12 +99,12 @@ out=$(cd "$bad" && just _ci-skills 2>&1) && { echo "FAIL: accepted a dangling sk
 grep -qF 'dangling symlink' <<<"$out" || { echo "FAIL: dangling symlink failed for the wrong reason"; echo "$out"; exit 1; }
 
 expect_pass "quoted value with a trailing comment" "${hdr}description: \"ok\" # note\n---\n\nbody\n"
-expect_pass "plain name with a trailing comment" '---\nname: example  # the folder\ndescription: ok\n---\n\nbody\n'
+expect_pass "plain name with a trailing comment" '---\nname: fixture-skill  # the folder\ndescription: ok\n---\n\nbody\n'
 expect_pass "metadata with quoted strings" "${hdr}description: ok\nmetadata:\n  owner: \"chassis\"\n  last_reviewed: \"2026-11-30\"\n  state: \"established\"\n---\n\nbody\n"
 expect_fail "unquoted date in metadata" "bool, null or number" "${hdr}description: ok\nmetadata:\n  last_reviewed: 2026-11-30\n---\n\nbody\n"
 expect_fail "invalid metadata.state" "must be one of" "${hdr}description: ok\nmetadata:\n  state: \"bogus\"\n---\n\nbody\n"
 expect_fail "allowed-tools as a list" "quote it" "${hdr}description: ok\nallowed-tools: [Bash, Read]\n---\n\nbody\n"
-fixture "${hdr}description: ok\n---\n\nbody\n"; echo "Adapted from example" > "$bad/.agents/skills/example/UPSTREAM.md"
+fixture "${hdr}description: ok\n---\n\nbody\n"; echo "Adapted from example" > "$bad/.agents/skills/fixture-skill/UPSTREAM.md"
 out=$(cd "$bad" && just _ci-skills 2>&1) && { echo "FAIL: accepted UPSTREAM.md without LICENSE"; exit 1; }
 grep -qF 'must also include a LICENSE file' <<<"$out" || { echo "FAIL: UPSTREAM.md check failed for wrong reason"; echo "$out"; exit 1; }
 expect_pass "comment line inside the frontmatter" "${hdr}# a note\ndescription: ok\n---\n\nbody\n"

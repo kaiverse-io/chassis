@@ -1,21 +1,20 @@
 #!/usr/bin/env bash
-# Verify product-discovery skill is stamped in default projects and _ci-outcomes enforces
-# docs/explanation/customers.md when promoted from draft to active.
+# Verify OUTCOMES.md folds Working Backwards + ICP discovery guidance (now that standalone
+# /product-discovery skill is retired) and _ci-outcomes enforces docs/explanation/customers.md
+# when promoted from draft to active.
 set -euo pipefail
 tmpdir="$1"
 
-f="$tmpdir/.agents/skills/product-discovery/SKILL.md"
-test -f "$f" || { echo "FAIL: product-discovery skill not stamped"; exit 1; }
-for needle in "OUTCOMES.md" "docs/explanation/customers.md" "Working Backwards" "HEART" "Evolution Log"; do
-  grep -q "$needle" "$f" || { echo "FAIL: product-discovery SKILL.md missing '$needle'"; exit 1; }
-done
-test "$(wc -l < "$f")" -le 100 || { echo "FAIL: product-discovery SKILL.md over 100 lines"; exit 1; }
-test -L "$tmpdir/.claude/skills" || [ -e "$tmpdir/.claude/skills/product-discovery/SKILL.md" ] || {
-  echo "FAIL: product-discovery not reachable from .claude/skills"
+grep -q 'Working backwards' "$tmpdir/OUTCOMES.md" || {
+  echo "FAIL: OUTCOMES.md missing Working backwards section"
   exit 1
 }
-grep -q '/product-discovery' "$tmpdir/AGENTS.md" || {
-  echo "FAIL: AGENTS.md does not mention /product-discovery"
+grep -q 'customers.md' "$tmpdir/OUTCOMES.md" || {
+  echo "FAIL: OUTCOMES.md missing docs/explanation/customers.md link"
+  exit 1
+}
+test ! -e "$tmpdir/.agents/skills/product-discovery" || {
+  echo "FAIL: retired product-discovery skill should not be stamped"
   exit 1
 }
 

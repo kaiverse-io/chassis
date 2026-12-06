@@ -36,7 +36,7 @@ copier update --trust    # pulls the latest *tag*, not main HEAD
 |---|---|---|
 | **A — Guardrails** | Blocks commit / CI when wrong is always wrong | `AGENTS.md`, `CONSTITUTION.md`, `OUTCOMES.md` + `customers.md` CODEOWNERS & `feat:` PR product-gate, ruff + mypy, import-linter slot, opengrep self-weakening + prompts-as-code, gitleaks, conventional commits, root & path `CODEOWNERS` (`codeowners_handle`), Diátaxis docs, `prompts/` convention, `ARCHITECTURE.md` coverage (`just ci-arch`), `just test-fast` / `just verify`, Layer-1 `runtime-image.yaml` build workflow (with VCS revision labels), 4-layer devcontainer, per-harness Governance (`.claude/settings.json`, `.codex/config.toml` + rules, `GOOSE_MODE`) |
 | **B — Ratcheting** | Present from day one; thresholds only rise | Coverage floor (`coverage_fail_under`, default `0`), complexity ceiling, active `OUTCOMES.md` + `customers.md` assumption/KPI ratchets |
-| **C — On-demand** | Installed, never blocking | [AI-usage cockpit](docs/explanation/ai-usage-cockpit.md): `codeburn`, `abtop`, AI Engineer Coach *(opt-in)*, `graphify`, `ctx`; default skills `/arch-review`, `/dev-coach`, `/product-discovery`, `/state-machine-audit` *(signal capture is agent-agnostic; loop-closing skills are Claude-Code-native today)*; plus opt-in features via the Copier flags below |
+| **C — On-demand** | Installed, never blocking | [AI-usage cockpit](docs/explanation/ai-usage-cockpit.md): `codeburn`, `abtop`, AI Engineer Coach *(opt-in)*, `graphify`, `ctx`; default lean skills `/adversarial-audit`, `/dev-coach`, `/research`, `/state-machine-audit` *(signal capture is agent-agnostic; loop-closing skills are Claude-Code-native today)*; deterministic router `scripts/surface_router.py`; plus opt-in features via the Copier flags below |
 | **D — Wired-but-waiting** | Slot exists; no-op until input exists | `evals/dev/` skill ablation gate (`just eval-gate`, with provenance checks), ADLC agent-change gate, plus opt-in `evals/runtime/` `pass^k` gate (`has_runtime_agent`) |
 
 ### Copier options & opt-in flags
@@ -51,8 +51,8 @@ All heavy or opinionated capabilities default to **`false`** (`default` stamps k
 | `include_iac` | `false` | Deterministic OpenTofu/Terraform `just ci-infra` gates + IaC OPA/Opengrep rules |
 | `install_ai_coach` | `false` | Builds AI Engineer Coach VS Code extension from upstream source at pinned commit |
 | `enable_docker_outside_of_docker` | `false` | Forwards host `docker.sock` inside the devcontainer |
-| `include_ub_mode` | `false` | `/ub-mode` skill + pinned `just crap` / `just dry` / `just mutate` gates ([ADR-008](docs/decisions/adrs/adr-008-ub-mode-and-pinned-quality-tools.md)) |
-| `include_security_audit` | `false` | Cloudflare's disprove-before-report `/security-audit` skill ([ADR-012](docs/decisions/adrs/adr-012-security-audit-skill.md)) |
+| `include_ub_mode` | `false` | Pinned `just crap` / `just dry` / `just mutate` quality gates ([ADR-008](docs/decisions/adrs/adr-008-ub-mode-and-pinned-quality-tools.md); prose skill retired) |
+| `include_security_audit` | `false` | Deprecated flag kept for `copier update` compatibility (replaced by default lean `/adversarial-audit`; [ADR-012](docs/decisions/adrs/adr-012-security-audit-skill.md)) |
 | `include_docs_drafter` | `false` | `/docs-drafter` verified-facts FAQ and customer-wiki drafting skill |
 | `include_likec4` | `false` | LikeC4 Architecture-as-Code slot (`docs/architecture/model.c4` + `just arch-validate`) |
 | `enable_release_automation` | `false` | Automated release PRs, `CHANGELOG.md`, and SemVer tags via `release-please` |
