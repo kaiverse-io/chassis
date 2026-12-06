@@ -145,7 +145,7 @@ rules:
       include:
         - "src/**"
     pattern-either:
-      - pattern: jwt.decode(..., options={..., "verify_signature": False, ...}, ...)
+      - pattern: 'jwt.decode(..., options={..., "verify_signature": False, ...}, ...)'
       - pattern: jwt.decode(..., verify=False, ...)
       - pattern: jwt.decode(..., algorithms=["none"], ...)
       - pattern: jwt.get_unverified_header(...)
@@ -195,7 +195,7 @@ rules:
       - pattern-not: $SECRET != ""
       - metavariable-regex:
           metavariable: $SECRET
-          regex: ^(?i:.*(?:secret|signature|hmac_sig|api_token|auth_token|webhook_secret).*)$
+          regex: '^(?i:.*(?:secret|signature|hmac_sig|api_token|auth_token|webhook_secret).*)$'
     message: >
       Security (Timing Side-Channel): comparing secrets or signatures with == / != leaks timing
       information. Use hmac.compare_digest() for constant-time comparison.
