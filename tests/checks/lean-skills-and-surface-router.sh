@@ -66,4 +66,48 @@ grep -q '~/.agents/AGENTS.md' "$tmpdir/docs/explanation/harness-and-cockpit.md" 
   echo "FAIL: docs/explanation/harness-and-cockpit.md missing ~/.agents/AGENTS.md global unification guidance"
   exit 1
 }
-echo "ok: lean default skills and surface_router.py verified"
+
+# Wave 1 additions: workspace .agents/hooks.json, scripts/workflow_guard.py (Antigravity + Claude),
+# portable scripts/ci-remote, and collect_signals.py anti-bloat signals.
+test -f "$tmpdir/.agents/hooks.json" || { echo "FAIL: .agents/hooks.json not stamped"; exit 1; }
+test -f "$tmpdir/scripts/ci-remote" || { echo "FAIL: scripts/ci-remote not stamped"; exit 1; }
+bash -n "$tmpdir/scripts/ci-remote" || { echo "FAIL: scripts/ci-remote failed bash -n"; exit 1; }
+
+guard="$tmpdir/scripts/workflow_guard.py"
+test -f "$guard" || { echo "FAIL: scripts/workflow_guard.py not stamped"; exit 1; }
+
+python3 - "$tmpdir/.agents/hooks.json" "$guard" <<'PY'
+import json, pathlib, subprocess, sys, tempfile
+
+hooks = json.loads(pathlib.Path(sys.argv[1]).read_text())
+assert "workflow-guard" in hooks and set(hooks["workflow-guard"]) >= {"PreToolUse", "PostToolUse", "Stop"}, hooks
+
+guard = sys.argv[2]
+def call_guard(mode: str, payload: dict) -> dict:
+    p = subprocess.run([sys.executable, guard, "--harness", mode], input=json.dumps(payload), text=True, capture_output=True, check=True)
+    return json.loads(p.stdout)
+
+assert call_guard("antigravity-pre-tool", {"toolCall": {"args": {"CommandLine": "gh issue close 1"}}})["decision"] == "ask"
+assert call_guard("antigravity-pre-tool", {"toolCall": {"args": {"CommandLine": "git status"}}})["decision"] == "allow"
+c_ask = call_guard("claude-pre-tool", {"tool_input": {"command": "gh pr merge 2"}})
+assert c_ask["hookSpecificOutput"]["permissionDecision"] == "ask", c_ask
+assert call_guard("antigravity-stop", {"continuationActive": True, "cwd": "/tmp"}) == {}
+assert call_guard("claude-stop", {"stop_hook_active": True, "cwd": "/tmp"}) == {}
+
+with tempfile.TemporaryDirectory() as td:
+    subprocess.run(["git", "init", "-q", td], check=True)
+    pathlib.Path(td, "README.md").write_text("# docs only\n")
+    assert call_guard("antigravity-stop", {"continuationActive": False, "terminationReason": "NO_TOOL_CALL", "cwd": td, "conversationId": "ci-docs"}) == {}
+PY
+
+out=$(cd "$tmpdir" && python3 .agents/skills/dev-coach/scripts/collect_signals.py)
+python3 - "$out" <<'PY'
+import json, sys
+data = json.loads(sys.argv[1])
+assert "workflow_friction" in data, data
+skills = data["skills"]
+assert skills["dev_skill_count"] == 4 and skills["over_budget"] is False, skills
+assert all(s["prune_signals"] == [] for s in skills["skills"]), skills["skills"]
+PY
+
+echo "ok: lean default skills, workflow_guard, ci-remote, and anti-bloat signals verified"

@@ -584,6 +584,10 @@ fmt:
 sync:
     uv sync
 
+# Run full repository CI on GitHub Actions cloud runners (0% local CPU)
+ci-remote *args="":
+    bash scripts/ci-remote {% raw %}{{args}}{% endraw %}
+
 lint:
     pre-commit run --all-files
 
