@@ -115,9 +115,7 @@ def _uncommitted_risk_reason(payload: dict, conv_key: str) -> str | None:
         return None
 
     paths = [
-        line[3:].strip().split(" -> ")[-1]
-        for line in proc.stdout.splitlines()
-        if len(line) > 3
+        line[3:].strip().split(" -> ")[-1] for line in proc.stdout.splitlines() if len(line) > 3
     ]
     surfaces = sr.classify_paths(paths)
     risky = sorted(s for s in surfaces if s in sr.HIGH_RISK_SURFACES)
