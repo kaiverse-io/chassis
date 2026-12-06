@@ -36,6 +36,13 @@ Stamping a config file is necessary, never sufficient. See
 [chassis's docs/explanation/design.md](https://github.com/kaiverse-io/chassis/blob/main/docs/explanation/design.md#harness-neutrality-whats-guaranteed-vs-whats-harness-specific)
 for the full reasoning.
 
+## Machine-global harness unification
+
+The same single-source pattern applies at both repository and machine scope so standing rules and lean skills stay consistent across harnesses without drifting:
+
+- **Repository level:** keep `AGENTS.md` and `.agents/skills/` canonical; point harness adapters at them (`CLAUDE.md` via `@AGENTS.md`, `.github/copilot-instructions.md` referencing `AGENTS.md`, `.claude/skills/` symlinked to `.agents/skills/`).
+- **Machine-global level (`~/`):** keep standing operator posture and local resource policy in `~/.agents/AGENTS.md` and shared lean skills under `~/.agents/skills/`. Point each harness's global config at those canonical files (`~/.codex/AGENTS.md` and `~/.gemini/config/GEMINI.md` symlinked to `~/.agents/AGENTS.md`, `@~/.agents/AGENTS.md` imported at the top of `~/.claude/CLAUDE.md`, and per-harness `skills/` dirs symlinked to `~/.agents/skills/`). Keep machine-global files minimal (~20 lines of posture) — repository `AGENTS.md` wins on project-specific conventions.
+
 ## AI-usage cockpit & coaching
 
 - `just metrics` (codeburn — cost/burn by project, model, task; one-shot rate) and

@@ -62,4 +62,8 @@ stop_cont = mod.evaluate_stop_hook(
 )
 assert stop_cont["decision"] == "allow", stop_cont
 PY
+grep -q '~/.agents/AGENTS.md' "$tmpdir/docs/explanation/harness-and-cockpit.md" || {
+  echo "FAIL: docs/explanation/harness-and-cockpit.md missing ~/.agents/AGENTS.md global unification guidance"
+  exit 1
+}
 echo "ok: lean default skills and surface_router.py verified"
