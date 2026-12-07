@@ -65,7 +65,10 @@ python3 - \
   "$tmpdir/.github/PULL_REQUEST_TEMPLATE.md" \
   "$ATTEST_PIN" \
   "$work" <<'PY'
+import hashlib
+import hmac
 import http.server
+import json
 import os
 import pathlib
 import re
@@ -102,15 +105,18 @@ for label, text in [("default", rt_default), ("opt_in", rt_opt_in)]:
 assert "ghcr.io/kaiverse-io/sec_img_project-runtime" in rt_opt_in, "opt_in GHCR image repo not lowercased"
 assert "ghcr.io/Kaiverse-IO" not in rt_opt_in, "opt_in GHCR reference leaked uppercase github_owner"
 
-# 2. adlc-dispatch.yaml: _NoRedirectHandler in both Python blocks, no raw urlopen, timestamped HMAC, verify_existing_fix.
+# 2. adlc-dispatch.yaml: _NoRedirectHandler in both Python blocks, no raw urlopen, dual HMAC + timestamp, verify_existing_fix.
 assert adlc_wf.count("class _NoRedirectHandler") == 2, "expected _NoRedirectHandler in both adlc-dispatch Python blocks"
 assert "urlopen(" not in adlc_wf, "adlc-dispatch.yaml still calls urllib.request.urlopen directly"
 assert "X-Workforce-Timestamp" in adlc_wf, "adlc-dispatch.yaml missing X-Workforce-Timestamp header"
+assert "X-Workforce-Signature-Timestamp-256" in adlc_wf, "adlc-dispatch.yaml missing X-Workforce-Signature-Timestamp-256"
+assert '"dispatched_at":' in adlc_wf or 'payload["dispatched_at"]' in adlc_wf, "adlc-dispatch.yaml missing dispatched_at"
 assert "verify_existing_fix" in adlc_wf, "adlc-dispatch.yaml missing verify_existing_fix mode"
 
 adlc_blocks = re.findall(r"python3 - <<'PY'\n(.*?)\n[ \t]*PY\b", adlc_wf, re.DOTALL)
 assert len(adlc_blocks) == 2, f"expected 2 Python blocks in adlc-dispatch.yaml, got {len(adlc_blocks)}"
 dedent_0 = "\n".join(ln[10:] if ln.startswith(" " * 10) else ln for ln in adlc_blocks[0].splitlines())
+dedent_1 = "\n".join(ln[10:] if ln.startswith(" " * 10) else ln for ln in adlc_blocks[1].splitlines())
 ns: dict = {"urllib": urllib}
 cls_match = re.search(r"class _NoRedirectHandler\(.*?\):\n(?:    .*\n)+", dedent_0)
 assert cls_match is not None, "could not extract _NoRedirectHandler class"
@@ -118,14 +124,23 @@ exec(compile(cls_match.group(0), "<adlc_no_redirect>", "exec"), ns)
 no_redirect_cls = ns["_NoRedirectHandler"]
 
 leaked_hits: list[str] = []
+captured_dispatch: dict[str, object] = {}
 
 
-class _RedirectHandler(http.server.BaseHTTPRequestHandler):
+class _RedirectAndIngressHandler(http.server.BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         if self.path.startswith("/sink"):
             leaked_hits.append(self.headers.get("Authorization", ""))
             self.send_response(200)
             self.end_headers()
+            return
+        if self.path == "/github-trigger":
+            nbytes = int(self.headers.get("Content-Length", "0"))
+            captured_dispatch["raw"] = self.rfile.read(nbytes)
+            captured_dispatch["headers"] = {k.lower(): v for k, v in self.headers.items()}
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"ok":true}')
             return
         code = 301 if "301" in self.path else 302
         self.send_response(code)
@@ -136,7 +151,7 @@ class _RedirectHandler(http.server.BaseHTTPRequestHandler):
         return
 
 
-srv = http.server.HTTPServer(("127.0.0.1", 0), _RedirectHandler)
+srv = http.server.HTTPServer(("127.0.0.1", 0), _RedirectAndIngressHandler)
 thr = threading.Thread(target=srv.serve_forever, daemon=True)
 thr.start()
 try:
@@ -154,6 +169,45 @@ try:
         except urllib.error.HTTPError as exc:
             assert exc.code == code, f"expected HTTP {code}, got {exc.code}"
     assert not leaked_hits, f"redirect target was contacted and leaked headers: {leaked_hits}"
+
+    # Verify Block #2 wire compatibility: X-Workforce-Signature-256 signs raw_body (with dispatched_at),
+    # while X-Workforce-Signature-Timestamp-256 signs f"{ts}." + raw_body.
+    rtemp = work_dir / "adlc_rtemp"
+    rtemp.mkdir(parents=True, exist_ok=True)
+    (rtemp / "adlc-payload.json").write_text(
+        json.dumps({"repo": "kaiverse-io/sec", "issue_number": 9, "event_id": "1-1-9"}),
+        encoding="utf-8",
+    )
+    b1_local = dedent_1.replace(
+        'clean_base.startswith("https://")',
+        'clean_base.startswith(("https://", "http://127.0.0.1:"))',
+    )
+    d_env = dict(os.environ)
+    d_env.update(
+        {
+            "WORKFORCE_INGRESS_URL": f"http://127.0.0.1:{srv.server_port}/github-trigger/",
+            "WORKFORCE_WEBHOOK_SECRET": "wire-compat-secret",
+            "OIDC_ID_TOKEN": "",
+            "EVENT_NAME": "issues",
+            "RUNNER_TEMP": str(rtemp),
+        }
+    )
+    res_d = subprocess.run([sys.executable, "-c", b1_local], env=d_env, capture_output=True, text=True, check=False)
+    assert res_d.returncode == 0, f"adlc-dispatch block #2 failed: {res_d.stderr}"
+    raw_sent = captured_dispatch["raw"]
+    assert isinstance(raw_sent, bytes)
+    sent_hdrs = captured_dispatch["headers"]
+    assert isinstance(sent_hdrs, dict)
+    ts_val = sent_hdrs["x-workforce-timestamp"]
+    parsed_sent = json.loads(raw_sent.decode("utf-8"))
+    assert parsed_sent["dispatched_at"] == int(ts_val), "dispatched_at must equal X-Workforce-Timestamp"
+    exp_body_sig = "sha256=" + hmac.new(b"wire-compat-secret", raw_sent, hashlib.sha256).hexdigest()
+    exp_ts_sig = (
+        "sha256="
+        + hmac.new(b"wire-compat-secret", f"{ts_val}.".encode("utf-8") + raw_sent, hashlib.sha256).hexdigest()
+    )
+    assert sent_hdrs["x-workforce-signature-256"] == exp_body_sig, "X-Workforce-Signature-256 broke raw_body compat"
+    assert sent_hdrs["x-workforce-signature-timestamp-256"] == exp_ts_sig, "X-Workforce-Signature-Timestamp-256 mismatch"
 finally:
     srv.shutdown()
     srv.server_close()

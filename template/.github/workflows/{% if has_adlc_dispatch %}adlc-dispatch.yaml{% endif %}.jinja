@@ -69,6 +69,7 @@ jobs:
           import pathlib
           import re
           import sys
+          import time
           import urllib.error
           import urllib.request
 
@@ -428,6 +429,7 @@ jobs:
               "blocked_by_open": 0,
               "open_linked_prs": 0,
               "event_id": event_id,
+              "dispatched_at": int(time.time()),
           }
           runner_temp = pathlib.Path(os.environ.get("RUNNER_TEMP", "/tmp"))
           out_file = runner_temp / "adlc-payload.json"
@@ -510,11 +512,14 @@ jobs:
           payload_path = pathlib.Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "adlc-payload.json"
           if not payload_path.is_file():
               fail(f"Validated payload missing at {payload_path}")
-          body_bytes = payload_path.read_bytes()
-          payload = json.loads(body_bytes.decode("utf-8"))
+          payload = json.loads(payload_path.read_text(encoding="utf-8"))
+
+          ts_int = int(time.time())
+          ts = str(ts_int)
+          payload["dispatched_at"] = ts_int
+          body_bytes = json.dumps(payload).encode("utf-8")
 
           event_id = str(payload.get("event_id", ""))
-          ts = str(int(time.time()))
           headers = {
               "Content-Type": "application/json",
               "User-Agent": "chassis-adlc-dispatch/1.0",
@@ -525,11 +530,13 @@ jobs:
           if id_token:
               headers["Authorization"] = f"Bearer {id_token}"
           if webhook_secret:
-              signed_payload = f"{ts}.".encode("utf-8") + body_bytes
-              digest = hmac.new(
-                  webhook_secret.encode("utf-8"), signed_payload, hashlib.sha256
+              secret_bytes = webhook_secret.encode("utf-8")
+              digest = hmac.new(secret_bytes, body_bytes, hashlib.sha256).hexdigest()
+              ts_digest = hmac.new(
+                  secret_bytes, f"{ts}.".encode("utf-8") + body_bytes, hashlib.sha256
               ).hexdigest()
               headers["X-Workforce-Signature-256"] = f"sha256={digest}"
+              headers["X-Workforce-Signature-Timestamp-256"] = f"sha256={ts_digest}"
 
           req = urllib.request.Request(target_url, data=body_bytes, headers=headers, method="POST")
           opener = urllib.request.build_opener(_NoRedirectHandler)
