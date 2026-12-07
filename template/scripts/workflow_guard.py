@@ -191,10 +191,16 @@ def _classify_rm(core: Sequence[str]) -> tuple[str, str] | None:
     return None
 
 
-_CRED_SUBSTRINGS = tuple(
-    "/.aws/credentials /.aws/sso/cache/ /.config/gcloud/credentials.db "
-    "/.config/gcloud/access_tokens.db /.config/gcloud/application_default_credentials.json "
-    "/.config/gh/hosts.yml /Library/Keychains/ /.netrc /.pypirc".split()
+_CRED_SUBSTRINGS = (
+    "/.aws/credentials",
+    "/.aws/sso/cache/",
+    "/.config/gcloud/credentials.db",
+    "/.config/gcloud/access_tokens.db",
+    "/.config/gcloud/application_default_credentials.json",
+    "/.config/gh/hosts.yml",
+    "/Library/Keychains/",
+    "/.netrc",
+    "/.pypirc",
 )
 
 
@@ -383,13 +389,14 @@ def _uncommitted_risk_reason(payload: dict, conv_key: str) -> str | None:
     )
 
 
-def _claude_decision(decision: str, reason: str) -> dict:
-    hso = {
-        "hookEventName": "PreToolUse",
-        "permissionDecision": decision,
-        "permissionDecisionReason": reason,
+def _claude_decision(d: str, r: str) -> dict:
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": d,
+            "permissionDecisionReason": r,
+        }
     }
-    return {"hookSpecificOutput": hso}
 
 
 def _ag_target(args: dict) -> str:
