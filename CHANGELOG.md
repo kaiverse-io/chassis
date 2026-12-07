@@ -9,6 +9,44 @@ changed, tersely. Anything longer is in git history or an ADR.
 
 ---
 
+## [0.27.2](https://github.com/kaiverse-io/chassis/compare/v0.27.1...v0.27.2) (2026-12-07)
+
+
+### Documentation
+
+* sync `README.md`, `CHANGELOG.md`, `design.md`, `harness-and-cockpit.md`, `copier.yml`, and template docs with `v0.26.0`–`v0.27.1` gates and multi-harness adapters
+
+## [0.27.1](https://github.com/kaiverse-io/chassis/compare/v0.27.0...v0.27.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **template:** exercise `test_agent_cli_hardening.py` in `just accept` and re-exec `.venv/bin/python` in `justfile` Python recipes ([#90](https://github.com/kaiverse-io/chassis/pull/90)) ([c119024](https://github.com/kaiverse-io/chassis/commit/c119024))
+
+## [0.27.0](https://github.com/kaiverse-io/chassis/compare/v0.26.0...v0.27.0) (2026-12-07)
+
+
+### Features
+
+* add anti-slop AST/mutation/formal gates (`check_anti_slop.py` with `.anti-slop-baseline.txt` diff-ratchet, `mutate_diff.py`, `check_formal_models.py`, `_ci-rule-enforcers`, `just preflight`) and harden `workflow_guard.py` credential-exfiltration and multiline shell parsing ([#89](https://github.com/kaiverse-io/chassis/pull/89)) ([475a75c](https://github.com/kaiverse-io/chassis/commit/475a75c895f972318a63a83e85267a0cff76cc30))
+* **security:** add CaMeL/FIDES information-flow taint labels (`agent_contract/ifc.py`) and resumable taint checkpoints to `has_runtime_agent` ([#79](https://github.com/kaiverse-io/chassis/issues/79)) ([#88](https://github.com/kaiverse-io/chassis/pull/88)) ([7b4cbba](https://github.com/kaiverse-io/chassis/commit/7b4cbba))
+* **security:** add `step-security/harden-runner`, Trivy `HIGH,CRITICAL` image gate, and SLSA build provenance (`actions/attest-build-provenance`) to workflow templates ([#78](https://github.com/kaiverse-io/chassis/issues/78)) ([#87](https://github.com/kaiverse-io/chassis/pull/87)) ([eae46a3](https://github.com/kaiverse-io/chassis/commit/eae46a3))
+* **security:** enforce MCP/skill poisoning scan (`check_mcp_and_skills.py`), Promptfoo `owasp:agentic` red-team slot, and diff-aware `adlc-gate` ([#77](https://github.com/kaiverse-io/chassis/issues/77)) ([#86](https://github.com/kaiverse-io/chassis/pull/86)) ([cc6bd81](https://github.com/kaiverse-io/chassis/commit/cc6bd81))
+* **security:** vendor curated Opengrep Python/FastAPI taint rules with SHA-256 manifest (`template/.opengrep/rules/vendor/`) ([#76](https://github.com/kaiverse-io/chassis/issues/76)) ([#85](https://github.com/kaiverse-io/chassis/pull/85)) ([e63c105](https://github.com/kaiverse-io/chassis/commit/e63c105))
+
+## [0.26.0](https://github.com/kaiverse-io/chassis/compare/v0.25.0...v0.26.0) (2026-12-06)
+
+
+### Features
+
+* **harness:** slim `AGENTS.md` (`<=120` lines) and default skills (`adversarial-audit`, `dev-coach`, `research`, `state-machine-audit`), add `surface_router.py`, workspace `.agents/hooks.json` + `workflow_guard.py`, `ci-remote`, and `bootstrap-global-harness.sh` ([#83](https://github.com/kaiverse-io/chassis/pull/83)) ([351cc79](https://github.com/kaiverse-io/chassis/commit/351cc79))
+
+
+### Bug Fixes
+
+* **ci:** skip non-`feat` `product-gate` runners and add workflow concurrency cancellation ([#82](https://github.com/kaiverse-io/chassis/pull/82)) ([db849ae](https://github.com/kaiverse-io/chassis/commit/db849ae))
+* **harness:** fix `.agents/hooks.json` CWD resolution and add OSS local-path hygiene guard ([#84](https://github.com/kaiverse-io/chassis/pull/84)) ([a617297](https://github.com/kaiverse-io/chassis/commit/a617297))
+
 ## [0.25.0](https://github.com/kaiverse-io/chassis/compare/v0.24.0...v0.25.0) (2026-12-05)
 
 

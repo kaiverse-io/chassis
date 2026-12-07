@@ -1,7 +1,7 @@
 ---
 kind: explanation
 status: active
-last_reviewed: 2026-12-04
+last_reviewed: 2026-12-07
 ---
 
 # The AI-usage cockpit: a repeatable practice for working with coding agents
@@ -17,9 +17,10 @@ something captures that signal and only if something turns it into a durable cha
 both halves, every project relearns the same lessons from a blank slate, and every session
 starts over with no memory of what already went wrong.
 
-This practice is two things working together: **five small tools that capture signal**, and
-**one skill (`/dev-coach`) that turns signal into a durable change** (an addition to the
-project's own `AGENTS.md`, asked-for and confirmed, never silent).
+This practice is two things working together: **five small tools (plus deterministic hook
+telemetry) that capture signal**, and **one skill (`/dev-coach`) that turns signal into a durable
+change** (promoting a deterministic script or Opengrep check first, a skill fix second, and an
+addition to `AGENTS.md` last — asked-for and confirmed, never silent).
 
 It is not tied to any one project, to Python, or to Claude Code specifically (though the
 loop-closing skill happens to be Claude-Code-native today — see "Language and tool agnosticism"
@@ -67,12 +68,14 @@ build.
 
 1. You work with an agent. It makes a mistake, or you correct it, or it re-reads the same file
    five times across a week of sessions.
-2. `ctx` captures that regardless of whether anyone thought to write it down, because it
-   indexes the actual transcript.
+2. `ctx` captures full transcripts regardless of whether anyone thought to write a lesson down,
+   while `scripts/workflow_guard.py` records blocked actions and failures to
+   `.agents/memory/friction.jsonl` and skill invocations to `.agents/memory/skill-runs.jsonl`.
 3. Periodically (or right after a frustrating session), you run `/dev-coach`. It pulls
-   `codeburn`'s cost signal, searches `ctx` for correction-shaped phrases, cross-references
-   what's already covered by existing rules, and proposes a specific addition to `AGENTS.md` —
-   then asks before writing it.
+   `codeburn`'s cost signal, reads `.agents/memory/friction.jsonl`, `skill-runs.jsonl`, and
+   `papercuts.md`, searches `ctx` for correction-shaped phrases, cross-references what's already
+   enforced, and proposes a deterministic check first (or an `AGENTS.md` addition only when
+   judgment cannot be mechanized) — then asks before writing it.
 4. The fix is now durable. The next session — yours or anyone else's — starts with the lesson
    already learned, instead of relearning it from a blank slate.
 
@@ -91,11 +94,11 @@ a Rust project, a pure-frontend project stamped from this chassis gets the exact
 Python project does, because the cockpit operates one layer below the project's own language:
 it watches the *agent*, not the *codebase*.
 
-The one caveat: `/dev-coach` as written today is Claude-Code-native (it reads Claude Code's own
-memory-file convention and hooks). The signal sources (`ctx`, `codeburn`) are themselves
-multi-agent (`ctx` explicitly supports 30+ coding agents). Porting the loop-closing half to a
-different harness means rewriting `/dev-coach` against that harness's own
-memory/instruction-file convention — the signal-capture half needs no changes.
+The one caveat: `/dev-coach`'s auto-memory inspection reads Claude Code's personal memory path
+when present, whereas its git-tracked telemetry (`.agents/memory/friction.jsonl`,
+`skill-runs.jsonl`, `papercuts.md`, `git log`) works identically across Antigravity and Claude Code,
+and the external signal sources (`ctx`, `codeburn`) are multi-agent (`ctx` explicitly supports
+30+ coding agents).
 
 ## Quality controls
 

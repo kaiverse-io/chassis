@@ -2,7 +2,7 @@
 kind: explanation
 status: proposed
 owner: founder
-last_reviewed: 2026-12-02
+last_reviewed: 2026-12-07
 ---
 
 # Chassis meta-KPIs
@@ -22,7 +22,7 @@ chassis improvements without a human reconciling drift by hand.
 
 | KPI | Persona served | Measured by | Baseline | Target | Counter-metric (do not worsen) |
 | --- | --- | --- | --- | --- | --- |
-| **1. Harness parity** — gate and defect escape across Claude Code, Codex, goose | Interactive Dev Agent, Headless Worker Agent | Fixed set of seeded violations (force-push, `--no-verify`, weakened gate, secret); count how many each harness's stamped config blocks *before* CI. CI-only enforcement is the floor. | Unmeasured. Known: Claude Code and Codex have deny rules; goose has `GOOSE_MODE` only (coarser). | Zero violations reach `main` on any harness; per-harness pre-CI block rate reported, not hidden | Config surface: no per-harness rule that CI does not also enforce |
+| **1. Harness parity** — gate and defect escape across Antigravity, Claude Code, Codex, goose | Interactive Dev Agent, Headless Worker Agent | Fixed set of seeded violations (force-push, `--no-verify`, weakened gate, secret, credential-store read); count how many each harness's stamped config blocks *before* CI. CI-only enforcement is the floor. | Unmeasured end-to-end. Known: Antigravity and Claude Code run `workflow_guard.py` hooks; Codex has `.codex/rules/` prefix denies; goose has `GOOSE_MODE` only (coarser). | Zero violations reach `main` on any harness; per-harness pre-CI block rate reported, not hidden | Config surface: no per-harness rule that CI does not also enforce |
 | **2. `copier update` friction** — drift rate across downstream repos | Human Maintainer / Builder | Per downstream update: conflict files, hand-resolved hunks, and diffs reverted. Count per release. | Unmeasured (few downstreams) | Median ≤ 1 conflicting file per update; no silently lowered ratchet | Release cadence: do not slow releases to hide conflicts |
 | **3. Time-to-First-Green-PR** — `copier copy` to a working devcontainer and a green `just ci` | Human Maintainer / Builder, External OSS Adopter | Wall-clock from `copier copy` to first green `just ci` on a stamped project, on a clean machine | Unmeasured. `just accept` covers stamp + `just ci` but not the devcontainer build. | One sitting (≤ 30 min, devcontainer build included) | Gate strength: no gate removed to hit the time |
 | **4. Guardrail and skill ROI vs. overhead** | Human Maintainer / Builder, Interactive Dev Agent, Headless Worker Agent | Per gate or skill: defects caught (or `lift` from `evals/`) divided by cost — added `just accept` seconds and tokens loaded per session | `just accept` ≈ 2 min ceiling; token cost unmeasured | `just accept` stays ≤ ~2 min; every skill shows `lift > 0` or is pruned | Escaped defects: pruning must not raise KPI 1 |

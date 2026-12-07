@@ -19,7 +19,12 @@ CI and git (Guardrails, Ratchet — run regardless of which harness or human wro
 commit), and per-harness, via that harness's own config — which requires a human to
 explicitly trust this project on their machine before it does anything at all:
 
-- **Claude Code**: `.claude/settings.json` (`permissions.allow`/`deny`) — active once
+- **Antigravity**: `.agents/hooks.json` (`PreToolUse`, `PostToolUse`, and `Stop` hooks
+  invoking `scripts/workflow_guard.py` + `scripts/surface_router.py` to block destructive git/shell
+  commands, host credential-store reads, and secret-exfiltration sinks while logging friction and
+  skill invocations).
+- **Claude Code**: `.claude/settings.json` (`permissions.allow`/`deny` plus lifecycle hooks
+  invoking `scripts/workflow_guard.py` + `scripts/surface_router.py`) — active once
   you accept the workspace-trust dialog.
 - **Codex CLI**: `.codex/config.toml` (`approval_policy`, `sandbox_mode`) and
   `.codex/rules/default.rules` (denies `git commit --no-verify` /
@@ -32,7 +37,7 @@ explicitly trust this project on their machine before it does anything at all:
   `containerEnv` — a coarser, session-wide posture, not a per-command allow/deny
   list. A `goose` run anywhere outside this devcontainer does not inherit it.
 
-None of the three is a substitute for the others, and none is a substitute for CI.
+None of the four is a substitute for the others, and none is a substitute for CI.
 Stamping a config file is necessary, never sufficient. See
 [chassis's docs/explanation/design.md](https://github.com/kaiverse-io/chassis/blob/main/docs/explanation/design.md#harness-neutrality-whats-guaranteed-vs-whats-harness-specific)
 for the full reasoning.
@@ -67,11 +72,11 @@ The same single-source pattern applies at both repository and machine scope so s
   `.devcontainer/post-create.sh` via its own installer (prebuilt binary, no Rust toolchain).
 - OTEL telemetry is on and exports to console locally (`.claude/settings.json`) — the
   spine for a future OTLP collector + team dashboard (bucket D, activates at users > 1).
-- `/dev-coach` — anti-pattern detection + AGENTS.md auditor, specifically for Claude Code
-  session/memory data (complements AI Engineer Coach, doesn't replace it). Also draws on `ctx`
-  (full-transcript correction search) when present. Run
-  periodically to close the loop between "the user corrected something" and "the rule is durable
-  in AGENTS.md." See `.agents/skills/dev-coach/SKILL.md`.
+- `/dev-coach` — anti-pattern detection + deterministic-check-first promotion loop, drawing on
+  `.agents/memory/friction.jsonl`, `skill-runs.jsonl`, `papercuts.md`, `git log`, Claude Code
+  session/memory data, and `ctx` (full-transcript correction search) when present. Run
+  periodically to close the loop between "the user corrected something" and "the rule is enforced
+  by a deterministic check (or `AGENTS.md` last)." See `.agents/skills/dev-coach/SKILL.md`.
 - This cockpit is a chassis-level standard, not project-specific — every project stamped from
   this chassis gets it via `post-create.sh`. See
   [chassis's docs/explanation/ai-usage-cockpit.md](https://github.com/kaiverse-io/chassis/blob/main/docs/explanation/ai-usage-cockpit.md)
@@ -83,18 +88,19 @@ The same single-source pattern applies at both repository and machine scope so s
 
 1. **Layer 1 (`runtime`):** headless `python:<version>-slim-bookworm` + pinned `uv`, `just`,
    `gitleaks`, `opengrep`, `lychee`, and pre-baked `/opt/venv` (`uv sync --locked --no-install-project`).
-   No host mounts, no IDE cockpit. Built and published from `main` by
+   No host mounts, no IDE cockpit. Built, scanned with Trivy (`HIGH,CRITICAL`, `exit-code: 1`),
+   attested with SLSA build provenance (`actions/attest-build-provenance`), and published from `main` by
    `.github/workflows/runtime-image.yaml` (`ghcr.io/<owner>/<package>-runtime:latest` and
-   `sha-<commit>`) and reused by CI and cloud/headless agent sandboxes.
+   `sha-<commit>`) for reuse by CI and cloud/headless agent sandboxes.
 2. **Layer 2 (`devcontainer`):** `mcr.microsoft.com/devcontainers/python:1-<version>-bookworm`
    copying pinned CLI tools from `runtime`, adding `vscode`, host mounts, and `post-create.sh`.
 
 Both environments share the same task-runner contract:
 
-- **Inner loop:** `just test-fast <paths>` (no whole-package coverage gate) plus
-  `uv run ruff check <paths>` on changed files.
+- **Inner loop:** `just test-fast <paths>` (no whole-package coverage gate),
+  `uv run ruff check <paths>` on changed files, and `just preflight` (`<1s` static + anti-slop gate).
 - **Pre-handoff gate:** `just verify` (runs `just ci` plus the project's end-to-end checks from
-  `OUTCOMES.md`).
+  `OUTCOMES.md`), or `just ci-remote` to execute full `just ci` on cloud GitHub Actions runners.
 - **Bounded parallelism:** `tests/conftest.py` caps BLAS/OpenMP thread pools to `1` at import time
   via `os.environ.setdefault` (`OMP_NUM_THREADS`, `MKL_NUM_THREADS`, `OPENBLAS_NUM_THREADS`,
   `NUMEXPR_NUM_THREADS`) and sizes `pytest-xdist` `-n auto` workers to the container's cgroup CPU
