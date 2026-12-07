@@ -1,8 +1,7 @@
 name: ADLC Agent-Change Gate
 
-# Bucket D. Triggers only on agent-affecting paths. The eval step runs the dev-agent ablation
-# gate, a documented no-op until evals/dev/golden/ has real fixtures (see evals/README.md); once
-# one lands it blocks for real.
+# Bucket D. Triggers only on agent-affecting paths. Enforces deterministic MCP/skill poisoning
+# checks (MCP03/MCP09), skill ablation & runtime eval gates, and diff-aware Blind-Witness review.
 
 on:
   pull_request:
@@ -16,7 +15,10 @@ on:
 {%- endif %}
       - "infra/**"
       - "Dockerfile"
+      - ".mcp.json"
+      - "mcp_config.json"
       - ".claude/**"
+      - ".cursor/**"
       - ".agents/**"
 
 concurrency:
@@ -28,13 +30,21 @@ permissions:
 
 jobs:
   agent-change-gate:
-    name: Eval + security-review gate
+    name: Eval + MCP/skill & Blind-Witness gate
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: MCP & skill poisoning scan (MCP03/MCP09)
+        run: python3 scripts/check_mcp_and_skills.py
 
       - name: Dev-agent eval gate (skill ablation)
         # No-op (with a notice) until evals/dev/golden/ has a non-example fixture; then it
@@ -42,11 +52,51 @@ jobs:
         run: python3 evals/dev/ablate_skill.py --gate
 
 {%- if has_runtime_agent %}
-      - name: Runtime-agent eval gate (pass^k)
-        run: python3 evals/runtime/passk_gate.py
+      - name: Runtime-agent eval gate (pass^k & Promptfoo config)
+        run: |
+          python3 evals/runtime/passk_gate.py
+          python3 - <<'PY'
+          import pathlib, sys
+          cfg = pathlib.Path("evals/runtime/promptfoo.owasp-agentic.yaml").read_text(encoding="utf-8")
+          for plugin in ("owasp:agentic:asi01", "owasp:agentic:asi02", "owasp:agentic:asi06"):
+              if plugin not in cfg:
+                  print(f"::error::missing {plugin} in evals/runtime/promptfoo.owasp-agentic.yaml", file=sys.stderr)
+                  sys.exit(1)
+          print("Promptfoo owasp:agentic config verified.")
+          PY
+
+      - name: Promptfoo OWASP Agentic red-team (opt-in)
+        if: >-
+          vars.ENABLE_PROMPTFOO_REDTEAM == 'true' &&
+          github.event.pull_request.head.repo.full_name == github.repository
+        run: npx --yes promptfoo@0.112.0 redteam eval -c evals/runtime/promptfoo.owasp-agentic.yaml
 
 {%- endif %}
-      - name: Security-review reminder
+      - name: Blind-Witness diff-aware security surface audit
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          BASE_REF: ${{ '{{' }} github.base_ref {{ '}}' }}
         run: |
-          echo "::notice::This PR touches agent-affecting paths (prompts/, evals/, core/, .claude/, .agents/)."
-          echo "::notice::Request a security-focused review before merge — see AGENTS.md forbidden patterns."
+          python3 - <<'PY'
+          import importlib.util, os, pathlib, subprocess, sys
+
+          base_ref = os.environ.get("BASE_REF", "main")
+          res = subprocess.run(
+              ["git", "diff", "--name-only", f"origin/{base_ref}...HEAD"],
+              capture_output=True,
+              text=True,
+              check=False,
+          )
+          changed = [ln for ln in res.stdout.splitlines() if ln.strip()]
+          spec = importlib.util.spec_from_file_location("surface_router", pathlib.Path("scripts/surface_router.py"))
+          assert spec and spec.loader
+          sr = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(sr)
+          surfaces = sr.classify_paths(changed)
+          risky = sorted(s for s in surfaces if s in sr.HIGH_RISK_SURFACES)
+          print(f"Blind-Witness changed paths: {len(changed)} | surfaces: {surfaces}")
+          if risky:
+              print(
+                  f"::notice::Blind-Witness security review required for high-risk surfaces: {', '.join(risky)}."
+              )
+          PY

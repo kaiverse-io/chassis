@@ -20,7 +20,8 @@ copier copy "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)" "$work/s" --
 cd "$work/s"
 for p in src/runtime_agent/agent_contract/policy.py src/runtime_agent/agent_contract/definition.py \
   src/runtime_agent/agent_contract/sandbox.py src/runtime_agent/agent_contract/mcp_guard.py \
-  src/runtime_agent/agent_contract/telemetry.py evals/runtime/passk_gate.py evals/runtime/README.md \
+  src/runtime_agent/agent_contract/ifc.py src/runtime_agent/agent_contract/telemetry.py \
+  evals/runtime/passk_gate.py evals/runtime/README.md \
   tests/test_agent_contract.py docs/explanation/runtime-agent-contract.md; do
   test -f "$p" || { echo "FAIL: has_runtime_agent=true did not stamp $p"; exit 1; }
 done
