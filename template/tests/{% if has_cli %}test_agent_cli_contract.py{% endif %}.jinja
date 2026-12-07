@@ -365,9 +365,8 @@ def test_ndjson_emit_event_and_stream_emitter(capsys: pytest.CaptureFixture[str]
     assert events[2]["ok"] is True and events[2]["exit"] == 0
 
     err_buf = io.StringIO()
-    with pytest.raises(cliout.NeedsPersonError):
-        with cliout.StreamEmitter("sample", stream=err_buf):
-            raise cliout.NeedsPersonError("sign off")
+    with pytest.raises(cliout.NeedsPersonError), cliout.StreamEmitter("sample", stream=err_buf):
+        raise cliout.NeedsPersonError("sign off")
     err_events = [json.loads(line) for line in err_buf.getvalue().splitlines()]
     assert [e["event"] for e in err_events] == ["start", "result"]
     assert err_events[1]["ok"] is False and err_events[1]["exit"] == cliout.NEEDS_PERSON

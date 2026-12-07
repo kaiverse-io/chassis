@@ -1,14 +1,16 @@
 _min_copier_version: "9.0.0"
 _subdirectory: template
 _answers_file: .copier-answers.yml
-# Default (false) dereferences symlinks into duplicated real files/directories on every
-# stamp and every `copier update` — the only symlink in template/ today
-# (.claude/skills -> ../.agents/skills) was silently losing its "one canonical copy,
-# thin adapter" property because of this. Its name doesn't end in .jinja, so it isn't
-# affected by preserve_symlinks' target-gets-Jinja-rendered special case.
 _preserve_symlinks: true
+_skip_if_exists:
+  - OUTCOMES.md
+  - ARCHITECTURE.md
+  - docs/explanation/customers.md
+  - docs/feature-map.md
+  - .agents/memory/MEMORY.md
+  - .agents/memory/papercuts.md
 _tasks:
-  - git init -b main
+  - "[ -d .git ] || git init -b main"
   - uv sync
   - "pre-commit install || (mkdir -p .git/hooks && printf '#!/usr/bin/env bash\\nset -euo pipefail\\nexec bash \"$(git rev-parse --show-toplevel)/scripts/check-no-push-main.sh\"\\n' > .git/hooks/pre-push && chmod +x .git/hooks/pre-push)"
 
@@ -22,6 +24,7 @@ python_package_name:
   type: str
   help: "Python package name — snake_case (e.g. 'acme_service')"
   default: "{{ project_name | lower | replace(' ', '_') | replace('-', '_') }}"
+  validator: "{% if not (python_package_name | regex_search('^[a-z][a-z0-9_]*$')) %}Must be a valid lowercase snake_case Python package identifier{% endif %}"
 
 description:
   type: str
@@ -29,8 +32,9 @@ description:
 
 python_version:
   type: str
-  help: "Minimum Python version"
+  help: "Minimum Python version (3.11+)"
   default: "3.12"
+  validator: "{% if not (python_version | regex_search('^3\\.(1[1-9]|[2-9][0-9])$')) %}Must be Python 3.11 or newer (e.g. 3.12){% endif %}"
 
 coverage_fail_under:
   type: int
@@ -109,12 +113,13 @@ author_email:
 
 github_owner:
   type: str
-  help: "GitHub owner / org (e.g. 'kaiverse-io')"
+  help: "GitHub owner / org (e.g. 'acme-org')"
 
 codeowners_handle:
   type: str
-  help: "GitHub username or org/team handle for CODEOWNERS without '@' (e.g. 'km2411' or 'kaiverse-io/founders' — never an org root name)"
+  help: "GitHub username or org/team handle for CODEOWNERS without '@' (e.g. 'alice' or 'acme-org/maintainers' — never a leading '@')"
   default: "{{ github_owner }}"
+  validator: "{% if codeowners_handle.startswith('@') or (' ' in codeowners_handle) %}Omit leading '@' and whitespace (e.g. 'alice' or 'acme-org/maintainers'){% endif %}"
 
 license:
   type: str

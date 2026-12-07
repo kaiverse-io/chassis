@@ -18,3 +18,6 @@ OUTCOMES.md                    @kaiverse-io/founders
 docs/explanation/customers.md  @kaiverse-io/founders
 docs/explanation/meta-kpis.md  @kaiverse-io/founders
 .agents/skills/                @kaiverse-io/founders
+.agents/hooks.json             @kaiverse-io/founders
+scripts/                       @kaiverse-io/founders
+tests/checks/                  @kaiverse-io/founders

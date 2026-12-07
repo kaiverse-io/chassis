@@ -1,15 +1,22 @@
-"""Run agent-requested subprocesses with an allowlisted environment.
+"""Run agent subprocesses with an allowlisted env, process-group cleanup, and output caps.
 
-This scrubs the *environment* (API keys and cloud credentials in the parent are not inherited).
-It is not an OS sandbox: filesystem, network and syscall isolation need a container or similar.
+This scrubs the *environment* (API keys and cloud credentials in the parent are not inherited),
+isolates the child into its own session so timeouts kill spawned grandchildren, and caps captured
+stdout/stderr so huge dumps cannot blow up the agent's context window (12-Factor Agents F9).
 """
 
 from __future__ import annotations
 
+import os
+import signal
 import subprocess
+import threading
 from collections.abc import Mapping, Sequence
+from typing import IO
 
 SAFE_ENV = ("PATH", "LANG", "LC_ALL", "TZ", "TERM")
+DEFAULT_MAX_OUTPUT_BYTES = 65_536
+_TRUNC_MARKER = "\n...[truncated by agent_contract.sandbox max_output_bytes]...\n"
 
 
 def scrubbed_env(
@@ -21,6 +28,39 @@ def scrubbed_env(
     return env
 
 
+def _drain_bounded(stream: IO[bytes] | None, cap: int, sink: list[bytes]) -> None:
+    if stream is None:
+        return
+    collected = bytearray()
+    truncated = False
+    try:
+        while chunk := stream.read(4096):
+            if len(collected) < cap:
+                take = min(len(chunk), cap - len(collected))
+                collected.extend(chunk[:take])
+                if take < len(chunk):
+                    truncated = True
+            else:
+                truncated = True
+    finally:
+        stream.close()
+    if truncated:
+        collected.extend(_TRUNC_MARKER.encode("utf-8"))
+    sink.append(bytes(collected))
+
+
+def _kill_process_group(proc: subprocess.Popen[bytes]) -> None:
+    if hasattr(os, "killpg"):
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+            return
+        except ProcessLookupError:
+            return
+        except PermissionError:
+            pass
+    proc.kill()
+
+
 def run_sandboxed(
     argv: Sequence[str],
     *,
@@ -28,14 +68,41 @@ def run_sandboxed(
     timeout: float,
     cwd: str | None = None,
     extra_env: Mapping[str, str] | None = None,
+    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> subprocess.CompletedProcess[str]:
-    """No shell, a mandatory timeout, a scrubbed env; non-zero exit is returned, not raised."""
-    return subprocess.run(  # noqa: S603 -- argv list, shell=False, env scrubbed, timeout required
-        list(argv),
-        capture_output=True,
-        text=True,
-        timeout=timeout,
+    """No shell, mandatory timeout with process-group kill, scrubbed env, bounded stdout/stderr."""
+    if max_output_bytes <= 0:
+        raise ValueError("max_output_bytes must be positive")
+    cmd = list(argv)
+    proc = subprocess.Popen(  # noqa: S603 -- argv list, shell=False, env scrubbed, timeout required
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         cwd=cwd,
         env=scrubbed_env(parent_env, extra_env),
-        check=False,
+        start_new_session=True,
+    )
+    out_box: list[bytes] = []
+    err_box: list[bytes] = []
+    t_out = threading.Thread(target=_drain_bounded, args=(proc.stdout, max_output_bytes, out_box))
+    t_err = threading.Thread(target=_drain_bounded, args=(proc.stderr, max_output_bytes, err_box))
+    t_out.start()
+    t_err.start()
+    try:
+        rc = proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_process_group(proc)
+        proc.wait()
+        t_out.join(timeout=1.0)
+        t_err.join(timeout=1.0)
+        out_str = (out_box[0] if out_box else b"").decode("utf-8", errors="replace")
+        err_str = (err_box[0] if err_box else b"").decode("utf-8", errors="replace")
+        raise subprocess.TimeoutExpired(cmd, timeout, output=out_str, stderr=err_str) from None
+    t_out.join()
+    t_err.join()
+    return subprocess.CompletedProcess(
+        args=cmd,
+        returncode=rc,
+        stdout=(out_box[0] if out_box else b"").decode("utf-8", errors="replace"),
+        stderr=(err_box[0] if err_box else b"").decode("utf-8", errors="replace"),
     )

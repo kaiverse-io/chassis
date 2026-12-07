@@ -88,20 +88,25 @@ def _handle_doctor(
 
 
 def _handle_guard(
+    args: argparse.Namespace,
     *,
     root_parser: argparse.ArgumentParser,
     pyproject_path: Path,
     engine_name: str,
     package_name: str,
-    root: Path,
+    root: Path | None,
 ) -> int:
+    harness = str(getattr(args, "harness", "cli") or "cli")
     code, payload = run_guard_cli(
         sys.stdin.read(),
         manifest=collect_manifest(root_parser),
         pyproject_path=pyproject_path,
         cli_names=(engine_name, package_name),
         repo_root=root,
+        harness=harness,
     )
+    if harness in ("codex", "cursor") and code != cliout.OK:
+        cliout.diag(str(payload.get("reason") or "refused"))
     cliout.emit(payload)
     return code
 
@@ -213,13 +218,20 @@ def register_standard_commands(
         subparsers.add_parser("guard", help="Evaluate PreToolUse JSON hook payload from stdin"),
         effect="read",
     )
+    guard_p.add_argument(
+        "--harness",
+        choices=("cli", *HARNESSES),
+        default="cli",
+        help="Emit harness-native hook exit code and stdout schema",
+    )
     guard_p.set_defaults(
-        _handler=lambda _a: _handle_guard(
+        _handler=lambda a: _handle_guard(
+            a,
             root_parser=root_parser,
             pyproject_path=pyproject_path,
             engine_name=engine_name,
             package_name=package_name,
-            root=root,
+            root=repo_root,
         )
     )
 

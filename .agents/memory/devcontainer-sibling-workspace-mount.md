@@ -1,10 +1,9 @@
 ---
 name: devcontainer-sibling-workspace-mount
 description: "Template's devcontainer.json/docker-compose.yml.jinja used to mount a shared ../..:/workspaces parent folder, exposing sibling projects; fixed to mount only the project's own root"
-metadata: 
+metadata:
   node_type: memory
   type: project
-  originSessionId: 1b352b4b-9c17-4000-98bd-f099e50b3517
 ---
 
 Until 2026-07-15, `template/.devcontainer/docker-compose.yml.jinja` mounted a shared

@@ -16,10 +16,11 @@ from .playbooks import Playbook
 HARNESSES: tuple[str, ...] = ("claude", "antigravity", "cursor", "codex")
 _MANIFEST_PATHS: dict[str, str] = {
     "claude": ".claude-plugin/plugin.json",
-    "antigravity": ".antigravity-plugin/plugin.json",
+    "antigravity": "plugin.json",
     "cursor": ".cursor-plugin/plugin.json",
     "codex": ".codex-plugin/plugin.json",
 }
+_ANTIGRAVITY_MATCHER = "run_command|write_to_file|replace_file_content|multi_replace_file_content"
 
 
 def _sha256(path: Path) -> str:
@@ -62,6 +63,47 @@ def _default_rules(
         lines.append(f"- Never edit protected paths directly: {paths}.")
     lines.append("")
     return "\n".join(lines)
+
+
+def _harness_hooks_payload(harness: str, *, engine_name: str, cli_command: str) -> dict[str, Any]:
+    cmd = f"{cli_command} guard --harness {harness}"
+    if harness == "antigravity":
+        return {
+            f"{engine_name}-guard": {
+                "PreToolUse": [
+                    {
+                        "matcher": _ANTIGRAVITY_MATCHER,
+                        "hooks": [{"type": "command", "command": cmd}],
+                    }
+                ]
+            }
+        }
+    if harness == "cursor":
+        return {
+            "version": 1,
+            "hooks": {
+                "beforeShellExecution": [{"command": cmd}],
+            },
+        }
+    if harness == "codex":
+        return {
+            "PreToolUse": [
+                {
+                    "matcher": "Bash|apply_patch",
+                    "hooks": [{"type": "command", "command": cmd}],
+                }
+            ]
+        }
+    return {
+        "hooks": {
+            "PreToolUse": [
+                {
+                    "matcher": "Bash|Write|Edit|MultiEdit",
+                    "hooks": [{"type": "command", "command": cmd}],
+                }
+            ]
+        }
+    }
 
 
 def _write_bundle(
@@ -121,18 +163,7 @@ def _write_bundle(
     )
     _write_json(
         root / "hooks.json",
-        {
-            "protectedPaths": list(protected_paths),
-            "personCommands": person_cmds,
-            "hooks": {
-                "PreToolUse": [
-                    {
-                        "matcher": "Bash|Write|Edit|MultiEdit",
-                        "hooks": [{"type": "command", "command": f"{cli_command} guard"}],
-                    }
-                ]
-            },
-        },
+        _harness_hooks_payload(harness, engine_name=engine_name, cli_command=cli_command),
     )
 
     files: dict[str, str] = {}
@@ -148,6 +179,8 @@ def _write_bundle(
             "engine": engine_name,
             "version": version,
             "target": harness,
+            "protectedPaths": list(protected_paths),
+            "personCommands": person_cmds,
             "files": files,
         },
     )
