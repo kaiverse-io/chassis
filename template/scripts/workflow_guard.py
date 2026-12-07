@@ -32,16 +32,15 @@ _GIT_ARG_FLAGS = frozenset(["-C", "-c", "--git-dir", "--work-tree", "--namespace
 _SYS_TMP = posixpath.normpath(tempfile.gettempdir())
 _SAFE_TMP_PREFIXES = (f"{_SYS_TMP}/", "/" + "tmp/", "/private/" + "tmp/")
 _SAFE_CACHE_DIRS = frozenset([".pytest_cache", ".mypy_cache", ".ruff_cache"])
+_SAFE_ENV_NAMES = frozenset(
+    [".env.example", ".env.sample", ".env.template", ".env.schema", ".env.test"]
+)
+_META_BINS = frozenset(["ls", "stat", "test", "[", "chmod"])
 _MAIN_REFS = ("main", "master", "refs/heads/main", "refs/heads/master")
 SECRET_RE = re.compile(
     r"(gh[pousr]_[A-Za-z0-9_]{12,}|AIza[0-9A-Za-z\-_]{20,}|"
     r"sk-[A-Za-z0-9\-_]{16,}|AKIA[0-9A-Z]{16}|Bearer\s+[A-Za-z0-9\-._~+/]+=*)"
 )
-
-
-def _scrub(text: str, limit: int = 240) -> str:
-    cleaned = SECRET_RE.sub("[REDACTED]", text.replace("\n", " ").strip())
-    return cleaned[:limit] + ("..." if len(cleaned) > limit else "")
 
 
 def _tokenize(cmd: str) -> list[str]:
@@ -83,22 +82,18 @@ def _consume_env_sudo(tokens: Sequence[str], idx: int, env_vars: list[str]) -> i
         t = tokens[idx]
         if _ENV_ASSIGN_RE.match(t):
             env_vars.append(t)
-            idx += 1
         elif t in ("-u", "-C", "-S", "-g") and idx + 1 < len(tokens):
-            idx += 2
-        elif t.startswith("-") and t != "--":
             idx += 1
-        else:
+        elif not t.startswith("-") or t == "--":
             return idx + 1 if t == "--" else idx
+        idx += 1
     return idx
 
 
 def _unwrap_prefix(tokens: Sequence[str]) -> tuple[list[str], list[str]]:
-    env_vars: list[str] = []
-    idx = 0
+    env_vars, idx = [], 0
     while idx < len(tokens):
-        tok = tokens[idx]
-        base = pathlib.PurePosixPath(tok).name
+        tok, base = tokens[idx], pathlib.PurePosixPath(tokens[idx]).name
         if _ENV_ASSIGN_RE.match(tok):
             env_vars.append(tok)
             idx += 1
@@ -120,12 +115,12 @@ def _extract_shell_c(tokens: Sequence[str]) -> str | None:
         tok = core[idx]
         if tok in ("-o", "+o") and idx + 1 < len(core):
             idx += 2
-            continue
-        if tok == "--" or not tok.startswith("-"):
+        elif tok == "--" or not tok.startswith("-"):
             return None
-        if not tok.startswith("--") and "c" in tok[1:]:
+        elif not tok.startswith("--") and "c" in tok[1:]:
             return core[idx + 1] if idx + 1 < len(core) else None
-        idx += 1
+        else:
+            idx += 1
     return None
 
 
@@ -148,20 +143,17 @@ def _is_safe_rm_target(raw: str) -> bool:
     norm = posixpath.normpath(raw.rstrip("/") or "/")
     if norm in ("/", ".", "..") or norm.startswith("../"):
         return False
-    if norm.lstrip("./") in _SAFE_CACHE_DIRS:
-        return True
-    return any(norm == p.rstrip("/") or norm.startswith(p) for p in _SAFE_TMP_PREFIXES)
-
-
-def _has_short_flag(args: Sequence[str], ch: str) -> bool:
-    return any(a.startswith("-") and not a.startswith("--") and ch in a[1:] for a in args)
+    return norm.lstrip("./") in _SAFE_CACHE_DIRS or any(
+        norm == p.rstrip("/") or norm.startswith(p) for p in _SAFE_TMP_PREFIXES
+    )
 
 
 def _classify_git(core: Sequence[str]) -> tuple[str, str] | None:
     if any("core.hookspath" in tok.lower() for tok in core[1:]):
         return ("deny", "Overriding git core.hooksPath is forbidden; fix the failing hook instead.")
     sub, args = _git_subcommand_and_args(core)
-    if "--no-verify" in args or (sub == "commit" and _has_short_flag(args, "n")):
+    short_n = any(a.startswith("-") and not a.startswith("--") and "n" in a[1:] for a in args)
+    if "--no-verify" in args or (sub == "commit" and short_n):
         return ("deny", "Bypassing git hooks (--no-verify / -n) is forbidden; fix the check.")
     if sub == "commit" and any("co-authored-by:" in a.lower() for a in args):
         return ("deny", "Co-authored-by trailers are forbidden by repository policy.")
@@ -181,19 +173,66 @@ def _classify_git(core: Sequence[str]) -> tuple[str, str] | None:
             return ("ask", "Direct push targeting main/master detected. Use a feature branch PR.")
     if sub == "reset" and "--hard" in args:
         return ("ask", "Irreversible `git reset --hard` detected. Confirm before discarding work.")
-    if sub == "clean" and ("--force" in args or _has_short_flag(args, "f")):
+    short_f = any(a.startswith("-") and not a.startswith("--") and "f" in a[1:] for a in args)
+    if sub == "clean" and ("--force" in args or short_f):
         return ("ask", "Destructive `git clean -f` detected. Confirm target directory first.")
     return None
 
 
 def _classify_rm(core: Sequence[str]) -> tuple[str, str] | None:
     flags = [a for a in core[1:] if a.startswith("-") and a != "--"]
-    has_rec = "--recursive" in flags or _has_short_flag([f.lower() for f in flags], "r")
-    has_force = "--force" in flags or _has_short_flag(flags, "f")
+    has_rec = "--recursive" in flags or any(
+        not f.startswith("--") and "r" in f[1:].lower() for f in flags
+    )
+    has_force = "--force" in flags or any(not f.startswith("--") and "f" in f[1:] for f in flags)
     targets = [a for a in core[1:] if not a.startswith("-")]
     if (has_rec or has_force) and any(not _is_safe_rm_target(t) for t in targets):
         return ("ask", "Recursive/force delete outside /tmp detected. Confirm target path.")
     return None
+
+
+_CRED_SUBSTRINGS = tuple(
+    "/.aws/credentials /.aws/sso/cache/ /.config/gcloud/credentials.db "
+    "/.config/gcloud/access_tokens.db /.config/gcloud/application_default_credentials.json "
+    "/.config/gh/hosts.yml /Library/Keychains/ /.netrc /.pypirc".split()
+)
+
+
+def _classify_cred_path(raw: str) -> tuple[str, str] | None:
+    if not raw or raw.startswith("-"):
+        return None
+    norm = posixpath.normpath(os.path.expanduser(raw)).replace("\\", "/")
+    base = posixpath.basename(norm)
+    if base.startswith(".env") and base not in _SAFE_ENV_NAMES:
+        return ("deny", f"Direct access to secret file `{base}` is forbidden; use mock/template.")
+    is_ssh_key = (
+        "/.ssh/" in norm
+        and (base.startswith("id_") or base.endswith(".pem"))
+        and not base.endswith(".pub")
+    )
+    if is_ssh_key or any(s in norm for s in _CRED_SUBSTRINGS):
+        return ("deny", "Direct access to host credential store is forbidden; use scoped daemon.")
+    return None
+
+
+def _classify_cred_cmd(exe: str, core: Sequence[str]) -> tuple[str, str] | None:
+    args = core[1:]
+    if exe == "gh" and (
+        args[:2] in (["auth", "token"], ["repo", "delete"])
+        or "--show-token" in args
+        or args[:3] == ["config", "get", "oauth_token"]
+    ):
+        return ("deny", "Exfiltrating raw GitHub tokens or deleting repositories is forbidden.")
+    if exe == "gcloud" and any(a in ("print-access-token", "print-identity-token") for a in args):
+        return ("deny", "Printing raw GCP bearer tokens is forbidden; pass flags directly.")
+    if exe == "security" and set(args) & {
+        "find-generic-password",
+        "find-internet-password",
+        "dump-keychain",
+        "export",
+    }:
+        return ("deny", "Dumping macOS Keychain secrets is forbidden.")
+    return next((h for t in args if exe not in _META_BINS and (h := _classify_cred_path(t))), None)
 
 
 def _classify_segment(seg: Sequence[str]) -> tuple[str, str] | None:
@@ -205,6 +244,8 @@ def _classify_segment(seg: Sequence[str]) -> tuple[str, str] | None:
     exe = pathlib.PurePosixPath(core[0]).name
     if exe == "pre-commit" and len(core) >= 2 and core[1] == "uninstall":
         return ("deny", "pre-commit uninstall is forbidden; fix the failing hook instead.")
+    if cred := _classify_cred_cmd(exe, core):
+        return cred
     if (
         exe == "gh"
         and len(core) >= 3
@@ -213,23 +254,15 @@ def _classify_segment(seg: Sequence[str]) -> tuple[str, str] | None:
         return ("ask", "Irreversible GitHub PR/issue action detected. Confirm intent and target.")
     if exe == "git":
         return _classify_git(core)
-    if exe == "rm":
-        return _classify_rm(core)
-    return None
+    return _classify_rm(core) if exe == "rm" else None
 
 
 def classify_command(cmd: str) -> tuple[str, str] | None:
-    if not cmd.strip():
-        return None
     ask_hit: tuple[str, str] | None = None
-    for seg in _split_segments(cmd):
-        verdict = _classify_segment(seg)
-        if verdict is None:
-            continue
-        if verdict[0] == "deny":
+    for seg in _split_segments(cmd) if cmd.strip() else ():
+        if (verdict := _classify_segment(seg)) and verdict[0] == "deny":
             return verdict
-        if ask_hit is None:
-            ask_hit = verdict
+        ask_hit = ask_hit or verdict
     return ask_hit
 
 
@@ -250,28 +283,19 @@ def _log_friction(
     *, tool: str, cwd: str, target: str, error: str, phase: str = "post_tool"
 ) -> None:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
-    ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     rc, out = _git_out(cwd, "rev-parse", "--show-toplevel")
-    root = out.strip() if (rc == 0 and out.strip()) else cwd
-    entry = {
-        "ts": ts,
+    t_clean = SECRET_RE.sub("[REDACTED]", target.replace("\n", " ").strip())[:160]
+    e_clean = SECRET_RE.sub("[REDACTED]", error.replace("\n", " ").strip())[:240]
+    row = {
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "phase": phase,
         "tool": tool,
-        "cwd": root,
-        "target": _scrub(target, 160),
-        "error": _scrub(error, 240),
+        "cwd": out.strip() if (rc == 0 and out.strip()) else cwd,
+        "target": t_clean,
+        "error": e_clean,
     }
     with (STATE_DIR / "friction.jsonl").open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(entry) + "\n")
-
-
-def _pause_reason(payload: dict) -> str | None:
-    cwd = str(payload.get("cwd") or "")
-    if not cwd and isinstance(wps := payload.get("workspacePaths"), list) and wps:
-        cwd = str(wps[0])
-    if cwd and (pathlib.Path(cwd) / ".agents" / "PAUSE").exists():
-        return ".agents/PAUSE kill-switch is active; wait for operator to remove it."
-    return None
+        fh.write(json.dumps(row) + "\n")
 
 
 def _extract_transcript_cmd_error(transcript_path: str) -> str:
@@ -285,8 +309,7 @@ def _extract_transcript_cmd_error(transcript_path: str) -> str:
         return ""
     for line in reversed(tail.splitlines()):
         if m := _EXIT_CODE_RE.search(line):
-            code = int(m.group(1))
-            return f"Command exited with code {code}" if code != 0 else ""
+            return f"Command exited with code {int(m.group(1))}" if int(m.group(1)) != 0 else ""
     return ""
 
 
@@ -294,21 +317,20 @@ def _extract_claude_error(payload: dict) -> str:
     if err := str(payload.get("error") or "").strip():
         return err
     resp = payload.get("tool_response") or payload.get("toolUseResult")
-    if isinstance(resp, dict):
-        if resp.get("is_error") or resp.get("error"):
-            return str(resp.get("error") or resp.get("stderr") or "tool error").strip()
-        if isinstance(code := resp.get("exit_code"), int) and code != 0:
-            stderr = str(resp.get("stderr") or "").strip()
-            return f"exit {code}: {stderr}" if stderr else f"exit {code}"
+    if not isinstance(resp, dict):
+        return ""
+    if resp.get("is_error") or resp.get("error"):
+        return str(resp.get("error") or resp.get("stderr") or "tool error").strip()
+    if isinstance(code := resp.get("exit_code"), int) and code != 0:
+        stderr = str(resp.get("stderr") or "").strip()
+        return f"exit {code}: {stderr}" if stderr else f"exit {code}"
     return ""
 
 
 def _diff_by_path(cwd: str, paths: list[str]) -> tuple[dict[str, str], str]:
     by_path: dict[str, str] = {}
     rc, out = _git_out(cwd, "diff", "-U0", "HEAD", "--", *paths)
-    raw_diff = out if rc == 0 else ""
-    cur: str | None = None
-    buf: list[str] = []
+    raw_diff, cur, buf = (out if rc == 0 else ""), None, []
     for line in raw_diff.splitlines():
         if line.startswith("+++ b/"):
             if cur is not None:
@@ -319,12 +341,11 @@ def _diff_by_path(cwd: str, paths: list[str]) -> tuple[dict[str, str], str]:
     if cur is not None:
         by_path[cur] = "\n".join(buf)
     for rel in paths:
-        if rel not in by_path:
-            fpath = pathlib.Path(cwd) / rel
-            if fpath.is_file() and fpath.stat().st_size <= 65536:
-                text = fpath.read_text(encoding="utf-8", errors="replace")
-                by_path[rel] = "\n".join(f"+{ln}" for ln in text.splitlines())
-    material = "\n".join(sorted(paths)) + "\n--\n" + raw_diff + "\n" + repr(sorted(by_path.items()))
+        fpath = pathlib.Path(cwd) / rel
+        if rel not in by_path and fpath.is_file() and fpath.stat().st_size <= 65536:
+            text = fpath.read_text(encoding="utf-8", errors="replace")
+            by_path[rel] = "\n".join(f"+{ln}" for ln in text.splitlines())
+    material = f"{sorted(paths)}--{raw_diff}--{sorted(by_path.items())}"
     return by_path, hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
 
 
@@ -334,14 +355,14 @@ def _record_stop_seen(key: str) -> bool:
     with (STATE_DIR / "stop-seen.lock").open("a+", encoding="utf-8") as lfh:
         fcntl.flock(lfh.fileno(), fcntl.LOCK_EX)
         try:
-            seen = json.loads(seen_file.read_text(encoding="utf-8"))
-            seen = seen if isinstance(seen, list) else []
+            raw_seen = json.loads(seen_file.read_text(encoding="utf-8"))
+            seen = raw_seen if isinstance(raw_seen, list) else []
         except (OSError, json.JSONDecodeError):
             seen = []
-        if key in seen:
-            return False
-        seen_file.write_text(json.dumps([*seen, key][-100:]), encoding="utf-8")
-        return True
+        if key not in seen:
+            seen_file.write_text(json.dumps([*seen, key][-100:]), encoding="utf-8")
+            return True
+    return False
 
 
 def _uncommitted_risk_reason(payload: dict, conv_key: str) -> str | None:
@@ -363,130 +384,107 @@ def _uncommitted_risk_reason(payload: dict, conv_key: str) -> str | None:
 
 
 def _claude_decision(decision: str, reason: str) -> dict:
-    return {
-        "hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": decision,
-            "permissionDecisionReason": reason,
-        }
+    hso = {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": decision,
+        "permissionDecisionReason": reason,
     }
+    return {"hookSpecificOutput": hso}
 
 
 def _ag_target(args: dict) -> str:
-    for key in ("CommandLine", "Command", "TargetFile", "Path"):
-        if val := args.get(key):
-            return str(val)
-    return ""
+    keys = ("CommandLine", "Command", "TargetFile", "Path")
+    return next((str(args[k]) for k in keys if args.get(k)), "")
 
 
-def _eval_pre_cmd(payload: dict, tool: str, cmd: str) -> tuple[str, str] | None:
-    verdict = classify_command(cmd)
-    if verdict is not None:
-        d, r = verdict
-        _log_friction(
-            tool=tool,
-            cwd=str(payload.get("cwd") or ""),
-            target=cmd,
-            error=f"{d}: {r}",
-            phase="pre_tool_blocked",
+def _handle_pre_tool(mode: str, payload: dict) -> dict:
+    is_ag = mode.startswith("antigravity")
+    wps = payload.get("workspacePaths")
+    cwd = str(payload.get("cwd") or (wps[0] if isinstance(wps, list) and wps else ""))
+    if cwd and (pathlib.Path(cwd) / ".agents" / "PAUSE").exists():
+        pause = ".agents/PAUSE kill-switch is active; wait for operator to remove it."
+        return {"decision": "ask", "reason": pause} if is_ag else _claude_decision("ask", pause)
+    if is_ag:
+        tc = payload.get("toolCall") or {}
+        tname, args = str(tc.get("name") or ""), tc.get("args") or {}
+        cmd, path_arg, tool_label = _ag_target(args), _ag_target(args), tname or "run_command"
+        is_cmd = tname in ("", "run_command")
+    else:
+        ti, tname = payload.get("tool_input") or {}, str(payload.get("tool_name") or "Bash")
+        cmd = str(ti.get("command") or "")
+        path_arg, tool_label, is_cmd = (
+            str(ti.get("file_path") or ti.get("path") or ""),
+            tname or "Bash",
+            tname in ("", "Bash"),
         )
-    return verdict
-
-
-def _handle_antigravity_pre_tool(payload: dict) -> dict:
-    if pause := _pause_reason(payload):
-        return {"decision": "ask", "reason": pause}
-    tc = payload.get("toolCall") or {}
-    tname, args = str(tc.get("name") or ""), tc.get("args") or {}
-    if tname not in ("", "run_command"):
-        return {"decision": "allow"}
-    cmd = str(args.get("CommandLine") or args.get("Command") or "")
-    verdict = _eval_pre_cmd(payload, tname or "run_command", cmd)
-    return (
-        {"decision": "allow"} if verdict is None else {"decision": verdict[0], "reason": verdict[1]}
-    )
-
-
-def _handle_antigravity_post_tool(payload: dict) -> dict:
-    tc = payload.get("toolCall") or {}
-    tname, args = str(tc.get("name") or ""), tc.get("args") or {}
-    err = str(payload.get("error") or "").strip()
-    if not err and tname == "run_command":
-        err = _extract_transcript_cmd_error(str(payload.get("transcriptPath") or ""))
-    if err:
+    v = classify_command(cmd) if is_cmd else _classify_cred_path(path_arg)
+    if v and is_cmd:
         _log_friction(
-            tool=tname, cwd=str(payload.get("cwd") or ""), target=_ag_target(args), error=err
+            tool=tool_label, cwd=cwd, target=cmd, error=f"{v[0]}: {v[1]}", phase="pre_tool_blocked"
         )
-    return {}
+    if is_ag:
+        return {"decision": "allow"} if v is None else {"decision": v[0], "reason": v[1]}
+    return {} if v is None else _claude_decision(v[0], v[1])
 
 
-def _handle_antigravity_stop(payload: dict) -> dict:
-    term = payload.get("terminationReason")
-    if payload.get("continuationActive") or term not in (None, "", "NO_TOOL_CALL"):
-        return {}
-    reason = _uncommitted_risk_reason(payload, "conversationId")
-    return {"decision": "continue", "reason": reason} if reason else {}
-
-
-def _handle_claude_pre_tool(payload: dict) -> dict:
-    if pause := _pause_reason(payload):
-        return _claude_decision("ask", pause)
-    cmd = str((payload.get("tool_input") or {}).get("command") or "")
-    verdict = _eval_pre_cmd(payload, str(payload.get("tool_name") or "Bash"), cmd)
-    return {} if verdict is None else _claude_decision(verdict[0], verdict[1])
-
-
-def _handle_claude_post_tool(payload: dict) -> dict:
-    if err := _extract_claude_error(payload):
+def _handle_post_tool(mode: str, payload: dict) -> dict:
+    if mode.startswith("antigravity"):
+        tc = payload.get("toolCall") or {}
+        tname, args = str(tc.get("name") or ""), tc.get("args") or {}
+        err = str(payload.get("error") or "").strip() or (
+            _extract_transcript_cmd_error(str(payload.get("transcriptPath") or ""))
+            if tname == "run_command"
+            else ""
+        )
+        target = _ag_target(args)
+    else:
         ti = payload.get("tool_input") or {}
-        tool, cwd = str(payload.get("tool_name") or ""), str(payload.get("cwd") or "")
-        _log_friction(
-            tool=tool,
-            cwd=cwd,
-            target=str(ti.get("command") or ti.get("file_path") or ""),
-            error=err,
-        )
+        tname, err = str(payload.get("tool_name") or ""), _extract_claude_error(payload)
+        target = str(ti.get("command") or ti.get("file_path") or "")
+    if err:
+        _log_friction(tool=tname, cwd=str(payload.get("cwd") or ""), target=target, error=err)
     return {}
 
 
-def _handle_claude_stop(payload: dict) -> dict:
-    if payload.get("stop_hook_active"):
-        return {}
-    reason = _uncommitted_risk_reason(payload, "session_id")
-    return {"decision": "block", "reason": reason} if reason else {}
-
-
-_HANDLERS = {
-    "antigravity-pre-tool": _handle_antigravity_pre_tool,
-    "antigravity-post-tool": _handle_antigravity_post_tool,
-    "antigravity-stop": _handle_antigravity_stop,
-    "claude-pre-tool": _handle_claude_pre_tool,
-    "claude-post-tool": _handle_claude_post_tool,
-    "claude-post-tool-failure": _handle_claude_post_tool,
-    "claude-stop": _handle_claude_stop,
-}
+def _handle_stop(mode: str, payload: dict) -> dict:
+    if mode.startswith("antigravity"):
+        if payload.get("continuationActive") or payload.get("terminationReason") not in (
+            None,
+            "",
+            "NO_TOOL_CALL",
+        ):
+            return {}
+        r = _uncommitted_risk_reason(payload, "conversationId")
+        return {"decision": "continue", "reason": r} if r else {}
+    r = None if payload.get("stop_hook_active") else _uncommitted_risk_reason(payload, "session_id")
+    return {"decision": "block", "reason": r} if r else {}
 
 
 def main() -> int:
     if len(sys.argv) < 3 or sys.argv[1] != "--harness":
         sys.stdout.write("{}\n")
         return 0
-    mode = sys.argv[2]
-    raw = sys.stdin.read()
+    mode, raw = sys.argv[2], sys.stdin.read()
     try:
         payload = json.loads(raw) if raw.strip() else {}
         if not isinstance(payload, dict):
             raise json.JSONDecodeError("expected object", raw, 0)
     except json.JSONDecodeError:
         msg = "Malformed PreToolUse hook JSON; refusing fail-closed."
-        fallbacks = {
+        fb = {
             "antigravity-pre-tool": {"decision": "deny", "reason": msg},
             "claude-pre-tool": _claude_decision("deny", msg),
         }
-        sys.stdout.write(json.dumps(fallbacks.get(mode, {})) + "\n")
+        sys.stdout.write(json.dumps(fb.get(mode, {})) + "\n")
         return 0
-    handler = _HANDLERS.get(mode)
-    sys.stdout.write(json.dumps(handler(payload) if handler else {}) + "\n")
+    out: dict = {}
+    if mode in ("antigravity-pre-tool", "claude-pre-tool"):
+        out = _handle_pre_tool(mode, payload)
+    elif mode in ("antigravity-post-tool", "claude-post-tool", "claude-post-tool-failure"):
+        out = _handle_post_tool(mode, payload)
+    elif mode in ("antigravity-stop", "claude-stop"):
+        out = _handle_stop(mode, payload)
+    sys.stdout.write(json.dumps(out) + "\n")
     return 0
 
 

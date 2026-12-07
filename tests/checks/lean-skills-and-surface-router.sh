@@ -126,6 +126,15 @@ assert json.loads(bad_ag.stdout)["decision"] == "deny"
 bad_cl = subprocess.run([sys.executable, guard, "--harness", "claude-pre-tool"], input="{bad", text=True, capture_output=True, check=True)
 assert json.loads(bad_cl.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"
 
+# Credential-exfiltration & secret-file reads must hard-deny across Antigravity + Claude.
+for cred_cmd in ("gh auth token", "gcloud auth print-access-token", "security dump-keychain", "cat ~/.ssh/id_ed25519", "cat .env"):
+    assert call_guard("antigravity-pre-tool", {"toolCall": {"name": "run_command", "args": {"CommandLine": cred_cmd}}})["decision"] == "deny", cred_cmd
+    assert call_guard("claude-pre-tool", {"tool_name": "Bash", "tool_input": {"command": cred_cmd}})["hookSpecificOutput"]["permissionDecision"] == "deny", cred_cmd
+assert call_guard("antigravity-pre-tool", {"toolCall": {"name": "read_file", "args": {"Path": "~/.ssh/id_ed25519"}}})["decision"] == "deny"
+assert call_guard("antigravity-pre-tool", {"toolCall": {"name": "read_file", "args": {"Path": "~/.ssh/id_ed25519.pub"}}})["decision"] == "allow"
+assert call_guard("antigravity-pre-tool", {"toolCall": {"name": "read_file", "args": {"Path": ".env.example"}}})["decision"] == "allow"
+assert call_guard("claude-pre-tool", {"tool_name": "Read", "tool_input": {"file_path": "~/.config/gcloud/credentials.db"}})["hookSpecificOutput"]["permissionDecision"] == "deny"
+
 # All 16 shell evasions (multiline, wrappers, git flags, refspecs, path normalized rm) must block.
 evasions = [
     "echo ok\ngit push --force origin feat",

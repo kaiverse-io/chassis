@@ -28,7 +28,9 @@ ALLOWED_ROOT_MD = frozenset(
         "LICENSE.md",
     }
 )
-ALLOWED_MD_PREFIXES = ("docs/", ".agents/", ".github/", "prompts/", "employees/")
+ALLOWED_MD_PREFIXES = ("docs/", ".agents/", ".github/", ".opengrep/", "prompts/", "employees/")
+BASELINE_FILE = ".anti-slop-baseline.txt"
+_ERROR_RE = re.compile(r"^::error file=([^,:]+)(?:,line=\d+)?::([A-Z]+-SLOP-\d+)\b")
 ALLOWED_README_TREES = frozenset({"evals", "tests", "schemas", "specs", "infra"})
 STEERING_MD_GLOBS = ("AGENTS.md", "CONSTITUTION.md")
 SKIP_DIRS = frozenset(
@@ -352,9 +354,70 @@ def _check_ast(rel: str, src: str, *, pkg: str) -> list[str]:
     return errors
 
 
+def _load_baseline(root: Path) -> dict[tuple[str, str], int]:
+    bfile = root / BASELINE_FILE
+    if not bfile.is_file():
+        return {}
+    allowed: dict[tuple[str, str], int] = {}
+    for raw in bfile.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) == 3 and parts[2].isdigit():
+            allowed[(parts[0], parts[1])] = int(parts[2])
+    return allowed
+
+
+def _group_errors(errors: list[str]) -> dict[tuple[str, str], list[str]]:
+    grouped: dict[tuple[str, str], list[str]] = {}
+    for err in errors:
+        m = _ERROR_RE.match(err)
+        key = (m.group(1), m.group(2)) if m else ("<repo>", "UNKNOWN")
+        grouped.setdefault(key, []).append(err)
+    return grouped
+
+
+def _apply_baseline(errors: list[str], baseline: dict[tuple[str, str], int]) -> list[str]:
+    if not baseline:
+        return errors
+    kept: list[str] = []
+    for key, group in _group_errors(errors).items():
+        ceiling = baseline.get(key)
+        if ceiling is None:
+            kept.extend(group)
+        elif len(group) > ceiling:
+            kept.extend(group)
+            kept.append(
+                f"::error file={key[0]}::{key[1]} count {len(group)} exceeds "
+                f"{BASELINE_FILE} ratchet ceiling ({ceiling})"
+            )
+    return kept
+
+
+def _write_baseline(root: Path, errors: list[str]) -> int:
+    bfile = root / BASELINE_FILE
+    grouped = _group_errors(errors)
+    if not grouped:
+        if bfile.exists():
+            bfile.unlink()
+        return 0
+    rows = [
+        "# Anti-slop baseline ratchet — counts may only decrease, never increase.",
+        *[f"{rel}\t{code}\t{len(group)}" for (rel, code), group in sorted(grouped.items())],
+    ]
+    bfile.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--root", type=Path, default=Path("."), help="Repository root")
+    ap.add_argument(
+        "--write-baseline",
+        action="store_true",
+        help="Write current per-file rule counts to .anti-slop-baseline.txt (ratchet floor)",
+    )
     ap.add_argument("paths", nargs="*", type=Path, help="Optional subset of files for inner loop")
     args = ap.parse_args(argv)
     root = args.root.resolve()
@@ -378,6 +441,13 @@ def main(argv: list[str] | None = None) -> int:
             errors.extend(_check_comments(rel, src, max_ratio=max_ratio, min_lines=min_lines))
             errors.extend(_check_ast(rel, src, pkg=pkg))
 
+    if args.write_baseline:
+        if args.paths:
+            print("--write-baseline requires a full-repository scan", file=sys.stderr)
+            return 2
+        return _write_baseline(root, errors)
+
+    errors = _apply_baseline(errors, _load_baseline(root))
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1

@@ -105,6 +105,16 @@ for code in AST-SLOP-001 AST-SLOP-002 AST-SLOP-003 TOK-SLOP-004 TOK-SLOP-005 TOK
   }
 done
 
+# 2b. .anti-slop-baseline.txt diff-ratchet: tolerates locked legacy counts, fails on new slop.
+(cd "$slop" && python3 scripts/check_anti_slop.py --write-baseline)
+test -f "$slop/.anti-slop-baseline.txt" || { echo "FAIL: --write-baseline did not create baseline"; exit 1; }
+(cd "$slop" && python3 scripts/check_anti_slop.py)
+printf '# Stray notes 2\n' > "$slop/NOTES2.md"
+if (cd "$slop" && python3 scripts/check_anti_slop.py >/dev/null 2>&1); then
+  echo "FAIL: check_anti_slop.py baseline ratchet missed newly added NOTES2.md"
+  exit 1
+fi
+
 # 3. _ci-rule-enforcers must reject a phantom enforcer ID in AGENTS.md.
 bad_enforcer=$(mktemp -d)
 trap 'rm -rf "$work" "$slop" "$bad_enforcer"' EXIT

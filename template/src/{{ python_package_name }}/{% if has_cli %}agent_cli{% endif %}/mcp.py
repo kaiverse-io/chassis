@@ -166,7 +166,7 @@ class McpServer:
             return _tool_result(ident, f"no handler registered for: {tool_name}", is_error=True)
         try:
             output = entry.handler(dict(args))
-        except Exception as exc:  # noqa: BLE001  # MCP tool boundary returns JSON-RPC error text
+        except Exception as exc:  # noqa: BLE001 -- MCP tool boundary returns JSON-RPC error text
             return _tool_result(ident, str(exc), is_error=True)
         text = (
             output
