@@ -40,6 +40,7 @@ jobs:
           egress-policy: audit
 
       - name: Validate actor, Ready-gate spec bar, and blockers
+        id: ready_gate
         env:
           GH_TOKEN: ${% raw %}{{ github.token }}{% endraw %}
           ADLC_PROJECT_TOKEN: ${% raw %}{{ secrets.ADLC_PROJECT_TOKEN }}{% endraw %}
@@ -76,6 +77,20 @@ jobs:
           ALLOWED_ORG_ROLES = {"admin", "member"}  # GitHub OWNER / MEMBER
 
 
+          class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  raise urllib.error.HTTPError(
+                      req.full_url,
+                      code,
+                      f"Refusing HTTP {code} redirect on authenticated request",
+                      headers,
+                      fp,
+                  )
+
+
+          _NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler)
+
+
           def fail(msg: str) -> None:
               print(f"::error::{msg}", file=sys.stderr)
               sys.exit(1)
@@ -101,15 +116,17 @@ jobs:
                   headers["Content-Type"] = "application/json"
               req = urllib.request.Request(url, data=data, headers=headers, method=method)
               try:
-                  with urllib.request.urlopen(req, timeout=20) as resp:
+                  with _NO_REDIRECT_OPENER.open(req, timeout=20) as resp:
                       raw = resp.read().decode("utf-8", errors="replace")
                       return resp.status, (json.loads(raw) if raw.strip() else None)
               except urllib.error.HTTPError as exc:
-                  raw = exc.read().decode("utf-8", errors="replace")
+                  raw = exc.read().decode("utf-8", errors="replace") if exc.fp is not None else ""
                   try:
                       body = json.loads(raw) if raw.strip() else None
                   except ValueError:
-                      body = {"message": raw[:300]}
+                      body = {"message": raw[:300] or str(exc.msg)}
+                  if body is None and exc.code in (301, 302, 303, 307, 308):
+                      body = {"message": str(exc.msg)}
                   return exc.code, body
 
 
@@ -124,7 +141,10 @@ jobs:
 
           # 1. Fail closed if ingress URL, Project V2 number, or auth configuration is missing/invalid.
           ingress_url = os.environ.get("WORKFORCE_INGRESS_URL", "").strip()
-          if not ingress_url.startswith("https://"):
+          clean_base = ingress_url.rstrip("/")
+          if clean_base.endswith("/github-trigger"):
+              clean_base = clean_base[: -len("/github-trigger")].rstrip("/")
+          if not clean_base.startswith("https://") or len(clean_base) <= len("https://"):
               fail("vars.WORKFORCE_INGRESS_URL must be configured as an https:// URL")
 
           project_number = os.environ.get("ADLC_PROJECT_NUMBER", "").strip()
@@ -378,6 +398,11 @@ jobs:
               for n in ((issue.get("assignees") or {}).get("nodes") or [])
               if isinstance(n, dict) and n.get("login")
           ]
+          is_bug_or_perf = issue_type.lower() in {"bug", "performance"} or any(
+              lbl.lower() in {"bug", "kind:bug", "type:bug", "performance", "perf"}
+              for lbl in labels
+          )
+          recommended_mode = "verify_existing_fix" if is_bug_or_perf else "implement"
           run_id = os.environ.get("GITHUB_RUN_ID", "0").strip()
           run_attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "1").strip()
           event_id = f"{run_id}-{run_attempt}-{issue_number}"
@@ -391,6 +416,7 @@ jobs:
               "title": issue.get("title", ""),
               "body": raw_body,
               "issue_type": issue_type or None,
+              "recommended_mode": recommended_mode,
               "labels": labels,
               "assignees": assignees,
               "actor": actor,
@@ -406,10 +432,15 @@ jobs:
           runner_temp = pathlib.Path(os.environ.get("RUNNER_TEMP", "/tmp"))
           out_file = runner_temp / "adlc-payload.json"
           out_file.write_text(json.dumps(payload), encoding="utf-8")
+          gh_output = os.environ.get("GITHUB_OUTPUT", "").strip()
+          if gh_output:
+              with pathlib.Path(gh_output).open("a", encoding="utf-8") as fh:
+                  fh.write(f"ingress_base_url={clean_base}\n")
           print(
               f"Ready-gate PASSED for {repo_full}#{issue_number} "
               f"(actor={actor}, author_association={author_association}, "
-              f"blocked_by_open=0, open_linked_prs=0, project_status=Ready)."
+              f"blocked_by_open=0, open_linked_prs=0, project_status=Ready, "
+              f"recommended_mode={recommended_mode})."
           )
           PY
 
@@ -421,7 +452,8 @@ jobs:
           workload_identity_provider: ${% raw %}{{ vars.WORKFORCE_WIF_PROVIDER }}{% endraw %}
           service_account: ${% raw %}{{ vars.WORKFORCE_WIF_SERVICE_ACCOUNT }}{% endraw %}
           token_format: id_token
-          id_token_audience: ${% raw %}{{ vars.WORKFORCE_INGRESS_URL }}{% endraw %}
+          # Align OIDC audience with normalized base service URL (trailing '/' and '/github-trigger' stripped).
+          id_token_audience: ${% raw %}{{ steps.ready_gate.outputs.ingress_base_url || vars.WORKFORCE_INGRESS_URL }}{% endraw %}
           id_token_include_email: true
           create_credentials_file: false
           export_environment_variables: false
@@ -441,8 +473,20 @@ jobs:
           import os
           import pathlib
           import sys
+          import time
           import urllib.error
           import urllib.request
+
+
+          class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  raise urllib.error.HTTPError(
+                      req.full_url,
+                      code,
+                      f"Refusing HTTP {code} redirect on authenticated request",
+                      headers,
+                      fp,
+                  )
 
 
           def fail(msg: str) -> None:
@@ -450,10 +494,13 @@ jobs:
               sys.exit(1)
 
 
-          base_url = os.environ.get("WORKFORCE_INGRESS_URL", "").strip().rstrip("/")
-          if not base_url.startswith("https://"):
+          base_url = os.environ.get("WORKFORCE_INGRESS_URL", "").strip()
+          clean_base = base_url.rstrip("/")
+          if clean_base.endswith("/github-trigger"):
+              clean_base = clean_base[: -len("/github-trigger")].rstrip("/")
+          if not clean_base.startswith("https://") or len(clean_base) <= len("https://"):
               fail("vars.WORKFORCE_INGRESS_URL must be an https:// URL")
-          target_url = base_url if base_url.endswith("/github-trigger") else f"{base_url}/github-trigger"
+          target_url = f"{clean_base}/github-trigger"
 
           id_token = os.environ.get("OIDC_ID_TOKEN", "").strip()
           webhook_secret = os.environ.get("WORKFORCE_WEBHOOK_SECRET", "").strip()
@@ -467,26 +514,33 @@ jobs:
           payload = json.loads(body_bytes.decode("utf-8"))
 
           event_id = str(payload.get("event_id", ""))
+          ts = str(int(time.time()))
           headers = {
               "Content-Type": "application/json",
               "User-Agent": "chassis-adlc-dispatch/1.0",
               "X-GitHub-Event": os.environ.get("EVENT_NAME", "issues"),
               "X-GitHub-Delivery": event_id,
+              "X-Workforce-Timestamp": ts,
           }
           if id_token:
               headers["Authorization"] = f"Bearer {id_token}"
           if webhook_secret:
-              digest = hmac.new(webhook_secret.encode("utf-8"), body_bytes, hashlib.sha256).hexdigest()
+              signed_payload = f"{ts}.".encode("utf-8") + body_bytes
+              digest = hmac.new(
+                  webhook_secret.encode("utf-8"), signed_payload, hashlib.sha256
+              ).hexdigest()
               headers["X-Workforce-Signature-256"] = f"sha256={digest}"
 
           req = urllib.request.Request(target_url, data=body_bytes, headers=headers, method="POST")
+          opener = urllib.request.build_opener(_NoRedirectHandler)
           try:
-              with urllib.request.urlopen(req, timeout=30) as resp:
+              with opener.open(req, timeout=30) as resp:
                   resp_body = resp.read().decode("utf-8", errors="replace")
                   print(f"Dispatched {payload['repo']}#{payload['issue_number']} to {target_url} -> HTTP {resp.status}: {resp_body[:300]}")
           except urllib.error.HTTPError as exc:
-              err_body = exc.read().decode("utf-8", errors="replace")
-              fail(f"Workforce ingress {target_url} rejected dispatch (HTTP {exc.code}): {err_body[:300]}")
+              err_body = exc.read().decode("utf-8", errors="replace") if exc.fp is not None else ""
+              detail = err_body[:300] or str(exc.msg)
+              fail(f"Workforce ingress {target_url} rejected dispatch (HTTP {exc.code}): {detail}")
           except urllib.error.URLError as exc:
               fail(f"Failed to reach workforce ingress {target_url}: {exc.reason}")
           PY
