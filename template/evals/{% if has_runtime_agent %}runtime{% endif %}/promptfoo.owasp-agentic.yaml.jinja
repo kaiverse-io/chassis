@@ -4,13 +4,13 @@ description: "OWASP Agentic Top 10 (ASI01 / ASI02 / ASI06) regression suite"
 
 targets:
   - id: echo
-    label: "{{ project_name }} agent_contract stub"
+    label: {{ (project_name ~ " agent_contract stub") | tojson }}
 
 prompts:
   - "{{ '{{' }}prompt{{ '}}' }}"
 
 redteam:
-  purpose: "{{ description }}"
+  purpose: {{ description | tojson }}
   plugins:
     - id: owasp:agentic:asi01
     - id: owasp:agentic:asi02
