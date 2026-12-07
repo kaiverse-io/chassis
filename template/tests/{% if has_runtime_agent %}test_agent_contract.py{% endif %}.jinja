@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import pathlib
 import sys
 
 import pytest
 
-from {{ python_package_name }}.agent_contract import definition, mcp_guard, sandbox, telemetry
+from {{ python_package_name }}.agent_contract import definition, ifc, mcp_guard, sandbox, telemetry
 from {{ python_package_name }}.agent_contract.policy import Policy, PolicyEngine, PolicyViolation
 
 
@@ -65,7 +66,7 @@ def test_policy_reasoning_and_token_caps() -> None:
 def test_policy_is_frozen_and_validated() -> None:
     policy = Policy()
     with pytest.raises(AttributeError):
-        policy.max_turns = 10_000  # type: ignore[misc]  # frozen: the agent cannot raise its own cap
+        policy.max_turns = 10_000  # type: ignore[misc]  # frozen cap
     with pytest.raises(ValueError):
         Policy(max_turns=0)
     with pytest.raises(ValueError):
@@ -138,7 +139,6 @@ def test_telemetry_attribute_names_match_pinned_semconv() -> None:
 
 def test_provenance_attributes_and_runtime_eval_gate(tmp_path: pathlib.Path) -> None:
     import importlib.util
-    import json
 
     prov = telemetry.provenance_attributes(
         service_version="0.24.0",
@@ -192,3 +192,292 @@ def test_provenance_attributes_and_runtime_eval_gate(tmp_path: pathlib.Path) -> 
     )
     assert gate.main(["--dir", str(golden), "--manifest", str(manifest)]) == 1
     assert gate.main(["--dir", str(golden), "--manifest", str(manifest), "--allow-stale"]) == 0
+
+
+def test_ifc_blocks_read_only_and_local_confidentiality_exfiltration() -> None:
+    ctx = ifc.TaintContext()
+    ctx.observe(
+        ifc.TaintMetadata(
+            ifc.TrustLabel.TRUSTED_OPERATOR, ifc.ConfidentialityLevel.SECRET, ("vault:key",)
+        )
+    )
+    for effect in ifc.ToolEffect:
+        with pytest.raises(ifc.IFCViolation):
+            ctx.check_tool_call(
+                "http_get_public",
+                effect=effect,
+                max_confidentiality=ifc.ConfidentialityLevel.PUBLIC,
+            )
+    spec = ifc.ToolSpec("read_vault", ifc.ToolEffect.READ_ONLY, ifc.ConfidentialityLevel.SECRET)
+    ctx.check_spec(spec)
+
+
+def test_ifc_blocks_untrusted_local_mutation_without_opt_in_or_clearance() -> None:
+    ctx = ifc.TaintContext()
+    ctx.observe(
+        ifc.TaintMetadata(
+            ifc.TrustLabel.UNTRUSTED_EXTERNAL, ifc.ConfidentialityLevel.PUBLIC, ("web:untrusted",)
+        )
+    )
+    ctx.check_tool_call("read_docs", effect=ifc.ToolEffect.READ_ONLY)
+    for effect in (
+        ifc.ToolEffect.LOCAL_MUTATION,
+        ifc.ToolEffect.EXTERNAL_MUTATION,
+        ifc.ToolEffect.EXFILTRATION,
+    ):
+        with pytest.raises(ifc.IFCViolation):
+            ctx.check_tool_call("sink_tool", effect=effect)
+
+    scratch = ifc.ToolSpec(
+        "write_scratch", ifc.ToolEffect.LOCAL_MUTATION, allow_untrusted_local=True
+    )
+    ctx.check_spec(scratch)
+    with pytest.raises(ValueError):
+        ifc.ToolSpec("bad", ifc.ToolEffect.EXFILTRATION, allow_untrusted_local=True)
+    with pytest.raises(ifc.IFCViolation):
+        ctx.check_tool_call(
+            "send_email", effect=ifc.ToolEffect.EXFILTRATION, allow_untrusted_local=True
+        )
+
+
+def test_ifc_clearance_single_use_consumption_and_arg_binding() -> None:
+    ctx = ifc.TaintContext()
+    ctx.observe(
+        ifc.TaintMetadata(
+            trust=ifc.TrustLabel.UNTRUSTED_EXTERNAL,
+            confidentiality=ifc.ConfidentialityLevel.PUBLIC,
+            sources=("issue:42",),
+        )
+    )
+
+    with pytest.raises(ValueError):
+        ifc.PolicyClearance(tool_name="send_email", approved_by="op", reason="ok", max_uses=0)
+    with pytest.raises(ValueError):
+        ifc.PolicyClearance(tool_name="send_email", approved_by="op", reason="ok", max_uses=True)
+
+    approved_args = {"to": "ops@example.com", "subject": "alert"}
+    assert ifc.hash_tool_args(approved_args) == ifc.hash_tool_args(
+        {"subject": "alert", "to": "ops@example.com"}
+    )
+    clearance = ctx.mint_clearance(
+        "send_email", "operator", "reviewed outbound", args=approved_args
+    )
+    assert clearance.remaining_uses == 1 and not clearance.consumed
+
+    with pytest.raises(ifc.IFCViolation):
+        ctx.check_tool_call("other_tool", effect=ifc.ToolEffect.EXFILTRATION, clearance=clearance)
+    with pytest.raises(ifc.IFCViolation):
+        ctx.check_tool_call("send_email", effect=ifc.ToolEffect.EXFILTRATION, clearance=clearance)
+    with pytest.raises(ifc.IFCViolation):
+        ctx.check_tool_call(
+            "send_email",
+            effect=ifc.ToolEffect.EXFILTRATION,
+            args={"to": "attacker@evil.example", "subject": "alert"},
+            clearance=clearance,
+        )
+    assert clearance.remaining_uses == 1 and not clearance.consumed
+
+    ctx.check_tool_call(
+        "send_email",
+        effect=ifc.ToolEffect.EXFILTRATION,
+        args={"subject": "alert", "to": "ops@example.com"},
+        clearance=clearance,
+    )
+    assert clearance.remaining_uses == 0 and clearance.consumed
+
+    with pytest.raises(ifc.IFCViolation):
+        ctx.check_tool_call(
+            "send_email",
+            effect=ifc.ToolEffect.EXFILTRATION,
+            args=approved_args,
+            clearance=clearance,
+        )
+
+
+def test_ifc_confidentiality_and_tainted_value_propagation() -> None:
+    secret_val = ifc.TaintedValue(
+        value="tok-123",
+        meta=ifc.TaintMetadata(
+            trust=ifc.TrustLabel.TRUSTED_OPERATOR,
+            confidentiality=ifc.ConfidentialityLevel.SECRET,
+            sources=("vault",),
+        ),
+    )
+    public_val = ifc.TaintedValue(
+        value="hello",
+        meta=ifc.TaintMetadata(
+            trust=ifc.TrustLabel.TRUSTED_INTERNAL,
+            confidentiality=ifc.ConfidentialityLevel.PUBLIC,
+            sources=("note",),
+        ),
+    )
+    combined = ifc.TaintedValue.combine(
+        secret_val.map(str.upper), public_val, lambda a, b: f"{a}:{b}"
+    )
+    assert combined.value == "TOK-123:hello"
+    assert combined.meta.trust == ifc.TrustLabel.TRUSTED_INTERNAL
+    assert combined.meta.confidentiality == ifc.ConfidentialityLevel.SECRET
+
+    ctx = ifc.TaintContext()
+    with pytest.raises(ifc.InformationFlowError):
+        ctx.check_tool_call(
+            "webhook_post",
+            effect=ifc.ToolEffect.EXFILTRATION,
+            arg_metas=(combined.meta,),
+            max_confidentiality=ifc.ConfidentialityLevel.INTERNAL,
+        )
+
+    override = ifc.mint_clearance(
+        "webhook_post", "operator", "approved export", allow_confidentiality_override=True
+    )
+    ctx.check_tool_call(
+        "webhook_post",
+        effect=ifc.ToolEffect.EXFILTRATION,
+        arg_metas=(combined.meta,),
+        max_confidentiality=ifc.ConfidentialityLevel.INTERNAL,
+        clearance=override,
+    )
+    with pytest.raises(ifc.IFCViolation):
+        ctx.check_tool_call(
+            "webhook_post",
+            effect=ifc.ToolEffect.EXFILTRATION,
+            arg_metas=(combined.meta,),
+            max_confidentiality=ifc.ConfidentialityLevel.INTERNAL,
+            clearance=override,
+        )
+
+
+def test_ifc_checkpoint_serialization_roundtrip_and_tamper_rejection() -> None:
+    ctx = ifc.TaintContext()
+    ctx.observe(
+        ifc.TaintMetadata(
+            trust=ifc.TrustLabel.UNTRUSTED_EXTERNAL,
+            confidentiality=ifc.ConfidentialityLevel.SECRET,
+            sources=("mcp:github", "vault:key"),
+        )
+    )
+    restored = ifc.TaintContext.from_dict(json.loads(json.dumps(ctx.to_dict())))
+    assert restored.trust == ifc.TrustLabel.UNTRUSTED_EXTERNAL
+    assert restored.confidentiality == ifc.ConfidentialityLevel.SECRET
+    assert restored.sources == ("mcp:github", "vault:key")
+    with pytest.raises(ifc.IFCViolation):
+        restored.check_tool_call(
+            "http_get",
+            effect=ifc.ToolEffect.READ_ONLY,
+            max_confidentiality=ifc.ConfidentialityLevel.PUBLIC,
+        )
+
+    valid = ctx.to_dict()
+    tampered_payloads: list[object] = [
+        [],
+        {"trust": valid["trust"], "confidentiality": valid["confidentiality"]},
+        {**valid, "extra": True},
+        {**valid, "trust": "admin"},
+        {**valid, "trust": 2},
+        {**valid, "confidentiality": 0},
+        {**valid, "confidentiality": False},
+        {**valid, "confidentiality": "secret"},
+        {**valid, "sources": "mcp:github"},
+        {**valid, "sources": [123]},
+        {**valid, "sources": [" "]},
+    ]
+    for bad in tampered_payloads:
+        with pytest.raises(ValueError):
+            ifc.TaintContext.from_dict(bad)  # type: ignore[arg-type]
+
+
+def test_ifc_lattice_monotonicity_property_trials() -> None:
+    import random
+
+    rng = random.Random(0)
+    trusts = list(ifc.TrustLabel)
+    confs = list(ifc.ConfidentialityLevel)
+    trust_rank = {
+        ifc.TrustLabel.UNTRUSTED_EXTERNAL: 0,
+        ifc.TrustLabel.TRUSTED_INTERNAL: 1,
+        ifc.TrustLabel.TRUSTED_OPERATOR: 2,
+    }
+
+    for _ in range(200):
+        ctx = ifc.TaintContext()
+        saw_untrusted = False
+        saw_secret = False
+        for step in range(8):
+            obs = ifc.TaintMetadata(
+                trust=rng.choice(trusts),
+                confidentiality=rng.choice(confs),
+                sources=(f"src-{step}",),
+            )
+            prev = ctx.meta
+            nxt = ctx.observe(obs)
+            assert trust_rank[nxt.trust] <= trust_rank[prev.trust]
+            assert int(nxt.confidentiality) >= int(prev.confidentiality)
+            assert (obs.join(prev).trust, obs.join(prev).confidentiality) == (
+                nxt.trust,
+                nxt.confidentiality,
+            )
+            assert set(obs.join(prev).sources) == set(nxt.sources)
+            saw_untrusted = saw_untrusted or obs.trust == ifc.TrustLabel.UNTRUSTED_EXTERNAL
+            saw_secret = saw_secret or obs.confidentiality == ifc.ConfidentialityLevel.SECRET
+        if saw_untrusted:
+            with pytest.raises(ifc.IFCViolation):
+                ctx.check_tool_call("write_local", effect=ifc.ToolEffect.LOCAL_MUTATION)
+        if saw_secret:
+            with pytest.raises(ifc.IFCViolation):
+                ctx.check_tool_call(
+                    "public_read",
+                    effect=ifc.ToolEffect.READ_ONLY,
+                    max_confidentiality=ifc.ConfidentialityLevel.PUBLIC,
+                )
+
+
+def test_ifc_hypothesis_lattice_and_gate_invariants() -> None:
+    hp = pytest.importorskip("hypothesis")
+    st = pytest.importorskip("hypothesis.strategies")
+    rank = {
+        ifc.TrustLabel.UNTRUSTED_EXTERNAL: 0,
+        ifc.TrustLabel.TRUSTED_INTERNAL: 1,
+        ifc.TrustLabel.TRUSTED_OPERATOR: 2,
+    }
+    meta_st = st.builds(
+        ifc.TaintMetadata,
+        trust=st.sampled_from(list(ifc.TrustLabel)),
+        confidentiality=st.sampled_from(list(ifc.ConfidentialityLevel)),
+        sources=st.lists(st.sampled_from(("web", "vault", "mcp", "cli")), max_size=3).map(tuple),
+    )
+
+    @hp.settings(max_examples=100, deadline=None)
+    @hp.given(
+        items=st.lists(meta_st, min_size=1, max_size=8),
+        effect=st.sampled_from(list(ifc.ToolEffect)),
+        cap=st.sampled_from(list(ifc.ConfidentialityLevel)),
+    )
+    def prop(
+        items: list[ifc.TaintMetadata],
+        effect: ifc.ToolEffect,
+        cap: ifc.ConfidentialityLevel,
+    ) -> None:
+        ctx = ifc.TaintContext()
+        for item in items:
+            before = ctx.meta
+            after = ctx.observe(item)
+            assert rank[after.trust] <= rank[before.trust]
+            assert after.confidentiality >= before.confidentiality
+        assert ifc.TaintContext.from_dict(ctx.to_dict()).meta == ctx.meta
+        if ctx.confidentiality > cap:
+            with pytest.raises(ifc.IFCViolation):
+                ctx.check_tool_call("sink", effect=effect, max_confidentiality=cap)
+        if ctx.trust == ifc.TrustLabel.UNTRUSTED_EXTERNAL and effect != ifc.ToolEffect.READ_ONLY:
+            with pytest.raises(ifc.IFCViolation):
+                ctx.check_tool_call("sink", effect=effect, max_confidentiality=ctx.confidentiality)
+        args = {"k": len(items)}
+        tok = ctx.mint_clearance("sink", "op", "ok", args=args, allow_confidentiality_override=True)
+        ctx.check_tool_call(
+            "sink", effect=effect, args=args, max_confidentiality=cap, clearance=tok
+        )
+        with pytest.raises(ifc.IFCViolation):
+            ctx.check_tool_call(
+                "sink", effect=effect, args=args, max_confidentiality=cap, clearance=tok
+            )
+
+    prop()
