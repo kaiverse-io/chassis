@@ -73,7 +73,8 @@ for p in \
   docs/operator-rules.md \
   docs/explanation/agent-friendly-cli.md \
   docs/tutorials/give-your-agent-cli_project.md \
-  tests/test_agent_cli_contract.py; do
+  tests/test_agent_cli_contract.py \
+  tests/test_agent_cli_hardening.py; do
   test -f "$p" || { echo "FAIL: has_cli=true did not stamp $p"; exit 1; }
 done
 
@@ -99,7 +100,7 @@ grep -q '^\[tool\.cli_project\.agent_cli\]' pyproject.toml || {
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy src/
-uv run pytest -q tests/test_agent_cli_contract.py
+uv run pytest -q tests/test_agent_cli_contract.py tests/test_agent_cli_hardening.py
 just ci-arch
 just _ci-file-size
 just _ci-agents-size
