@@ -9,6 +9,23 @@ changed, tersely. Anything longer is in git history or an ADR.
 
 ---
 
+## [0.26.0](https://github.com/kaiverse-io/chassis/compare/v0.25.0...v0.26.0) (2026-12-07)
+
+
+### Features
+
+* add anti-slop AST/mutation/formal gates and harden ADLC control plane ([#89](https://github.com/kaiverse-io/chassis/issues/89)) ([475a75c](https://github.com/kaiverse-io/chassis/commit/475a75c895f972318a63a83e85267a0cff76cc30))
+* **harness:** empirical A/B evals, skill/AGENTS slimming, surface_router, and global unification docs ([#83](https://github.com/kaiverse-io/chassis/issues/83)) ([351cc79](https://github.com/kaiverse-io/chassis/commit/351cc79bdbfca47e8a3a4cf48c4c7d7625d89098))
+* **security:** add CaMeL/FIDES information-flow taint labels to runtime agent_contract ([#79](https://github.com/kaiverse-io/chassis/issues/79)) ([#88](https://github.com/kaiverse-io/chassis/issues/88)) ([7b4cbba](https://github.com/kaiverse-io/chassis/commit/7b4cbba9a76e92d3d4f35b8191d471f69ddb2c9b))
+* **security:** add harden-runner, Trivy image gate, and SLSA provenance to workflow templates ([#78](https://github.com/kaiverse-io/chassis/issues/78)) ([#87](https://github.com/kaiverse-io/chassis/issues/87)) ([eae46a3](https://github.com/kaiverse-io/chassis/commit/eae46a3e19a657b81d8491e6b055a82f596a7cba))
+* **security:** enforce MCP/skill poisoning scan, promptfoo owasp:agentic slot, and diff-aware adlc-gate ([#77](https://github.com/kaiverse-io/chassis/issues/77)) ([#86](https://github.com/kaiverse-io/chassis/issues/86)) ([cc6bd81](https://github.com/kaiverse-io/chassis/commit/cc6bd81324b09c700884ba81824498f0c7d3a48b))
+* **security:** vendor curated Opengrep Python/FastAPI taint rules with SHA-256 manifest ([#76](https://github.com/kaiverse-io/chassis/issues/76)) ([#85](https://github.com/kaiverse-io/chassis/issues/85)) ([e63c105](https://github.com/kaiverse-io/chassis/commit/e63c1052b158e2dbfed48bf0519a909586b88409))
+
+
+### Bug Fixes
+
+* **harness:** remove evals/harness-ab leaks, fix hooks.json CWD, and add OSS hygiene guard ([#84](https://github.com/kaiverse-io/chassis/issues/84)) ([a617297](https://github.com/kaiverse-io/chassis/commit/a617297b329574d51d11fe1881011b70b7a291ef))
+
 ## [0.25.0](https://github.com/kaiverse-io/chassis/compare/v0.24.0...v0.25.0) (2026-12-05)
 
 
