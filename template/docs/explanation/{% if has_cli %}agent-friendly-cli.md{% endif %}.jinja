@@ -46,4 +46,4 @@ Every leaf subparser must declare an effect with `manifest.declare(subparser, ef
 1. Register the subparser and annotate it with `manifest.declare(..., effect=..., mcp=...)`.
 2. Add an answer schema under `schemas/cli/<command>.schema.json` if the command returns structured JSON.
 3. Regenerate docs: run `uv run python scripts/gen_cli_ref.py`, then `uv run python scripts/gen_llms_txt.py`.
-4. Verify locally with `just _ci-cli-contract` and `uv run pytest tests/test_agent_cli_contract.py`.
+4. Verify locally with `just _ci-cli-contract` and `uv run pytest tests/test_agent_cli_contract.py tests/test_agent_cli_hardening.py`.

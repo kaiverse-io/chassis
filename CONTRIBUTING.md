@@ -39,9 +39,11 @@ Conventional commits are enforced (`feat:`, `fix:`, `docs:`, `chore:`, `refactor
 - **Chassis's own meta** (this file, `README.md`, `AGENTS.md`, `CHANGELOG.md`, `justfile`,
   `docs/`) lives at the repo root, kept out of stamped projects by `copier.yml`'s
   `_subdirectory: template` (see [ADR-001](docs/decisions/adrs/adr-001-copier-subdirectory.md)).
-- Some root files (`.devcontainer/post-create.sh`, `.claude/settings.json`, hooks, the dev-coach
-  skill) are **symlinks** into `template/` so chassis dogfoods the exact file it ships — edit the
-  target in `template/`, and both chassis and every future stamped project get the fix.
+- Some root files (`.devcontainer/post-create.sh`, `.claude/settings.json`, `.claude/hooks/*`,
+  `.agents/hooks.json`, `scripts/{workflow_guard,surface_router,check_anti_slop}.py`, the
+  `dev-coach` skill, and `docs/explanation/harness-and-cockpit.md`) are **symlinks** into
+  `template/` so chassis dogfoods the exact file it ships — edit the target in `template/`, and
+  both chassis and every future stamped project get the fix.
 
 ## Working locally
 
@@ -71,10 +73,12 @@ everyone running `copier copy`/`copier update`, with no error. Tagging is automa
 3. `just accept` — the end-to-end stamp-and-verify.
 4. Commit and push (or merge a PR) to `main`. Do **not** hand-edit `CHANGELOG.md` — release-please
    generates its entries from commit history.
-5. release-please opens or updates a standing `chore(main): release X.Y.Z` PR, accumulating every
-   commit since the last release. **Merging that PR is what actually ships the release** — it
-   bumps `.release-please-manifest.json`, rewrites `CHANGELOG.md`, and pushes the `vX.Y.Z` tag +
-   GitHub Release automatically. Nothing to run locally.
+5. release-please opens or updates a standing `chore(main): release X.Y.Z` PR (or refreshes branch
+   `release-please--branches--main` if GitHub org Actions settings block `GITHUB_TOKEN` PR
+   creation, in which case open the PR from that branch — or keep `CHANGELOG.md` and
+   `.release-please-manifest.json` aligned if tagging a green `main` commit directly). **Merging
+   the release PR ships the release** — it bumps `.release-please-manifest.json`, rewrites
+   `CHANGELOG.md`, and pushes the `vX.Y.Z` tag + GitHub Release.
 6. Verify the tag is what resolves, if you need to double check what a fresh `copier copy` sees:
    ```bash
    rm -rf ~/.cache/copier   # copier caches the resolved clone — clear it to force fresh resolution
@@ -92,8 +96,9 @@ an update process just becomes silent staleness, so [Renovate](https://github.co
 - **GitHub Actions** are pinned to a commit SHA with a `# vX` comment
   ([OpenSSF Scorecard](https://scorecard.dev/)'s Pinned-Dependencies convention); Renovate keeps
   the SHA current via `pinDigests`.
-- **Shell-variable pins** (`GITLEAKS_VERSION`, `CODEBURN_VERSION`, `ABTOP_VERSION`,
-  `GRAPHIFY_VERSION`, `CTX_VERSION`, `JUST_VERSION`) are matched by a custom regex manager, keyed
+- **Shell-variable pins** (`UV_VERSION`, `PRE_COMMIT_VERSION`, `GITLEAKS_VERSION`,
+  `OPENGREP_VERSION`, `LYCHEE_VERSION`, `CODEBURN_VERSION`, `ABTOP_VERSION`, `GRAPHIFY_VERSION`,
+  `CTX_VERSION`, `JUST_VERSION`) are matched by a custom regex manager, keyed
   off the `# renovate: datasource=... depName=...` comment directly above each assignment — add
   that same comment above any new pinned variable and Renovate picks it up automatically.
 - The **AI Engineer Coach commit pin** (`AEC_COMMIT`) is intentionally *not* Renovate-managed —

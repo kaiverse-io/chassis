@@ -1,7 +1,7 @@
 ---
 kind: explanation
 status: active
-last_reviewed: 2026-12-04
+last_reviewed: 2026-12-07
 ---
 
 # Chassis design: the two planes, the buckets, and the layers
@@ -19,10 +19,10 @@ from four documents. Each links to the section or ADR that earns it.
 |---|---|---|
 | **Determinism wraps non-determinism** | Agent output isn't deterministic; Governance/Guardrails/Ratchet exist to check it with things that are | [Determinism is the point of the Foundation group](#determinism-is-the-point-of-the-foundation-group) |
 | **Observe, advise, or gate — never intercept** | A cockpit tool may read after the fact, answer when asked, or block loudly — never silently rewrite what the agent perceives | [The harness plane](#the-harness-plane-what-chassis-will-and-wont-put-between-an-agent-and-its-context), [ADR-004](../decisions/adrs/adr-004-no-silent-rewriters.md) |
-| **Guarantees don't depend on the harness** | Bucket A/B enforcement (Guardrails, Ratchet) runs in CI/git regardless of what wrote the commit; Governance has a real adapter per harness (Claude Code, Codex CLI, goose), each trust-gated or coarser than CI — real, but still not the safety floor. The Cockpit remains Claude-Code-specific | [Harness neutrality: what's guaranteed vs. what's harness-specific](#harness-neutrality-whats-guaranteed-vs-whats-harness-specific) |
+| **Guarantees don't depend on the harness** | Bucket A/B enforcement (Guardrails, Ratchet) runs in CI/git regardless of what wrote the commit; Governance has a real adapter per harness (Antigravity, Claude Code, Codex CLI, goose), each trust-gated or coarser than CI — real, but still not the safety floor | [Harness neutrality: what's guaranteed vs. what's harness-specific](#harness-neutrality-whats-guaranteed-vs-whats-harness-specific) |
 | **Reduce the need to read, don't compress the symptom** | Token frugality comes from structure/recall/memory tools and native platform features, not from filtering what the agent sees | [The harness plane](#the-harness-plane-what-chassis-will-and-wont-put-between-an-agent-and-its-context) |
 | **Two planes, opt-in seams** | Default stamps are Plane 1 (how software gets built); Plane-2 runtime, CLI, and ADLC contracts (`has_runtime_agent`, `has_cli`, `has_adlc_dispatch`) are opt-in and off by default | [The two planes](#the-two-planes) |
-| **Own your prompts, own your context window** | Of 12-factor-agents' twelve factors, only F2 and F3 describe *any* agent's behavior — including the one building this repo — so they're the only two chassis claims | [The two planes](#the-two-planes) |
+| **Own your prompts, own your context window** | Of 12-factor-agents' twelve factors, only F2 and F3 describe *any* agent's behavior — including the one building this repo — so default Plane-1 stamps claim only F2/F3 while opt-in Plane-2 contracts (`has_runtime_agent`, `has_cli`) wire F5/F6/F7/F8/F9/F12 boundaries | [The two planes](#the-two-planes) |
 | **Curated is not exhaustive** | Memory is small and deliberate (a human decided this mattered); Context Engineering is large and automatic (indexes everything, judges nothing) — conflating them breaks both | [Memory vs. Context Engineering](#memory-vs-context-engineering-curated-vs-exhaustive) |
 | **One canonical copy, thin adapters** | Content lives once, harness-agnostic; a symlink adapts it to whatever tool currently expects it — swap the harness, not the content | [Skills](#skills-a-canonical-copy-symlinked-to-the-harness) |
 | **Compounding, not one-time** | A stamped project keeps receiving chassis's improvements via `copier update`; a one-time template copy doesn't | [The problem](#the-problem) |
@@ -60,15 +60,17 @@ own execution state, how it's triggered, how it talks to humans. Its unit of con
 
 Two mistakes follow directly from collapsing this distinction:
 
-**Mistake 1: importing Plane-2 concerns into chassis.**
+**Mistake 1: importing Plane-2 concerns into the default Plane-1 stamp.**
 [12-factor-agents](https://github.com/humanlayer/12-factor-agents) is a Plane-2 framework —
 it's about how to architect a *shipped* agent. Ten of its twelve factors (F1, F4–F12) don't
-belong in chassis at all, because chassis doesn't know what you're shipping. If
-chassis tried to prescribe "how your agent should manage execution state" (F5) or "how your
-agent should be triggered" (F11), it would be making product decisions on your behalf. Exactly
-two factors are different, because they describe how *any* agent works — including the one
-currently building your software inside this devcontainer: **F2 (Own your Prompts)** and
-**F3 (Own your Context Window)**. Those two get dedicated layers below; the other ten don't.
+belong in a default Plane-1 stamp, because chassis doesn't know whether you're shipping a library,
+a batch job, or an autonomous runtime. If a default stamp prescribed "how your agent should manage
+execution state" (F5) or "how your agent should be triggered" (F11), it would be making product
+decisions on your behalf. Exactly two factors are different, because they describe how *any* agent
+works — including the one currently building your software inside this devcontainer: **F2 (Own your
+Prompts)** and **F3 (Own your Context Window)**. Those two get dedicated Plane-1 layers below;
+Plane-2 boundaries for F5/F6/F7/F8/F9/F12 stay strictly inside opt-in flags (`has_runtime_agent`,
+`has_cli`).
 
 **Mistake 2: importing Plane-1 tooling into Plane-2's quality bar.** The AI-usage cockpit
 closes a loop for the *dev process* — `/dev-coach` turns a repeated correction into a durable
@@ -113,7 +115,7 @@ Every tool is wired in from day one. What varies is *how it behaves*:
   to actually change. The slot means the gate is trivially activatable — no retrofit. (The former
   arch-drift slot needed an architecture model to check against — a per-component `ARCHITECTURE.md`
   convention now supplies that, so it graduated to bucket A (`just ci-arch`, coverage) plus
-  bucket C (`/arch-review`, accuracy) instead of staying dormant.)
+  bucket C (`/adversarial-audit` and `/state-machine-audit`, deep review) instead of staying dormant.)
 
 ## The layer axis: what is it for
 
@@ -125,10 +127,10 @@ flowchart BT
     subgraph Foundation["Foundation — day 0, always active"]
         direction BT
         Substrate["<b>Substrate</b><br/>devcontainer: image → tools → cache volumes → host mounts"]
-        Governance["<b>Governance</b> — bucket A (blocking)<br/>per-harness config (Claude/Codex/goose) · Forbidden Patterns"]
-        Guardrails["<b>Guardrails</b> — bucket A (blocking)<br/>ruff · mypy · import-linter · opengrep · gitleaks · ARCHITECTURE.md coverage"]
+        Governance["<b>Governance</b> — bucket A (blocking)<br/>per-harness config (Antigravity/Claude/Codex/goose) · workflow_guard · Hard Rules"]
+        Guardrails["<b>Guardrails</b> — bucket A (blocking)<br/>ruff · mypy · import-linter · anti-slop · opengrep · gitleaks · zizmor · osv-scanner · ci-arch"]
         Prompts["<b>Prompts</b> — bucket A (blocking) · 12FA F2<br/>prompts/ convention, no-inline-literal rule"]
-        Ratchet["<b>Ratchet</b> — bucket B (ratcheting)<br/>coverage floor · complexity ceiling"]
+        Ratchet["<b>Ratchet</b> — bucket B (ratcheting)<br/>coverage floor · anti-slop diff-ratchet · complexity ceiling"]
         Substrate --> Governance --> Guardrails --> Prompts --> Ratchet
     end
 
@@ -137,7 +139,7 @@ flowchart BT
         Memory["<b>Memory</b> — bucket A (git-tracked)<br/>.agents/memory/ · curated, deliberate, durable"]
         Context["<b>Context Engineering</b> — bucket C (on-demand) · 12FA F3<br/>graphify · ctx · automatic, exhaustive"]
         Tools["<b>Tools/Skills</b> — bucket C (on-demand)<br/>.agents/skills/ · SKILL.md standard · canonical-then-adapt"]
-        Coaching["<b>Coaching</b> — bucket C (on-demand)<br/>dev-coach · arch-review · AI Engineer Coach · codeburn · abtop"]
+        Coaching["<b>Coaching</b> — bucket C (on-demand)<br/>dev-coach · adversarial-audit · research · state-machine-audit · codeburn · abtop"]
         Memory --> Context --> Tools --> Coaching
     end
 
@@ -156,14 +158,14 @@ flowchart BT
 | Layer | Answers | 12FA anchor | Mechanism | Bucket |
 |---|---|---|---|---|
 | **Substrate** | What does this even run on? | — | Devcontainer's 4-sub-layer model: image → toolchain → cache volumes → host mounts | — |
-| **Governance** | Is the *agent* allowed to take this action? | — | Per-harness config — `permissions.allow`/`deny` (Claude Code), `.codex/config.toml` + `.codex/rules/` (Codex CLI), `GOOSE_MODE` (goose) — plus `AGENTS.md` Forbidden Patterns; see [Harness neutrality](#harness-neutrality-whats-guaranteed-vs-whats-harness-specific) for what each actually guarantees | A |
-| **Guardrails** | Does the *code* meet the bar? | — | ruff, mypy, import-linter, opengrep self-weakening, gitleaks, `ARCHITECTURE.md` coverage (`just ci-arch`) | A |
+| **Governance** | Is the *agent* allowed to take this action? | — | Per-harness config — `.agents/hooks.json` (Antigravity) + `.claude/settings.json` (Claude Code) invoking `scripts/workflow_guard.py`, `.codex/config.toml` + `.codex/rules/` (Codex CLI), `GOOSE_MODE` (goose) — plus `AGENTS.md` Hard rules & invariants; see [Harness neutrality](#harness-neutrality-whats-guaranteed-vs-whats-harness-specific) for what each actually guarantees | A |
+| **Guardrails** | Does the *code* meet the bar? | — | ruff, mypy, import-linter, `check_anti_slop.py`, `check_mcp_and_skills.py`, vendored SHA-256 opengrep taint + self-weakening rules, gitleaks, zizmor, osv-scanner, `ARCHITECTURE.md` coverage (`just ci-arch`) | A |
 | **Prompts** | Where do prompts live, how are they versioned? | F2 — Own your Prompts | `prompts/` convention; no inline literal over 200 chars | A |
-| **Ratchet** | What quality bar only ever goes up? | — | Coverage floor (`coverage_fail_under` Copier answer → `fail_under` + `--cov-fail-under`, CI via `just ci-test`), complexity ceiling | B |
+| **Ratchet** | What quality bar only ever goes up? | — | Coverage floor (`coverage_fail_under` Copier answer → `fail_under` + `--cov-fail-under`, CI via `just ci-test`), `.anti-slop-baseline.txt` legacy comment-ratio diff-ratchet, diff-scoped AST mutation check (`mutate_diff.py`), complexity ceiling | B |
 | **Memory** | What did we deliberately choose to remember forever? | — (adjacent to F3, but curated not automatic) | `.agents/memory/` — git-tracked, one file per insight, `MEMORY.md` index | A (git-tracked) |
 | **Context Engineering** | How does the agent spend fewer tokens re-discovering what's already known? | F3 — Own your Context Window | `graphify` (structure), `ctx` (session recall) | C |
 | **Tools/Skills** | How do new capabilities get provisioned, portably? | — | `.agents/skills/` (SKILL.md open standard) + `.claude/skills` symlink — canonical-then-adapt | C |
-| **Coaching** | How does friction turn into a durable rule? | — (meta: F2/F3 applied reflexively) | `/dev-coach`, `/arch-review`, `/product-discovery`, `/state-machine-audit`, AI Engineer Coach, `codeburn`/`abtop` — consumes Memory + Context Engineering + Tools | C |
+| **Coaching** | How does friction turn into a durable rule? | — (meta: F2/F3 applied reflexively) | `/dev-coach`, `/adversarial-audit`, `/research`, `/state-machine-audit`, AI Engineer Coach, `codeburn`/`abtop` — consumes Memory + Context Engineering + Tools | C |
 | **Readiness** | What's provisioned now so it's trivial to activate later? | — | `evals/dev/` (plus opt-in `evals/runtime/`), ADLC agent-change gate | D |
 
 ### Determinism is the point of the Foundation group
@@ -185,7 +187,8 @@ deliberate, and durable by construction (someone decided *this specific fact* wa
 construction (`ctx` indexes *every* session transcript whether or not anything in it turned out
 to matter). `/dev-coach` exists specifically to find the gap between them: something `ctx`
 shows really happened (a correction, a repeated mistake) that never made it into a Memory file
-— that gap is the signal worth turning into an `AGENTS.md` rule.
+— that gap is the signal worth turning into a deterministic check first, or an `AGENTS.md` rule
+when judgment cannot be mechanized.
 
 ### Skills: a canonical copy, symlinked to the harness
 
@@ -239,44 +242,51 @@ re-reading; don't compress the symptom.
 ## Harness neutrality: what's guaranteed vs. what's harness-specific
 
 Chassis's goal is that a project's safety and quality floor must not depend on
-which harness or model an agent happens to run — goose, Codex, Cursor, and
-Claude Code are meant to be interchangeable. Today, only part of chassis
-earns that claim unconditionally; the rest has a real adapter per harness,
-each with its own honestly-documented caveat.
+which harness or model an agent happens to run — Antigravity, Claude Code,
+Codex, Cursor, and goose are meant to be interchangeable. Today, only part of
+chassis earns that claim unconditionally; the rest has a real adapter per
+harness, each with its own honestly-documented caveat.
 
 **Universal, because it runs outside any harness:** Guardrails (ruff, mypy,
-import-linter, gitleaks, `ARCHITECTURE.md` coverage) and Ratchet (coverage
-floor) execute in CI and pre-commit — they check the diff, not who or what
-produced it. A commit from any harness, or no harness at all, hits the same
-gate. This is the actual floor; nothing below it is a substitute.
+import-linter, `check_anti_slop.py`, `check_mcp_and_skills.py`, opengrep,
+gitleaks, zizmor, osv-scanner, `ARCHITECTURE.md` coverage) and Ratchet
+(coverage floor, `.anti-slop-baseline.txt` diff-ratchet) execute in CI and
+pre-commit — they check the diff, not who or what produced it. A commit from
+any harness, or no harness at all, hits the same gate. This is the actual
+floor; nothing below it is a substitute.
 
 **Harness-specific, with real caveats — not yet universal:** Governance now
-has an adapter for three harnesses — `.claude/settings.json`
-(`permissions.allow`/`deny`, Claude Code), `.codex/config.toml` +
-`.codex/rules/` (`approval_policy`, `sandbox_mode`, and a best-effort
-`--no-verify` denial, Codex CLI), and `GOOSE_MODE` via the devcontainer's
-`containerEnv` (goose) — but none of the three is unconditional the way
-Guardrails/Ratchet are:
+has an adapter for four harnesses — `.agents/hooks.json` (Antigravity
+`PreToolUse`/`PostToolUse`/`Stop` hooks invoking `scripts/workflow_guard.py` +
+`scripts/surface_router.py`), `.claude/settings.json` (`permissions.allow`/`deny`
++ lifecycle hooks invoking `scripts/workflow_guard.py`, Claude Code),
+`.codex/config.toml` + `.codex/rules/` (`approval_policy`, `sandbox_mode`, and
+a best-effort `--no-verify` denial, Codex CLI), and `GOOSE_MODE` via the
+devcontainer's `containerEnv` (goose) — but none of the four is unconditional
+the way Guardrails/Ratchet are:
 
-- Claude Code's and Codex's project-scoped config only takes effect after a
-  human has manually trusted this specific project on their own machine
-  (Codex's own docs: "if you mark a project as untrusted, Codex skips
-  project-scoped `.codex/` layers"; Claude Code: the workspace-trust dialog)
-  — a repo can never pre-trust itself for either.
+- Antigravity's, Claude Code's, and Codex's project-scoped hooks and configs
+  only take effect inside an interactive harness session that executes
+  workspace configuration (Codex's own docs: "if you mark a project as
+  untrusted, Codex skips project-scoped `.codex/` layers"; Claude Code: the
+  workspace-trust dialog) — a repo can never pre-trust itself or force a
+  headless runner to invoke harness hooks.
   goose has no project-scoped config file at all; `GOOSE_MODE` is a
   container-wide environment default, reachable only inside this project's
-  own devcontainer, and coarser than the other two — a session-wide posture,
+  own devcontainer, and coarser than the others — a session-wide posture,
   not a per-command allow/deny list.
 - Codex's `--no-verify` denial is a strict positional-prefix match, not a
-  substring-anywhere glob like Claude Code's `Bash(*--no-verify*)` — see
-  `.codex/rules/default.rules`'s own comment for exactly what it does and
-  doesn't catch.
+  substring-anywhere glob like Claude Code's `Bash(*--no-verify*)` or
+  `workflow_guard.py`'s shell parser — see `.codex/rules/default.rules`'s own
+  comment for exactly what it does and doesn't catch.
 
-The AI-usage cockpit (the `SessionStart`-injected reminder, `/dev-coach`'s
-loop-closing half) remains Claude-Code-specific — it reads Claude Code's own
-session/memory format, which goose and Codex don't produce. `AGENTS.md` is
-harness-neutral by convention (the open standard); whether an agent actually
-*obeys* it without a hook behind it is up to that harness.
+Friction and skill-run telemetry (`scripts/workflow_guard.py` writing
+`.agents/memory/friction.jsonl` and `skill-runs.jsonl`) works identically across
+Antigravity and Claude Code, while the `SessionStart` cockpit reminder and
+auto-memory convention remain Claude-Code-specific (`ctx` itself indexes 30+
+harnesses). `AGENTS.md` is harness-neutral by convention (the open standard);
+whether an agent actually *obeys* it without a hook behind it is up to that
+harness.
 
 The rule this implies: never design a safety property that only holds because
 one harness's hook fired. If it matters, it belongs in bucket A/B (CI, git) —
@@ -293,7 +303,7 @@ Chassis orders agent guidance and verification by determinism (`Codebase > Stati
 
 1. **Level 1 — Codebase & Types:** Self-documenting symbols, strict `mypy` (`warn_unreachable`, `truthy-bool`), and active day-0 `.importlinter` contracts (`acyclic_siblings`, `private_modules`, `layers`, `forbidden` vendor imports in `core/`, including `TYPE_CHECKING`).
 2. **Level 2 — Fast Static & Anti-Slop Gates (`just preflight`, `<1s`):** Ruff (`TID251`/`TID252`, `C901`, `ERA`, `T20`, `PT`, `SIM`), `scripts/check_anti_slop.py` (assertion-free/mock-tautology test detection, `<=8%` `src/` comment budget with 5 explicit keep-clauses, rationale-required `# noqa`/`# type: ignore`, unsolicited `.md` sprawl gate, AI filler phrase gate), `just _ci-rule-enforcers` (verifies every `AGENTS.md` `Rule-to-enforcer map` row resolves to a real check), and `.opengrep/rules/`.
-3. **Level 3 — Runtime, Mutation & Formal Verification (`just ci` / `ci-remote`):** Pytest + Hypothesis (`dev` and `ci` profiles in `tests/conftest.py`), diff-scoped AST mutation testing (`scripts/mutate_diff.py` exposing assertion theatre), `scripts/check_formal_models.py` (`sync_commit` drift check + deterministic `.fsm.json` to Mermaid `stateDiagram-v2` compiler), and runtime-agent `PolicyEngine` consecutive-error circuit breakers + `to_dict()`/`from_dict()` checkpoint state (12-Factor Agents F5/F6/F9/F12).
+3. **Level 3 — Runtime, Mutation & Formal Verification (`just ci` / `ci-remote`):** Pytest + Hypothesis (`dev` and `ci` profiles in `tests/conftest.py`), diff-scoped AST mutation testing (`scripts/mutate_diff.py` exposing assertion theatre), `scripts/check_formal_models.py` (`sync_commit` drift check + deterministic `.fsm.json` to Mermaid `stateDiagram-v2` compiler), and opt-in Plane-2 contracts: runtime-agent `PolicyEngine` consecutive-error circuit breakers + `agent_contract/ifc.py` information-flow taint lattice + `to_dict()`/`from_dict()` resumable checkpoint state, plus `agent_cli/` deterministic exit codes `0..4` and fail-closed `guard` (12-Factor Agents F5/F6/F7/F8/F9/F12).
 4. **Level 4 — Minimal Prose (`AGENTS.md <=120` lines, lean skills `<=100` lines):** Only non-mechanizable human judgment calls live in prose; `/dev-coach` routes every new correction through deterministic checks first (`/correct` prove-fail + diff-ratchet protocol).
 
 ## The thin-chassis discipline

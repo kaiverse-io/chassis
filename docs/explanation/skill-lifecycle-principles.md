@@ -1,15 +1,16 @@
 ---
 kind: explanation
-status: proposed
+status: active
 owner: founder
-last_reviewed: 2026-11-25
+last_reviewed: 2026-12-07
 ---
 
 # Principles of a self-adapting work system
 
-> Proposed. The autonomy rule (section 9), the artifact states and the protocol (section 10)
+> Active. The autonomy rule (section 9), the artifact states and the protocol (section 10)
 > are recorded in
-> [ADR-013](../decisions/adrs/adr-013-skill-lifecycle-and-autonomy-ceiling.md). Written to be
+> [ADR-013](../decisions/adrs/adr-013-skill-lifecycle-and-autonomy-ceiling.md) and enforced by
+> `just _ci-skills`, `scripts/workflow_guard.py`, `evals/dev/`, and `/dev-coach`. Written to be
 > general: it applies to any system where agents (human or AI) do work guided by editable
 > instructions, not only to coding skills.
 
@@ -182,8 +183,8 @@ Mimamsa sorts prescribed action into four kinds, plus the corrective:
 | Kind | Meaning | Chassis bucket | Examples |
 |---|---|---|---|
 | **Nitya** (always) | Obligatory, regular, no occasion needed. | A and B: always-on gates and ratchets | CI, lint, coverage ratchet, AGENTS.md size cap. |
-| **Naimittika** (on occasion) | Required when a specific event occurs. | C: on-demand | `/arch-review` after a component change, `/security-audit` before release, `/dev-coach` after a correction. |
-| **Kamya** (desire-driven) | Optional, done to reach a chosen aim. | Opt-in Copier questions | `ub-mode`, AI Engineer Coach, release automation. |
+| **Naimittika** (on occasion) | Required when a specific event occurs. | C: on-demand | `/state-machine-audit` on stateful workflow changes, `/adversarial-audit` before release, `/dev-coach` after a correction. |
+| **Kamya** (desire-driven) | Optional, done to reach a chosen aim. | Opt-in Copier questions | `include_ub_mode` recipes, AI Engineer Coach, release automation. |
 | **Nishiddha** (prohibited) | Not to be done. | Deny rules, forbidden patterns | `--no-verify`, force-push, `reset --hard`, hardcoded secrets. |
 | **Prayashchitta** (corrective) | What to do after a lapse. | Fix stage | Incident leads to a deterministic check. |
 
@@ -201,7 +202,7 @@ constraints on the loop, not outputs of it.
 |---|---|---|---|
 | **Satya** (truthfulness) | Say what is so, as it is known. (Taittiriya 1.11 *satyam vada*; Mundaka 3.1.6 *satyam eva jayate*) | No instruction states a falsehood; no result is reported as better than measured; unknown is stated as unknown. | Hook prints only what is true (#20 item 2); `continue-on-error` forbidden; claims carry their pramana. |
 | **Ahimsa** (non-harm) | Do not injure, including by omission. | Irreversible and outward-facing actions need a human. Private data does not become public by default. | One-way-door denies (ADR-011); memory link off by default (#20 item 3). |
-| **Asteya** (non-taking) | Do not take what was not given. | Adapted work keeps its licence and credit. | Skills adapted from upstream carry their LICENSE and an "Adaptations" note (as `ub-mode`, `security-audit`); extend the #21 gate to require it. |
+| **Asteya** (non-taking) | Do not take what was not given. | Adapted work keeps its licence and credit. | Vendored or adapted assets carry upstream provenance and SHA-256 digests (e.g. `.opengrep/rules/vendor/UPSTREAM.md` + `SHA256SUMS`); `_ci-skills` validates skill frontmatter and provenance. |
 | **Brahmacharya** (restraint) | Spend energy with care. | Context and attention are the scarce resource. Load only what the task needs. | Progressive disclosure; description length; AGENTS.md cap. |
 | **Aparigraha** (non-hoarding) | Do not accumulate beyond need. | A skill earns its place or goes. | Size gates (#21); prune stage. |
 
@@ -210,7 +211,7 @@ The niyamas (YS 2.32) are the observances:
 | Observance | Meaning | Rule | Enforced by |
 |---|---|---|---|
 | **Shaucha** (cleanliness) | Keep the working surface clean. | Lint, format, no dead files, valid frontmatter. | Pre-commit, `_ci-skills` (#21). |
-| **Santosha** (contentment) | Know when it is enough. | Every task and skill has a stop condition. No work for its own sake. | Completion criteria in skills; laziness protocol in `ub-mode`. |
+| **Santosha** (contentment) | Know when it is enough. | Every task and skill has a stop condition. No work for its own sake. | Explicit completion criteria and `<=100`-line lean budget enforced on every `SKILL.md` (`_ci-skills`). |
 | **Tapas** (discipline) | Keep the standard when it is inconvenient. | Gates are not skipped. A failing gate is fixed, not bypassed. | `--no-verify` denied; self-weakening opengrep rules. |
 | **Svadhyaya** (self-study) | Study one's own work. | The system reads its own record. | Observe stage; `dev-coach`. |
 | **Ishvara pranidhana** (offering up) | Hand the work over rather than own it. | The doer offers the result for review and does not self-approve. Read here as an analogy, not a theological claim. | Autonomy ceiling, below. |
@@ -233,7 +234,7 @@ tradition over custom, when they conflict. The same order applies here:
 
 > deterministic gate > ADR / principle > AGENTS.md > skill > memory or habit
 
-(Chassis already says `AGENTS.md` wins over `ub-mode`.) A skill that contradicts a gate loses.
+(Chassis enforces this directly: `just _ci-rule-enforcers` requires every `AGENTS.md` rule row to map to a real check or `[judgment]`.) A skill that contradicts a gate loses.
 
 From these, the **autonomy ceiling**:
 
@@ -289,17 +290,17 @@ The existing pieces already realise much of this: chassis buckets A-D are sectio
 is the nishiddha and ahimsa layer; ADR-004 is the exclusion of interceptors; `dev-coach` is
 *svadhyaya*; the agent-change gate is the Fix gate; `copier update` is a Spread path.
 
-## 12. What is missing, in order
+## 12. Implementation status and remaining Plane-2 scope
 
-1. This document, and an ADR recording sections 8-10 (the ceiling, the states, the protocol).
-2. Skill hygiene gate (#21), extended with the asteya check (upstream provenance) and metadata
-   fields (`owner`, `last_reviewed`, state).
-3. Friction log (#22).
-4. A run log, after a spike on whether a hook can see skill invocations.
-5. `dev-coach`: the prune step (needs 4) and the guna-rubric report.
-6. Ablation evals for one skill (needs real prompts to replay).
-7. In a runtime that scaffolds agent homes: the same checks for those homes, then a curator for
-   them, once that runtime's message round trip is verified.
+Items 1–6 shipped in `chassis` `v0.17`–`v0.27`:
+
+1. **Shipped (`ADR-013`):** Autonomy ceiling, lifecycle states, and adaptation protocol recorded.
+2. **Shipped (`just _ci-skills` + `scripts/check_mcp_and_skills.py`):** Skill frontmatter (`status`, `owner`, `last_reviewed`), `<=100`-line lean ceiling, hidden-Unicode / prompt-injection scanner, and vendored `UPSTREAM.md` + `SHA256SUMS` provenance checks.
+3. **Shipped (`scripts/workflow_guard.py`):** Metadata-only `.agents/memory/friction.jsonl` capture across Antigravity and Claude Code hooks.
+4. **Shipped (`scripts/workflow_guard.py`):** `.agents/memory/skill-runs.jsonl` invocation telemetry without logging prompt text or file contents.
+5. **Shipped (`/dev-coach` + `v0.26.0` prune pass):** `prune_signals` reporting and retirement of zero-lift prose skills (`ub-mode` prose skill, vendored `security-audit` pack, `arch-review`, `product-discovery`) in favor of lean `<=100`-line skills (`/adversarial-audit`, `/research`, `/state-machine-audit`, `/dev-coach`).
+6. **Shipped (`evals/dev/` + `just eval-gate`):** Golden ablation harness with clean-tree provenance envelopes.
+7. **Downstream Plane-2 scope:** In a runtime project that scaffolds unattended agent homes, apply the same provenance, hygiene, and human-gated promotion checks to those runtime homes once its message round-trip is active.
 
 ## 13. Limits of this framing
 

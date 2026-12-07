@@ -89,12 +89,12 @@ enable_release_automation:
 
 has_runtime_agent:
   type: bool
-  help: "Does this project ship a runtime agent (an LLM loop that calls tools for its users, not just a coding agent working on the repo)? Adds src/<pkg>/agent_contract/ (turn/token/reasoning/cost caps, operator-only agent definition, scrubbed subprocess env, MCP tool pinning, OTel GenAI attributes), evals/runtime/ (pass^k gate, trace-to-eval loop, red-team slot) and a contract doc. Off by default: a plain library carries none of it."
+  help: "Does this project ship a runtime agent (an LLM loop that calls tools for its users, not just a coding agent working on the repo)? Adds src/<pkg>/agent_contract/ (turn/token/reasoning/cost caps, consecutive-error circuit breakers, resumable checkpoint state, operator-only SHA-256 agent definition, scrubbed subprocess env, MCP tool pinning, ifc.py information-flow taint lattice, OTel GenAI + provenance attributes), evals/runtime/ (pass^k gate, trace-to-eval loop, Promptfoo owasp:agentic red-team config), and a contract doc. Off by default: a plain library carries none of it."
   default: false
 
 has_cli:
   type: bool
-  help: "Does this project ship a CLI driven by coding or operator agents? Stamps src/<pkg>/agent_cli/ (stdlib-only cliout, effect-annotated manifest, guard, playbooks, doctor, stdio MCP server, harness plugin export), scripts/gen_cli_ref.py, CI contract gate, and tests/test_agent_cli_contract.py. Off by default: plain libraries carry zero overhead."
+  help: "Does this project ship a CLI driven by coding or operator agents? Stamps src/<pkg>/agent_cli/ (stdlib-only cliout with deterministic exit codes 0..4 and NDJSON progress, effect-annotated manifest, guard, schemas, playbooks, doctor, stdio MCP server, harness plugin export), schemas/cli/, scripts/gen_cli_ref.py + scripts/gen_llms_txt.py, CI contract gate, and tests/test_agent_cli_{contract,hardening}.py. Off by default: plain libraries carry zero overhead."
   default: false
 
 has_adlc_dispatch:
