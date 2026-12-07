@@ -122,7 +122,10 @@ ci-docs:
 # matching ARCHITECTURE.md section, a box in Component Diagram, and arrows for grimp import edges.
 ci-arch:
     #!/usr/bin/env python3
-    import pathlib, re, sys
+    import os, pathlib, re, sys
+    vpy = pathlib.Path(".venv/bin/python")
+    if vpy.is_file() and pathlib.Path(sys.executable).resolve() != vpy.resolve():
+        os.execv(vpy, [str(vpy), *sys.argv])
 
     pkg_dir = pathlib.Path("src/{{ python_package_name }}")
     arch_doc = pathlib.Path("ARCHITECTURE.md")
@@ -668,7 +671,10 @@ _ci-gate-integrity:
 [private]
 _ci-cli-contract:
     #!/usr/bin/env python3
-    import importlib, importlib.metadata, pathlib, subprocess, sys, tomllib
+    import importlib, importlib.metadata, os, pathlib, subprocess, sys, tomllib
+    vpy = pathlib.Path(".venv/bin/python")
+    if vpy.is_file() and pathlib.Path(sys.executable).resolve() != vpy.resolve():
+        os.execv(vpy, [str(vpy), *sys.argv])
     pyproject = pathlib.Path("pyproject.toml")
     data = tomllib.loads(pyproject.read_text(encoding="utf-8")) if pyproject.is_file() else {}
     cfg = data.get("tool", {}).get("{{ python_package_name }}", {}).get("agent_cli", {})

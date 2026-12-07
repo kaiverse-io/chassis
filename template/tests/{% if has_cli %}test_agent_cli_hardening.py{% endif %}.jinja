@@ -86,13 +86,13 @@ def test_plugin_export_valid_harness_hooks_and_mcp_structured_content(
         protected_paths=["OUTCOMES.md"],
     )
 
-    ag_hooks = json.loads((out_dir / "antigravity" / "hooks" / "hooks.json").read_text())
+    ag_hooks = json.loads((out_dir / "antigravity" / "hooks.json").read_text())
     assert list(ag_hooks.keys()) == ["sample-guard"]
     ag_pre = ag_hooks["sample-guard"]["PreToolUse"][0]
     assert "run_command" in ag_pre["matcher"]
     assert "--harness antigravity" in ag_pre["hooks"][0]["command"]
 
-    cu_hooks = json.loads((out_dir / "cursor" / "hooks" / "hooks.json").read_text())
+    cu_hooks = json.loads((out_dir / "cursor" / "hooks.json").read_text())
     assert cu_hooks["version"] == 1
     assert "--harness cursor" in cu_hooks["hooks"]["beforeShellExecution"][0]["command"]
 
@@ -119,4 +119,33 @@ def test_plugin_export_valid_harness_hooks_and_mcp_structured_content(
         }
     )
     assert call_reply is not None
-    assert call_reply["result"]["structuredContent"] == {"id": "42", "ok": True}
+    assert "structuredContent" not in call_reply["result"]
+
+    (sdir / "status.schema.json").write_text(
+        json.dumps(
+            {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "required": ["id", "ok"],
+                "properties": {"id": {"type": "string"}, "ok": {"type": "boolean"}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    srv_with_out = mcp.build_mcp_server(
+        _parser(),
+        {"status": lambda a: {"id": a["id"], "ok": True}},
+        name="sample",
+        version="0.1.0",
+        schemas_dir=sdir,
+    )
+    call_structured = srv_with_out.handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "sample_status", "arguments": {"id": "42"}},
+        }
+    )
+    assert call_structured is not None
+    assert call_structured["result"]["structuredContent"] == {"id": "42", "ok": True}
