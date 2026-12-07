@@ -72,7 +72,7 @@ def run_doctor(
     for check in extra_checks:
         try:
             results.append(check())
-        except Exception as exc:  # noqa: BLE001  # doctor aggregates custom check failures
+        except Exception as exc:  # noqa: BLE001 -- doctor aggregates custom check failures
             check_name = getattr(check, "__name__", "extra_check")
             results.append(CheckResult(name=check_name, ok=False, detail=str(exc)))
 

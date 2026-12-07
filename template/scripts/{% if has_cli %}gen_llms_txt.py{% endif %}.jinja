@@ -4,18 +4,20 @@
 from __future__ import annotations
 
 import argparse
-import json
-import re
 import sys
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_TARGET = ROOT / "llms.txt"
+_SRC = str(ROOT / "src")
+if _SRC not in sys.path:
+    sys.path.insert(0, _SRC)
+
+from {{ python_package_name }}.agent_cli.playbooks import parse_markdown_frontmatter  # noqa: E402 -- src path added above
+
 DEFAULT_PROJECT = {{ project_name | tojson }}
 DEFAULT_DESCRIPTION = {{ description | tojson }}
-_KEY_RE = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*):(?:\s+(.*))?$")
 
 
 @dataclass(frozen=True)
@@ -23,46 +25,6 @@ class _IndexEntry:
     title: str
     rel_path: str
     summary: str
-
-
-def _unquote(raw: str) -> str:
-    val = raw.strip()
-    if len(val) >= 2 and val[0] == '"' and val[-1] == '"':
-        try:
-            return str(json.loads(val))
-        except ValueError:
-            return val[1:-1]
-    if len(val) >= 2 and val[0] == "'" and val[-1] == "'":
-        return val[1:-1].replace("''", "'")
-    return re.split(r"\s+#", val, maxsplit=1)[0].strip()
-
-
-def _parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
-    lines = text.splitlines()
-    if not lines or lines[0].strip() != "---":
-        return {}, text
-    end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
-    if end is None:
-        return {}, text
-    meta: dict[str, str] = {}
-    idx = 1
-    while idx < end:
-        match = _KEY_RE.match(lines[idx])
-        idx += 1
-        if not match:
-            continue
-        key, raw = match.group(1), (match.group(2) or "").strip()
-        if raw in (">", "|", ">-", "|-"):
-            block: list[str] = []
-            while idx < end and (not lines[idx].strip() or lines[idx].startswith(" ")):
-                if lines[idx].strip():
-                    block.append(lines[idx].strip())
-                idx += 1
-            meta[key] = " ".join(block)
-        elif raw:
-            meta[key] = _unquote(raw)
-    body = "\n".join(lines[end + 1 :]).strip()
-    return meta, body
 
 
 def _first_heading(body: str) -> str:
@@ -88,15 +50,17 @@ def _first_summary(body: str) -> str:
 
 def _entry_from_markdown(path: Path, *, root: Path, fallback_title: str) -> _IndexEntry | None:
     text = path.read_text(encoding="utf-8", errors="replace")
-    meta, body = _parse_frontmatter(text)
-    if meta.get("audience", "").strip().lower() == "developer":
+    meta, body = parse_markdown_frontmatter(text)
+    aud = (meta.get("audience") or meta.get("metadata.audience") or "").strip().lower()
+    if aud == "developer":
         return None
     raw_title = meta.get("title") or meta.get("name") or _first_heading(body) or fallback_title
-    title = raw_title.strip()
     raw_summary = meta.get("description") or meta.get("summary") or _first_summary(body)
-    summary = raw_summary.strip()
-    rel = path.relative_to(root).as_posix()
-    return _IndexEntry(title=title, rel_path=rel, summary=summary)
+    return _IndexEntry(
+        title=raw_title.strip(),
+        rel_path=path.relative_to(root).as_posix(),
+        summary=raw_summary.strip(),
+    )
 
 
 def _read_project_meta(root: Path) -> tuple[str, str]:

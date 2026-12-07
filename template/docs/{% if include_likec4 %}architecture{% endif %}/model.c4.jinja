@@ -10,7 +10,7 @@ model {
   user = actor 'User / Operator' 'Primary persona from OUTCOMES.md'
   externalDep = system 'External Service' 'Upstream dependency or API' { #external }
 
-  app = system '{{ project_name }}' '{{ description }}' {
+  app = system '{{ project_name | replace("\\", "\\\\") | replace("'", "\\'") }}' '{{ description | replace("\\", "\\\\") | replace("'", "\\'") }}' {
     service = container '{{ python_package_name }}' 'Application runtime' {
       core = component 'core' 'Domain logic and ports'
       adapters = component 'adapters' 'External SDK and storage integrations'
@@ -24,11 +24,11 @@ model {
 
 views {
   view index {
-    title '{{ project_name }} — System Context'
+    title '{{ project_name | replace("\\", "\\\\") | replace("'", "\\'") }} — System Context'
     include *
   }
   view components of app.service {
-    title '{{ project_name }} — Components'
+    title '{{ project_name | replace("\\", "\\\\") | replace("'", "\\'") }} — Components'
     include *
   }
 }

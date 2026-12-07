@@ -7,6 +7,7 @@ tmpdir="$1"
 for path in \
   ".tflint.hcl" \
   ".opengrep/rules/iac-safety.yaml" \
+  ".opengrep/rules/.yaml" \
   "infra/policy/base.rego" \
   "infra/policy/base_test.rego"; do
   test -e "$tmpdir/$path" && {

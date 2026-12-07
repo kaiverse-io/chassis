@@ -287,6 +287,15 @@ everywhere else too." See
 for why goose only gets environment-level enforcement and the full reasoning
 behind each harness's adapter shape.
 
+## Inverse Trust Pyramid & 12-Factor Agent Alignment
+
+Chassis orders agent guidance and verification by determinism (`Codebase > Static Analysis > Runtime & Formal Verification > Minimal Prose`):
+
+1. **Level 1 — Codebase & Types:** Self-documenting symbols, strict `mypy` (`warn_unreachable`, `truthy-bool`), and active day-0 `.importlinter` contracts (`acyclic_siblings`, `private_modules`, `layers`, `forbidden` vendor imports in `core/`, including `TYPE_CHECKING`).
+2. **Level 2 — Fast Static & Anti-Slop Gates (`just preflight`, `<1s`):** Ruff (`TID251`/`TID252`, `C901`, `ERA`, `T20`, `PT`, `SIM`), `scripts/check_anti_slop.py` (assertion-free/mock-tautology test detection, `<=8%` `src/` comment budget with 5 explicit keep-clauses, rationale-required `# noqa`/`# type: ignore`, unsolicited `.md` sprawl gate, AI filler phrase gate), `just _ci-rule-enforcers` (verifies every `AGENTS.md` `Rule-to-enforcer map` row resolves to a real check), and `.opengrep/rules/`.
+3. **Level 3 — Runtime, Mutation & Formal Verification (`just ci` / `ci-remote`):** Pytest + Hypothesis (`dev` and `ci` profiles in `tests/conftest.py`), diff-scoped AST mutation testing (`scripts/mutate_diff.py` exposing assertion theatre), `scripts/check_formal_models.py` (`sync_commit` drift check + deterministic `.fsm.json` to Mermaid `stateDiagram-v2` compiler), and runtime-agent `PolicyEngine` consecutive-error circuit breakers + `to_dict()`/`from_dict()` checkpoint state (12-Factor Agents F5/F6/F9/F12).
+4. **Level 4 — Minimal Prose (`AGENTS.md <=120` lines, lean skills `<=100` lines):** Only non-mechanizable human judgment calls live in prose; `/dev-coach` routes every new correction through deterministic checks first (`/correct` prove-fail + diff-ratchet protocol).
+
 ## The thin-chassis discipline
 
 Resist feature creep. The chassis should be the minimum that makes every project *start right*,

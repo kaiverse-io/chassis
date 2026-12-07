@@ -14,6 +14,7 @@ from typing import Any
 from .manifest import CommandSpec
 
 _KEY_RE = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*):(?:\s+(.*))?$")
+_SUBKEY_RE = re.compile(r"^  +([A-Za-z][A-Za-z0-9_-]*):(?:\s+(.*))?$")
 
 
 @dataclass(frozen=True)
@@ -27,7 +28,8 @@ class Playbook:
     body: str
 
 
-def _unquote(raw: str) -> str:
+def unquote_frontmatter_scalar(raw: str) -> str:
+    """Unquote a single-line YAML frontmatter scalar value."""
     val = raw.strip()
     if len(val) >= 2 and val[0] == '"' and val[-1] == '"':
         try:
@@ -40,7 +42,27 @@ def _unquote(raw: str) -> str:
     return re.split(r"\s+#", val, maxsplit=1)[0].strip()
 
 
-def _parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
+def _consume_indented_block(lines: list[str], idx: int, end: int) -> tuple[list[str], int]:
+    collected: list[str] = []
+    while idx < end and (not lines[idx].strip() or lines[idx].startswith(" ")):
+        if lines[idx].strip():
+            collected.append(lines[idx])
+        idx += 1
+    return collected, idx
+
+
+def _parse_metadata_subkeys(sublines: list[str], meta: dict[str, str]) -> None:
+    for line in sublines:
+        sub = _SUBKEY_RE.match(line)
+        if sub and sub.group(2):
+            skey, sval = sub.group(1), unquote_frontmatter_scalar(sub.group(2))
+            meta[f"metadata.{skey}"] = sval
+            if skey == "audience" and "audience" not in meta:
+                meta["audience"] = sval
+
+
+def parse_markdown_frontmatter(text: str) -> tuple[dict[str, str], str]:
+    """Parse YAML frontmatter (including nested `metadata.audience`) and body text."""
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
         return {}, text
@@ -56,21 +78,20 @@ def _parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
             continue
         key, raw = match.group(1), (match.group(2) or "").strip()
         if raw in (">", "|", ">-", "|-"):
-            block: list[str] = []
-            while idx < end and (not lines[idx].strip() or lines[idx].startswith(" ")):
-                if lines[idx].strip():
-                    block.append(lines[idx].strip())
-                idx += 1
-            meta[key] = " ".join(block)
-        elif raw:
-            meta[key] = _unquote(raw)
-    body = "\n".join(lines[end + 1 :]).strip()
-    return meta, body
+            block, idx = _consume_indented_block(lines, idx, end)
+            meta[key] = " ".join(ln.strip() for ln in block)
+        elif not raw or raw.startswith("#"):
+            sublines, idx = _consume_indented_block(lines, idx, end)
+            if key == "metadata":
+                _parse_metadata_subkeys(sublines, meta)
+        else:
+            meta[key] = unquote_frontmatter_scalar(raw)
+    return meta, "\n".join(lines[end + 1 :]).strip()
 
 
 def _parse_playbook(text: str, *, fallback_name: str, source: str) -> Playbook | None:
-    meta, body = _parse_frontmatter(text)
-    audience = meta.get("audience", "operator").strip().lower()
+    meta, body = parse_markdown_frontmatter(text)
+    audience = (meta.get("audience") or meta.get("metadata.audience") or "operator").strip().lower()
     if audience == "developer":
         return None
     name = meta.get("name") or fallback_name
@@ -107,6 +128,8 @@ def _scan_filesystem(paths: Sequence[Path]) -> list[Playbook]:
                 found.append(item)
             continue
         for cand in sorted(root.rglob("*.md")):
+            if cand.parent.name in ("references", "templates"):
+                continue
             fallback = cand.parent.name if cand.name == "SKILL.md" else cand.stem
             item = _parse_playbook(
                 cand.read_text(encoding="utf-8", errors="replace"),

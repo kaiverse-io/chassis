@@ -1,6 +1,6 @@
 ---
 name: accept-stamps-head-commit-only
-description: `just accept` stamps the committed HEAD (--vcs-ref=HEAD), so uncommitted template edits are silently not tested; and import-linter >= 2.16 rejects an empty contract slot
+description: "just accept stamps the committed HEAD (--vcs-ref=HEAD), so uncommitted template edits are silently not tested; and import-linter >= 2.16 rejects an empty contract slot"
 metadata:
   type: project
 ---

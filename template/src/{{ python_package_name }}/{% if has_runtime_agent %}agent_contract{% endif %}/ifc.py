@@ -103,14 +103,15 @@ class TaintMetadata:
     sources: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        if not isinstance(self.trust, TrustLabel):
-            raise ValueError(f"invalid trust label: {self.trust!r}")
-        if isinstance(self.confidentiality, bool) or not isinstance(
-            self.confidentiality, ConfidentialityLevel
-        ):
-            raise ValueError(f"invalid confidentiality level: {self.confidentiality!r}")
-        if not isinstance(self.sources, tuple) or any(
-            not isinstance(src, str) or not src.strip() for src in self.sources
+        trust_obj: object = self.trust
+        conf_obj: object = self.confidentiality
+        srcs_obj: object = self.sources
+        if not isinstance(trust_obj, TrustLabel):
+            raise ValueError(f"invalid trust label: {trust_obj!r}")
+        if isinstance(conf_obj, bool) or not isinstance(conf_obj, ConfidentialityLevel):
+            raise ValueError(f"invalid confidentiality level: {conf_obj!r}")
+        if not isinstance(srcs_obj, tuple) or any(
+            not isinstance(src, str) or not src.strip() for src in srcs_obj
         ):
             raise ValueError("sources must be a tuple of non-empty strings")
 
@@ -134,7 +135,8 @@ class TaintMetadata:
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> TaintMetadata:
         """Deserialize and strictly validate a taint dictionary (fail closed)."""
-        if not isinstance(raw, Mapping) or set(raw.keys()) != _STATE_KEYS:
+        raw_obj: object = raw
+        if not isinstance(raw_obj, Mapping) or set(raw_obj.keys()) != _STATE_KEYS:
             raise ValueError("taint state must contain exactly trust, confidentiality, sources")
         raw_trust = raw["trust"]
         raw_conf = raw["confidentiality"]
@@ -206,17 +208,14 @@ class PolicyClearance:
     def __post_init__(self) -> None:
         if not self.tool_name.strip() or not self.approved_by.strip() or not self.reason.strip():
             raise ValueError("tool_name, approved_by, and reason must be non-empty")
-        if not isinstance(self.allow_confidentiality_override, bool):
+        override_obj: object = self.allow_confidentiality_override
+        if not isinstance(override_obj, bool):
             raise ValueError("allow_confidentiality_override must be a bool")
-        if self.args_sha256 is not None and (
-            not isinstance(self.args_sha256, str) or not self.args_sha256.strip()
-        ):
+        sha_obj: object = self.args_sha256
+        if sha_obj is not None and (not isinstance(sha_obj, str) or not sha_obj.strip()):
             raise ValueError("args_sha256 must be a non-empty digest string when provided")
-        if (
-            isinstance(self.max_uses, bool)
-            or not isinstance(self.max_uses, int)
-            or self.max_uses < 1
-        ):
+        uses_obj: object = self.max_uses
+        if isinstance(uses_obj, bool) or not isinstance(uses_obj, int) or uses_obj < 1:
             raise ValueError("max_uses must be an integer >= 1")
 
     @property
@@ -272,10 +271,10 @@ def mint_clearance(
 
 
 def _validate_tool_params(
-    tool_name: str,
-    effect: ToolEffect,
-    max_confidentiality: ConfidentialityLevel,
-    allow_untrusted_local: bool,
+    tool_name: object,
+    effect: object,
+    max_confidentiality: object,
+    allow_untrusted_local: object,
 ) -> None:
     if not isinstance(tool_name, str) or not tool_name.strip():
         raise ValueError("tool_name must be a non-empty string")

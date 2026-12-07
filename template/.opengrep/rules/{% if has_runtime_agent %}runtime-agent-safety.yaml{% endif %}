@@ -1,0 +1,18 @@
+rules:
+  - id: runtime-agent-no-raw-os-environ-subprocess
+    languages: [python]
+    paths:
+      include:
+        - "src/**"
+      exclude:
+        - "**/agent_contract/sandbox.py"
+    pattern-either:
+      - pattern: subprocess.$F(..., env=os.environ, ...)
+      - pattern: subprocess.$F(..., env=os.environ.copy(), ...)
+    message: >
+      Passing raw `os.environ` into a subprocess leaks host API keys and cloud tokens.
+      Call `agent_contract.sandbox.run_sandboxed()` so only SAFE_ENV is inherited.
+    severity: ERROR
+    metadata:
+      category: security
+      technology: [python, agents]

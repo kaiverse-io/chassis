@@ -10,14 +10,14 @@ last_reviewed: 2026-12-06
 
 ## What this repo ships ([docs/explanation/design.md](docs/explanation/design.md))
 
-- **Guardrails & Ratchets (Buckets A/B):** `AGENTS.md` (<=120 lines), `CONSTITUTION.md`, `OUTCOMES.md` + `customers.md` ratchets & `feat:` PR product-gate, ruff/mypy/import-linter, opengrep rules, gitleaks, conventional commits, `CODEOWNERS`, Diátaxis docs, `just ci-arch` (`grimp`-checked), `.agents/hooks.json` + `.claude/settings.json` (`workflow_guard.py` + `surface_router.py`), `runtime-image.yaml`, and per-harness config.
+- **Guardrails & Ratchets (Buckets A/B):** `AGENTS.md` (<=120 lines, machine-verifiable `Rule-to-enforcer map`), `CONSTITUTION.md`, `OUTCOMES.md` + `customers.md` ratchets & `feat:` PR product-gate, ruff/mypy/import-linter (4 active day-0 contracts), `scripts/check_anti_slop.py` + `scripts/mutate_diff.py` + `scripts/check_formal_models.py`, opengrep rules, gitleaks, conventional commits, `CODEOWNERS`, Diátaxis docs, `just ci-arch` (`grimp`-checked), `.agents/hooks.json` + `.claude/settings.json` (`workflow_guard.py` + `surface_router.py`), `runtime-image.yaml`, and per-harness config.
 - **On-demand & Eval Slots (Buckets C/D):** Cockpit (`codeburn`, `abtop`, `graphify`, `ctx`), default lean skills (`/adversarial-audit`, `/dev-coach`, `/research`, `/state-machine-audit`), `just ci-remote`, `evals/dev/` ablation gate, `adlc-gate.yaml`, and Copier opt-ins (`copier.yml`).
 - **Structure:** `template/` (Copier Jinja2 source), `tests/checks/` (`just accept` acceptance suite), `docs/` (Diátaxis + ADRs), `evals/` (`governance-ab/` + cockpit evals), `scripts/` (`bootstrap-global-harness.sh`), and root `.devcontainer/` + `.claude/` + `.agents/`.
 
 ## Template symlinks vs standalone files
 
 Zero-project-content cockpit/config files at chassis root are symlinks into `template/` so bugfixes apply simultaneously to chassis and every future stamp:
-`.devcontainer/post-create.sh`, `.claude/settings.json`, `.claude/hooks/session-start-cockpit.sh`, `.claude/hooks/log-skill-run.sh`, `.agents/skills/dev-coach/{SKILL.md,scripts}`, and `docs/explanation/harness-and-cockpit.md`.
+`.devcontainer/post-create.sh`, `.claude/settings.json`, `.claude/hooks/session-start-cockpit.sh`, `.claude/hooks/log-skill-run.sh`, `.agents/hooks.json`, `.agents/skills/dev-coach/{SKILL.md,scripts}`, `scripts/{workflow_guard,surface_router,check_anti_slop}.py`, and `docs/explanation/harness-and-cockpit.md`.
 `.devcontainer/{devcontainer.json,docker-compose.yml}` stay separate concrete instantiations (`..:/workspaces/<project>:cached`), and `.agents/memory/MEMORY.md` holds chassis's own accumulated memory.
 
 ## Hard rules & workflow
@@ -32,5 +32,5 @@ Zero-project-content cockpit/config files at chassis root are symlinks into `tem
 
 - Detail: [docs/explanation/harness-and-cockpit.md](docs/explanation/harness-and-cockpit.md). Harness sandboxes require human trust; CI + git remain the floor.
 - `just metrics` / `just monitor` run inside devcontainers; the session-start hook reports whether `graphify` and `ctx` are present.
-- Run `/dev-coach` periodically (or after corrections) to promote `.agents/memory/papercuts.md` lessons into durable rules/gates.
+- Run `/dev-coach` periodically (or after corrections) to promote `.agents/memory/papercuts.md` lessons into deterministic checks first and `AGENTS.md` last.
 <!-- cockpit-section:end -->

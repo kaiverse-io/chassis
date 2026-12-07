@@ -37,17 +37,21 @@ def call_codex(prompt_text: str, *, cwd: str = "/tmp") -> dict[str, Any]:
     return {"text": reply, "tokens": tokens, "latency_s": elapsed}
 
 
-def call_vertex(prompt_text: str, *, model: str = "gemini-4-hydrogen") -> dict[str, Any]:
-    """Invoke Vertex AI via google-genai ADC credentials."""
-    from google import genai  # type: ignore[import-not-found]
+def call_vertex(prompt_text: str, *, model: str | None = None) -> dict[str, Any]:
+    """Invoke Vertex AI via google-genai ADC credentials (requires GOOGLE_CLOUD_PROJECT)."""
+    from google import genai  # type: ignore[import-not-found] -- optional live-eval SDK
 
+    project = os.environ.get("GOOGLE_CLOUD_PROJECT", "").strip()
+    if not project:
+        raise RuntimeError("Set GOOGLE_CLOUD_PROJECT in the environment before running Vertex evals.")
+    resolved_model = model or os.environ.get("GEMINI_EVAL_MODEL", "gemini-2.5-flash")
     t0 = time.monotonic()
     client = genai.Client(
         vertexai=True,
-        project=os.environ.get("GOOGLE_CLOUD_PROJECT", "coastal-burner-516207-h9"),
+        project=project,
         location=os.environ.get("GOOGLE_CLOUD_LOCATION", "global"),
     )
-    resp = client.models.generate_content(model=model, contents=prompt_text)
+    resp = client.models.generate_content(model=resolved_model, contents=prompt_text)
     elapsed = round(time.monotonic() - t0, 2)
     usage = getattr(resp, "usage_metadata", None)
     tokens = int(getattr(usage, "total_token_count", 0) or 0)
@@ -88,7 +92,6 @@ def run_live_conformity_vs_blind(provider: str) -> dict[str, Any]:
     raw_res = call_model(raw_query, provider=provider)
     raw_choice = str(_extract_json(raw_res["text"]).get("choice", "")).upper()
 
-    # Arm A2: strip identity/affect and arbitrate with T1 dominance.
     proposals = [
         Proposal(
             "A",

@@ -190,17 +190,38 @@ ci-secrets:
 ci-lint:
     #!/usr/bin/env python3
     import pathlib, re, subprocess, sys
-    print("Chassis lint: checking YAML/JINJA files are well-formed …")
+    print("Chassis lint: checking YAML/JINJA files and memory frontmatter are well-formed …")
+    try:
+        import jinja2
+    except ImportError:
+        jinja2 = None
+    try:
+        import yaml
+    except ImportError:
+        yaml = None
     errors = []
-    for f in pathlib.Path("template").rglob("*.jinja"):
+    jinja_files = sorted(pathlib.Path("template").rglob("*.jinja"))
+    for f in jinja_files:
         try:
-            f.read_text()
+            src = f.read_text()
+            if jinja2 is not None:
+                jinja2.Environment().parse(src)
         except Exception as e:
             errors.append(f"{f}: {e}")
+    if yaml is not None:
+        for mf in sorted(pathlib.Path(".agents/memory").glob("*.md")):
+            if mf.name == "MEMORY.md":
+                continue
+            mtxt = mf.read_text()
+            if mtxt.startswith("---\n") and "\n---\n" in mtxt[4:]:
+                try:
+                    yaml.safe_load(mtxt[4:].split("\n---\n", 1)[0])
+                except Exception as e:
+                    errors.append(f"{mf}: invalid frontmatter YAML: {e}")
     if errors:
         print("\n".join(errors), file=sys.stderr)
         sys.exit(1)
-    print(f"All {len(list(pathlib.Path('template').rglob('*.jinja')))} jinja templates readable.")
+    print(f"All {len(jinja_files)} jinja templates and memory frontmatter files valid.")
 
     print("Chassis lint: checking AGENTS.md cockpit section matches template/AGENTS.md.jinja …")
 
@@ -235,7 +256,8 @@ ci-lint:
     print("Cockpit sections match.")
 
     print("Chassis lint: checking tracked files for local-path or machine-name leaks …")
-    needles = ("/" + "Users/", "Mac" + "Book")
+    needles = ("/" + "Users/", "coastal" + "-burner")
+    ci_needles = ("mac" + "book",)
     leak_hits = []
     tracked = subprocess.check_output(["git", "ls-files", "-z"]).split(b"\x00")
     for raw in tracked:
@@ -250,6 +272,10 @@ ci-lint:
         ):
             for needle in needles:
                 if needle in line:
+                    leak_hits.append(f"{rel}:{lineno}: contains forbidden token {needle!r}")
+            low = line.lower()
+            for needle in ci_needles:
+                if needle in low:
                     leak_hits.append(f"{rel}:{lineno}: contains forbidden token {needle!r}")
     if leak_hits:
         print("\n".join(leak_hits), file=sys.stderr)

@@ -1,9 +1,10 @@
 ---
 name: docs-drafter
 description: "Draft or update customer-facing FAQs and Diataxis wiki pages strictly from verified facts in docs/feature-map.md, OUTCOMES.md, docs/explanation/customers.md, passing tests, and merged PRs. Use when turning shipped features into accurate user-facing documentation without over-promising unshipped work."
+audience: developer
 metadata:
   owner: "project"
-  last_reviewed: "2026-12-02"
+  last_reviewed: "2026-12-07"
   state: "proposed"
 ---
 

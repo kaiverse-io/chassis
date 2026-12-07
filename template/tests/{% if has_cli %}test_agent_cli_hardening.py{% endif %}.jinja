@@ -1,0 +1,122 @@
+"""Hardening tests for agent_cli multi-harness guard, bash redirects, plugin hooks, and MCP."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import pathlib
+
+from {{ python_package_name }}.agent_cli import cliout, guard, manifest, mcp, plugin
+
+
+def _parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="sample")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p_status = manifest.declare(
+        sub.add_parser("status", help="Inspect status"),
+        effect="read",
+        mcp=True,
+        schema={"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]},
+    )
+    p_status.add_argument("id")
+    manifest.declare(sub.add_parser("approve", help="Human sign-off"), effect="person")
+    return ap
+
+
+def test_guard_multi_harness_protocols_and_shell_mutation_blocking(tmp_path: pathlib.Path) -> None:
+    specs = manifest.collect_manifest(_parser())
+    cfg = guard.GuardConfig(
+        protected_paths=("OUTCOMES.md", "docs/explanation/customers.md"),
+        cli_names=("sample",),
+    )
+
+    ag_payload = json.dumps({"toolCall": {"args": {"CommandLine": "sample approve"}}})
+    rc_ag, reply_ag = guard.run_guard_cli(
+        ag_payload, manifest=specs, config=cfg, repo_root=tmp_path, harness="antigravity"
+    )
+    assert rc_ag == cliout.OK
+    assert reply_ag["decision"] == "deny"
+
+    ag_write = json.dumps({"toolCall": {"args": {"TargetFile": str(tmp_path / "OUTCOMES.md")}}})
+    rc_ag_w, reply_ag_w = guard.run_guard_cli(
+        ag_write, manifest=specs, config=cfg, repo_root=tmp_path, harness="antigravity"
+    )
+    assert rc_ag_w == cliout.OK and reply_ag_w["decision"] == "deny"
+
+    cl_payload = json.dumps({"tool_input": {"command": "sample approve"}})
+    rc_cl, reply_cl = guard.run_guard_cli(
+        cl_payload, manifest=specs, config=cfg, repo_root=tmp_path, harness="claude"
+    )
+    assert rc_cl == cliout.OK
+    assert reply_cl["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    rc_cx, reply_cx = guard.run_guard_cli(
+        cl_payload, manifest=specs, config=cfg, repo_root=tmp_path, harness="codex"
+    )
+    assert rc_cx == cliout.USAGE and reply_cx["decision"] == "deny"
+
+    for bash_bypass in (
+        "echo hacked > OUTCOMES.md",
+        "echo hacked >> docs/explanation/customers.md",
+        "tee OUTCOMES.md",
+        "cp /tmp/fake OUTCOMES.md",
+        "sed -i 's/draft/active/' OUTCOMES.md",
+        "python3 -c \"open('OUTCOMES.md', 'w').write('x')\"",
+    ):
+        allowed, reason = guard.evaluate_guard(
+            {"tool_input": {"command": bash_bypass}},
+            manifest=specs,
+            config=cfg,
+            repo_root=tmp_path,
+        )
+        assert allowed is False, f"expected DENY for {bash_bypass!r}, got ALLOW ({reason})"
+
+
+def test_plugin_export_valid_harness_hooks_and_mcp_structured_content(
+    tmp_path: pathlib.Path,
+) -> None:
+    out_dir = tmp_path / "plugins"
+    plugin.export_plugin(
+        out_dir,
+        target="all",
+        engine_name="sample",
+        version="0.1.0",
+        parser=_parser(),
+        playbooks=(),
+        protected_paths=["OUTCOMES.md"],
+    )
+
+    ag_hooks = json.loads((out_dir / "antigravity" / "hooks" / "hooks.json").read_text())
+    assert list(ag_hooks.keys()) == ["sample-guard"]
+    ag_pre = ag_hooks["sample-guard"]["PreToolUse"][0]
+    assert "run_command" in ag_pre["matcher"]
+    assert "--harness antigravity" in ag_pre["hooks"][0]["command"]
+
+    cu_hooks = json.loads((out_dir / "cursor" / "hooks" / "hooks.json").read_text())
+    assert cu_hooks["version"] == 1
+    assert "--harness cursor" in cu_hooks["hooks"]["beforeShellExecution"][0]["command"]
+
+    sdir = tmp_path / "schemas" / "cli"
+    sdir.mkdir(parents=True)
+    srv_no_out = mcp.build_mcp_server(
+        _parser(),
+        {"status": lambda a: {"id": a["id"], "ok": True}},
+        name="sample",
+        version="0.1.0",
+        schemas_dir=sdir,
+    )
+    list_no_out = srv_no_out.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    assert list_no_out is not None
+    tool_def = list_no_out["result"]["tools"][0]
+    assert "outputSchema" not in tool_def
+
+    call_reply = srv_no_out.handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "sample_status", "arguments": {"id": "42"}},
+        }
+    )
+    assert call_reply is not None
+    assert call_reply["result"]["structuredContent"] == {"id": "42", "ok": True}

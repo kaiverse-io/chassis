@@ -1,47 +1,46 @@
 # CODEOWNERS — https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
-# Each pattern is matched against the file path from the repo root.
 # Last matching pattern wins.
 
-# Default owner for everything
 *   @{{ codeowners_handle }}
 
-# ADRs require explicit sign-off
-docs/decisions/   @{{ codeowners_handle }}
-
-# The gates themselves. An agent that can edit the check can make any change pass it, so a
-# change here needs the owner's review, not just a green build (chassis#10).
-justfile                  @{{ codeowners_handle }}
-.github/workflows/        @{{ codeowners_handle }}
-.pre-commit-config.yaml   @{{ codeowners_handle }}
-.opengrep/                @{{ codeowners_handle }}
-.importlinter             @{{ codeowners_handle }}
-pyproject.toml            @{{ codeowners_handle }}
-.claude/settings.json     @{{ codeowners_handle }}
-.codex/                   @{{ codeowners_handle }}
-.mcp.json                 @{{ codeowners_handle }}
-AGENTS.md                 @{{ codeowners_handle }}
-CONSTITUTION.md           @{{ codeowners_handle }}
-# OUTCOMES.md + customers.md define who this serves and what `just verify` must prove;
-# weakening them unreviewed weakens the product/outcome gates.
+docs/decisions/                @{{ codeowners_handle }}
+justfile                       @{{ codeowners_handle }}
+.github/workflows/             @{{ codeowners_handle }}
+.devcontainer/                 @{{ codeowners_handle }}
+.pre-commit-config.yaml        @{{ codeowners_handle }}
+.opengrep/                     @{{ codeowners_handle }}
+.importlinter                  @{{ codeowners_handle }}
+pyproject.toml                 @{{ codeowners_handle }}
+.claude/settings.json          @{{ codeowners_handle }}
+.claude/hooks/                 @{{ codeowners_handle }}
+.codex/                        @{{ codeowners_handle }}
+.mcp.json                      @{{ codeowners_handle }}
+.agents/hooks.json             @{{ codeowners_handle }}
+.agents/skills/                @{{ codeowners_handle }}
+AGENTS.md                      @{{ codeowners_handle }}
+CONSTITUTION.md                @{{ codeowners_handle }}
 OUTCOMES.md                    @{{ codeowners_handle }}
 docs/explanation/customers.md  @{{ codeowners_handle }}
 scripts/check-no-push-main.sh  @{{ codeowners_handle }}
-# Skills are steering files too: an agent that can rewrite its own skills unreviewed can change
-# what it does. .agents/memory/ is deliberately not listed; agents write there routinely.
-.agents/skills/           @{{ codeowners_handle }}
-# Holdout boundary contracts & golden eval fixtures: agents cannot weaken or rewrite their own
-# grading harness unreviewed (chassis#74).
-tests/boundary/           @{{ codeowners_handle }}
-evals/dev/golden/         @{{ codeowners_handle }}
+scripts/workflow_guard.py      @{{ codeowners_handle }}
+scripts/surface_router.py      @{{ codeowners_handle }}
+scripts/check_anti_slop.py     @{{ codeowners_handle }}
+scripts/check_feature_map.py   @{{ codeowners_handle }}
+scripts/check_formal_models.py @{{ codeowners_handle }}
+scripts/mutate_diff.py         @{{ codeowners_handle }}
+scripts/ci-remote              @{{ codeowners_handle }}
+evals/metrics.py               @{{ codeowners_handle }}
+evals/dev/ablate_skill.py      @{{ codeowners_handle }}
+evals/dev/golden/              @{{ codeowners_handle }}
+tests/boundary/                @{{ codeowners_handle }}
+specs/                         @{{ codeowners_handle }}
+docs/models/                   @{{ codeowners_handle }}
 {%- if has_runtime_agent %}
-# Runtime-agent definition and its limits: operator-only. An agent that can edit these can lift
-# its own caps, rewrite its instructions or re-trust a poisoned tool.
-prompts/                  @{{ codeowners_handle }}
+prompts/                       @{{ codeowners_handle }}
 src/{{ python_package_name }}/agent_contract/  @{{ codeowners_handle }}
-evals/runtime/            @{{ codeowners_handle }}
+evals/runtime/                 @{{ codeowners_handle }}
 {%- endif %}
 {%- if has_cli %}
-# Agent-CLI contract, schemas, and doc generators: chassis-owned boundary; extend via slots.
 src/{{ python_package_name }}/agent_cli/       @{{ codeowners_handle }}
 scripts/gen_cli_ref.py                         @{{ codeowners_handle }}
 scripts/gen_llms_txt.py                        @{{ codeowners_handle }}

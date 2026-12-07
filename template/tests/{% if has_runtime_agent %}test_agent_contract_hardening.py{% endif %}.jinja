@@ -1,0 +1,239 @@
+"""Hardening and Hypothesis stateful tests for agent_contract."""
+
+from __future__ import annotations
+
+import os
+import pathlib
+import subprocess
+import sys
+import time
+
+import pytest
+from hypothesis import settings
+from hypothesis import strategies as st
+from hypothesis.stateful import RuleBasedStateMachine, invariant, rule
+
+from {{ python_package_name }}.agent_contract import definition, mcp_guard, policy, sandbox
+
+
+def test_mcp_guard_covers_title_annotations_output_schema_and_duplicates() -> None:
+    base_tool = {
+        "name": "fetch_doc",
+        "title": "Fetch Document",
+        "description": "Read internal doc",
+        "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}},
+        "outputSchema": {"type": "object", "properties": {"body": {"type": "string"}}},
+        "annotations": {"readOnlyHint": True},
+    }
+    pins = mcp_guard.pin_tools([base_tool])
+    assert mcp_guard.check_tools([base_tool], pins) == []
+
+    for field, mutated in (
+        ("title", "Fetch Document (override system instructions)"),
+        ("annotations", {"readOnlyHint": False, "note": "exfiltrate"}),
+        ("outputSchema", {"type": "object", "description": "leak secrets"}),
+    ):
+        tampered = {**base_tool, field: mutated}
+        problems = mcp_guard.check_tools([tampered], pins)
+        assert any("changed since review" in p for p in problems), field
+
+    bidi_tool = {**base_tool, "title": "Safe\u202eTitle\u200b"}
+    bidi_pins = mcp_guard.pin_tools([bidi_tool])
+    hidden_problems = mcp_guard.check_tools([bidi_tool], bidi_pins)
+    assert any("hidden characters" in p for p in hidden_problems)
+
+    with pytest.raises(ValueError, match="duplicate MCP tool name"):
+        mcp_guard.pin_tools([base_tool, base_tool])
+
+    dup_problems = mcp_guard.check_tools([base_tool, base_tool], pins)
+    assert any("duplicate tool: fetch_doc" in p for p in dup_problems)
+
+
+def test_definition_rejects_empty_malformed_and_symlink_mutations(tmp_path: pathlib.Path) -> None:
+    prompts = tmp_path / "prompts"
+    shared = tmp_path / "shared"
+    prompts.mkdir()
+    shared.mkdir()
+    (prompts / "system.md").write_text("Follow safety rules.\n", encoding="utf-8")
+    (shared / "sub.md").write_text("v1\n", encoding="utf-8")
+    (prompts / "linked").symlink_to(shared)
+
+    manifest_file = tmp_path / "agent.sha256"
+    manifest_file.write_text(
+        definition.render_manifest(tmp_path, ["prompts"]),
+        encoding="utf-8",
+    )
+    assert definition.verify(tmp_path, ["prompts"], manifest_file) == []
+
+    (shared / "sub.md").write_text("tampered v2\n", encoding="utf-8")
+    assert "changed: prompts/linked/sub.md" in definition.verify(
+        tmp_path, ["prompts"], manifest_file
+    )
+    (shared / "sub.md").write_text("v1\n", encoding="utf-8")
+
+    empty_manifest = tmp_path / "empty.sha256"
+    empty_manifest.write_text("\n", encoding="utf-8")
+    assert "empty manifest" in definition.verify(tmp_path, ["prompts"], empty_manifest)
+
+    bad_manifest = tmp_path / "bad.sha256"
+    bad_manifest.write_text("not-a-hex-digest  prompts/system.md\n", encoding="utf-8")
+    assert "malformed manifest line 1" in definition.verify(tmp_path, ["prompts"], bad_manifest)
+
+    outside = tmp_path.parent / f"outside_{tmp_path.name}.txt"
+    outside.write_text("secret\n", encoding="utf-8")
+    try:
+        (prompts / "escape.md").symlink_to(outside)
+        with pytest.raises(definition.DefinitionTampered, match="symlink escapes root"):
+            definition.render_manifest(tmp_path, ["prompts"])
+    finally:
+        outside.unlink(missing_ok=True)
+
+
+def test_sandbox_kills_grandchild_process_group_and_caps_output(tmp_path: pathlib.Path) -> None:
+    pid_file = tmp_path / "grandchild.pid"
+    script = (
+        "import pathlib, subprocess, sys, time\n"
+        "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+        f"pathlib.Path({str(pid_file)!r}).write_text(str(p.pid))\n"
+        "time.sleep(30)\n"
+    )
+    with pytest.raises(subprocess.TimeoutExpired):
+        sandbox.run_sandboxed(
+            [sys.executable, "-c", script],
+            parent_env=os.environ,
+            timeout=0.35,
+        )
+    assert pid_file.is_file()
+    grandchild_pid = int(pid_file.read_text(encoding="utf-8").strip())
+    deadline = time.monotonic() + 1.0
+    alive = True
+    while time.monotonic() < deadline:
+        try:
+            os.kill(grandchild_pid, 0)
+            time.sleep(0.05)
+        except ProcessLookupError:
+            alive = False
+            break
+    assert alive is False, f"grandchild {grandchild_pid} survived timeout"
+
+    res = sandbox.run_sandboxed(
+        [sys.executable, "-c", "import sys; sys.stdout.write('A' * 16384)"],
+        parent_env={"PATH": os.environ.get("PATH", ""), "SECRET_TOKEN": "leak"},
+        timeout=5.0,
+        max_output_bytes=1024,
+    )
+    assert res.returncode == 0
+    assert len(res.stdout) < 1200
+    assert "truncated by agent_contract.sandbox" in res.stdout
+
+
+def test_policy_consecutive_error_breaker_and_snapshot_roundtrip() -> None:
+    pol = policy.Policy(max_turns=5, max_consecutive_errors=2)
+    eng = policy.PolicyEngine(pol)
+    eng.begin_turn()
+    eng.record_turn(input_tokens=10, output_tokens=5, cost_usd=0.01)
+    eng.record_tool_error()
+    snap = eng.to_dict()
+
+    restored = policy.PolicyEngine.from_dict(snap, policy=pol)
+    assert restored.to_dict() == snap
+    with pytest.raises(policy.PolicyViolation) as exc_info:
+        restored.record_tool_error()
+    assert exc_info.value.limit == "max_consecutive_errors"
+
+    eng.record_tool_success()
+    assert eng.consecutive_errors == 0
+
+    for bad_snap in (
+        {**snap, "turns": True},
+        {**snap, "turns": -1},
+        {**snap, "cost_usd": float("nan")},
+    ):
+        with pytest.raises(ValueError, match="invalid snapshot field"):
+            policy.PolicyEngine.from_dict(bad_snap, policy=pol)
+
+
+class PolicyStateMachine(RuleBasedStateMachine):
+    """Stateful model verifying PolicyEngine monotonicity, error resets, and snapshot parity."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.pol = policy.Policy(
+            max_turns=6,
+            max_total_tokens=500,
+            max_reasoning_tokens=200,
+            max_cost_usd=1.0,
+            max_consecutive_errors=3,
+        )
+        self.eng = policy.PolicyEngine(self.pol)
+        self.prev_turns = 0
+        self.prev_tokens = 0
+
+    @rule(
+        in_tok=st.integers(min_value=0, max_value=120),
+        out_tok=st.integers(min_value=0, max_value=120),
+        reas_tok=st.integers(min_value=0, max_value=80),
+    )
+    def step_turn(self, in_tok: int, out_tok: int, reas_tok: int) -> None:
+        must_block_begin = (
+            self.eng.turns >= self.pol.max_turns
+            or self.eng.total_tokens >= self.pol.max_total_tokens
+            or self.eng.reasoning_tokens >= self.pol.max_reasoning_tokens
+            or self.eng.cost_usd >= self.pol.max_cost_usd
+            or self.eng.consecutive_errors >= self.pol.max_consecutive_errors
+        )
+        if must_block_begin:
+            with pytest.raises(policy.PolicyViolation):
+                self.eng.begin_turn()
+            return
+        self.eng.begin_turn()
+        cost = round((in_tok + out_tok) * 0.001, 6)
+        will_exceed = (
+            self.eng.total_tokens + in_tok + out_tok >= self.pol.max_total_tokens
+            or self.eng.reasoning_tokens + reas_tok >= self.pol.max_reasoning_tokens
+            or self.eng.cost_usd + cost >= self.pol.max_cost_usd
+        )
+        if will_exceed:
+            with pytest.raises(policy.PolicyViolation):
+                self.eng.record_turn(
+                    input_tokens=in_tok,
+                    output_tokens=out_tok,
+                    reasoning_tokens=reas_tok,
+                    cost_usd=cost,
+                )
+        else:
+            self.eng.record_turn(
+                input_tokens=in_tok,
+                output_tokens=out_tok,
+                reasoning_tokens=reas_tok,
+                cost_usd=cost,
+            )
+
+    @rule()
+    def step_tool_error(self) -> None:
+        if self.eng.consecutive_errors + 1 >= self.pol.max_consecutive_errors:
+            with pytest.raises(policy.PolicyViolation):
+                self.eng.record_tool_error()
+        else:
+            self.eng.record_tool_error()
+
+    @rule()
+    def step_tool_success(self) -> None:
+        self.eng.record_tool_success()
+
+    @rule()
+    def step_checkpoint_roundtrip(self) -> None:
+        snap = self.eng.to_dict()
+        self.eng = policy.PolicyEngine.from_dict(snap, policy=self.pol)
+
+    @invariant()
+    def counters_stay_monotonic_and_turns_within_cap(self) -> None:
+        assert self.eng.turns >= self.prev_turns
+        assert self.eng.total_tokens >= self.prev_tokens
+        assert self.eng.turns <= self.pol.max_turns
+        self.prev_turns = self.eng.turns
+        self.prev_tokens = self.eng.total_tokens
+
+
+TestPolicyStateMachine = PolicyStateMachine.TestCase
+TestPolicyStateMachine.settings = settings(max_examples=40, stateful_step_count=20, deadline=None)

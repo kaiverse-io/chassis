@@ -1,8 +1,8 @@
 ---
 kind: adr
 status: proposed
-owner: <team-or-person>
-last_reviewed: <!-- update when reviewing -->
+owner: "team"
+last_reviewed: "2026-12-07"
 ---
 
 # ADR-NNN — <short, imperative title of the decision>

@@ -35,7 +35,7 @@ def load_tool_output_schema(
     output_schemas: Mapping[str, Mapping[str, Any]] | None = None,
     tool_name: str = "",
 ) -> dict[str, Any] | None:
-    """Resolve an MCP tool's outputSchema from overrides, schemas/cli/, or CommandSpec."""
+    """Resolve an MCP tool's outputSchema from overrides, spec.output_schema, or schemas/cli/."""
     if output_schemas is not None:
         for key in (spec.path, tool_name, spec.path.replace(" ", "-"), spec.path.replace(" ", "_")):
             if key and key in output_schemas:
@@ -50,8 +50,6 @@ def load_tool_output_schema(
             resolved = resolve_schema_path(candidate, schemas_dir=target_dir)
             if resolved is not None:
                 return load_answer_schema(resolved, schemas_dir=target_dir)
-    if spec.schema is not None:
-        return dict(spec.schema)
     return None
 
 
@@ -168,22 +166,35 @@ class McpServer:
             return _tool_result(ident, f"no handler registered for: {tool_name}", is_error=True)
         try:
             output = entry.handler(dict(args))
-        except Exception as exc:  # noqa: BLE001  # MCP tool boundary returns JSON-RPC error text
+        except Exception as exc:  # noqa: BLE001 -- MCP tool boundary returns JSON-RPC error text
             return _tool_result(ident, str(exc), is_error=True)
         text = (
             output
             if isinstance(output, str)
             else json.dumps(output, indent=2, ensure_ascii=False, default=str)
         )
-        return _tool_result(ident, text, is_error=False)
+        structured = (
+            dict(output)
+            if (entry.output_schema is not None and isinstance(output, Mapping))
+            else None
+        )
+        return _tool_result(ident, text, is_error=False, structured_content=structured)
 
 
-def _tool_result(ident: Any, text: str, *, is_error: bool) -> dict[str, Any]:
-    return {
-        "jsonrpc": "2.0",
-        "id": ident,
-        "result": {"content": [{"type": "text", "text": text}], "isError": is_error},
+def _tool_result(
+    ident: Any,
+    text: str,
+    *,
+    is_error: bool,
+    structured_content: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    result: dict[str, Any] = {
+        "content": [{"type": "text", "text": text}],
+        "isError": is_error,
     }
+    if structured_content is not None:
+        result["structuredContent"] = structured_content
+    return {"jsonrpc": "2.0", "id": ident, "result": result}
 
 
 def build_mcp_server(

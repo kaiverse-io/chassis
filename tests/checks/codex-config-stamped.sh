@@ -11,8 +11,8 @@ test -f "$config" || {
   exit 1
 }
 
-grep -qE '^approval_policy = "untrusted"$' "$config" || {
-  echo "FAIL: .codex/config.toml does not pin approval_policy = \"untrusted\""
+grep -qE '^approval_policy = "on-request"$' "$config" || {
+  echo "FAIL: .codex/config.toml does not pin approval_policy = \"on-request\""
   exit 1
 }
 

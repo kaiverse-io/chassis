@@ -1,21 +1,58 @@
 ---
 kind: tutorial
-status: draft
-last_reviewed: <!-- update when reviewing -->
+status: active
+audience: operator
+last_reviewed: "2026-12-07"
 ---
 
 # Give Your Agent `{{ python_package_name | replace('_', '-') }}`
 
-<!-- Fill in concrete product examples once your CLI parser_factory is wired. -->
+Connect a coding or operator agent to `{{ python_package_name | replace('_', '-') }}` using its JSON envelopes, MCP server, and `PreToolUse` safety guard.
 
 ## Prerequisites
 
+- Install the package environment (`uv sync`) and wire `[tool.{{ python_package_name }}.agent_cli] parser_factory` in `pyproject.toml`.
+- Read [operator-rules.md](../operator-rules.md) for exit codes (`0` ok, `2` usage, `3` refused, `4` needs person) and side-effect tiers.
+
 ## 1. Verify the CLI contract (`doctor`)
+
+```bash
+uv run {{ python_package_name | replace('_', '-') }} doctor --json
+uv run {{ python_package_name | replace('_', '-') }} commands --json
+uv run {{ python_package_name | replace('_', '-') }} guide
+```
 
 ## 2. Generate `llms.txt` and CLI reference docs
 
+```bash
+uv run python scripts/gen_cli_ref.py
+uv run python scripts/gen_llms_txt.py
+just _ci-cli-contract
+```
+
 ## 3. Export harness plugins (`plugin export`)
+
+```bash
+uv run {{ python_package_name | replace('_', '-') }} plugin export --for all --out dist/plugins --json
+```
+
+Each target directory (`claude`, `cursor`, `codex`, `gemini`, `antigravity`) ships a SHA-256 `MANIFEST.json` verified by `doctor`.
 
 ## 4. Connect the stdio MCP server (`mcp`)
 
+Point your MCP client at the read/prepare stdio server (`person`, `spend`, and `local-heavy` commands are excluded by construction):
+
+```json
+{
+  "mcpServers": {
+    "{{ python_package_name | replace('_', '-') }}": {
+      "command": "uv",
+      "args": ["run", "{{ python_package_name | replace('_', '-') }}", "mcp"]
+    }
+  }
+}
+```
+
 ## 5. Wire the `PreToolUse` safety guard (`guard`)
+
+Configure your agent harness `PreToolUse` hook to invoke `guard --harness <claude|antigravity|codex|cursor>` so `effect=person` commands and edits or shell redirects targeting protected paths are denied deterministically before execution.

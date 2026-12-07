@@ -1,14 +1,18 @@
 [project]
 name = "{{ python_package_name }}"
 version = "0.1.0"
-description = "{{ description }}"
+description = {{ description | tojson }}
 readme = "README.md"
-license = { text = "{{ license }}" }
+{%- if license == "Proprietary" %}
+license = { text = "Proprietary" }
+{%- else %}
+license = "{{ license }}"
+{%- endif %}
 requires-python = ">={{ python_version }}"
 {% if author_email -%}
-authors = [{ name = "{{ author_name }}", email = "{{ author_email }}" }]
+authors = [{ name = {{ author_name | tojson }}, email = {{ author_email | tojson }} }]
 {% else -%}
-authors = [{ name = "{{ author_name }}" }]
+authors = [{ name = {{ author_name | tojson }} }]
 {% endif -%}
 dependencies = []
 
@@ -19,10 +23,11 @@ build-backend = "hatchling.build"
 [dependency-groups]
 dev = [
     "pytest>=8.3",
-    "pytest-cov>=5.0",
-    "mypy>=1.11",
-    "ruff>=0.6",
-    "import-linter>=2.1",
+    "pytest-cov>=6.0",
+    "hypothesis>=6.100",
+    "mypy>=1.14",
+    "ruff>=0.11",
+    "import-linter>=2.17",
 ]
 
 [tool.ruff]
@@ -30,16 +35,70 @@ target-version = "py{{ python_version | replace('.', '') }}"
 line-length = 100
 
 [tool.ruff.lint]
-select = ["E", "W", "F", "I", "S", "C901", "UP", "B", "N"]
-ignore = ["S101"]
+select = [
+    "E", "W", "F", "I", "S", "C901", "UP", "B", "N",
+    "RUF",
+    "PGH",
+    "BLE",
+    "TID",
+    "ERA",
+    "T20",
+    "PT",
+    "SIM",
+    "PIE",
+    "ASYNC",
+    "DTZ",
+    "TRY203",
+    "TRY400",
+    "TRY401",
+]
+ignore = ["S101", "PT011", "PT018"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "parents"
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"os.environ".msg = "Do not read raw os.environ in domain code; parse typed config at the entrypoint or use {{ python_package_name }}.adapters{% if has_runtime_agent %} / agent_contract.sandbox.scrubbed_env{% endif %}."
+"os.getenv".msg = "Do not call os.getenv in domain code; inject typed configuration from the boundary module instead."
+"subprocess.run".msg = "Do not call subprocess.run directly in product modules; route process execution through {% if has_runtime_agent %}{{ python_package_name }}.agent_contract.sandbox.run_sandboxed or {% endif %}{{ python_package_name }}.adapters."
+"subprocess.Popen".msg = "Do not call subprocess.Popen directly in product modules; isolate subprocess management in {{ python_package_name }}.adapters."
+"subprocess.call".msg = "Use {% if has_runtime_agent %}agent_contract.sandbox.run_sandboxed or {% endif %}{{ python_package_name }}.adapters instead of subprocess.call."
+"subprocess.check_output".msg = "Use {% if has_runtime_agent %}agent_contract.sandbox.run_sandboxed or {% endif %}{{ python_package_name }}.adapters instead of subprocess.check_output."
+"time.sleep".msg = "Do not hardcode time.sleep in src/; inject a clock/backoff primitive in {{ python_package_name }}.adapters."
+"asyncio.sleep".msg = "Do not hardcode asyncio.sleep in domain logic; use an event/condition or a backoff adapter in {{ python_package_name }}.adapters."
+"requests".msg = "Do not use synchronous `requests` directly in domain code; use `httpx` inside {{ python_package_name }}.adapters."
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S"]
+"tests/**" = ["S101", "S105", "S106", "S311", "S603", "S607", "T20", "TID251", "DTZ"]
+"scripts/**" = ["T20", "TID251"]
+"evals/**" = ["T20", "TID251"]
+".agents/**" = ["T20", "TID251"]
+"src/{{ python_package_name }}/adapters/**" = ["TID251"]
+"src/{{ python_package_name }}/config*" = ["TID251"]
+"src/{{ python_package_name }}/cli*" = ["TID251"]
+{%- if has_runtime_agent %}
+"src/{{ python_package_name }}/agent_contract/sandbox.py" = ["TID251"]
+{%- endif %}
+{%- if has_cli %}
+"src/{{ python_package_name }}/agent_cli/cliout.py" = ["T20"]
+{%- endif %}
 
 [tool.mypy]
 python_version = "{{ python_version }}"
 strict = true
+warn_unreachable = true
+warn_unused_ignores = true
 ignore_missing_imports = true
+enable_error_code = [
+    "ignore-without-code",
+    "redundant-expr",
+    "truthy-bool",
+    "truthy-iterable",
+    "possibly-undefined",
+    "unused-awaitable",
+    "mutable-override",
+    "exhaustive-match",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -55,11 +114,17 @@ branch = true
 # Initial value stamped from Copier answer coverage_fail_under; enforced by `just ci-test`
 # (never lower; keep the Copier answer in sync).
 fail_under = {{ coverage_fail_under }}
+
+[tool.{{ python_package_name }}.anti_slop]
+max_comment_ratio = 0.08
+min_lines_for_ratio = 30
+min_diff_mutation_score = 0.75
+extra_allowed_markdown_prefixes = []
 {%- if has_cli %}
 
 [tool.{{ python_package_name }}.agent_cli]
 parser_factory = ""
-protected_paths = ["OUTCOMES.md", "docs/explanation/customers.md"]
+protected_paths = ["OUTCOMES.md", "docs/explanation/customers.md", "CONSTITUTION.md"{% if has_runtime_agent %}, "prompts", "src/{{ python_package_name }}/agent_contract"{% endif %}]
 extra_person_patterns = []
 cli_names = ["{{ python_package_name | replace('_', '-') }}"]
 plugin_dirs = []
@@ -67,7 +132,4 @@ require_llms_txt = false
 
 [tool.hatch.build.targets.wheel.force-include]
 "docs/operator-rules.md" = "{{ python_package_name }}/playbooks/operator-rules.md"
-# Ship additional operator playbooks or skills in wheel data, e.g.:
-# "docs/how-to" = "{{ python_package_name }}/playbooks"
-# ".agents/skills/<skill>" = "{{ python_package_name }}/skills/<skill>"
 {%- endif %}
