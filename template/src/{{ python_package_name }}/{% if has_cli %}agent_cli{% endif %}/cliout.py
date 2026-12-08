@@ -122,11 +122,20 @@ class StreamEmitter:
         ok: bool = True,
         code: int | None = None,
     ) -> None:
-        """Emit a terminal `result` event."""
+        """Emit a single terminal `result` event with consistent `ok` and `exit` fields."""
+        if self._finished:
+            raise ContractError("StreamEmitter already emitted a terminal result event")
         payload = {str(k): v for k, v in data.items()} if data is not None else {}
-        payload.setdefault("ok", ok)
-        if code is not None:
-            payload.setdefault("exit", code)
+        resolved_code = code
+        if resolved_code is None and "exit" in payload:
+            raw_exit = payload["exit"]
+            if isinstance(raw_exit, int) and not isinstance(raw_exit, bool):
+                resolved_code = raw_exit
+        if resolved_code is not None:
+            payload["exit"] = resolved_code
+        payload["ok"] = bool(ok) and (resolved_code is None or resolved_code == OK)
+        if not payload["ok"] and "exit" not in payload:
+            payload["exit"] = FAILED
         self._finished = True
         emit_event("result", payload, engine=self.engine, stream=self._stream)
 
@@ -145,6 +154,25 @@ class StreamEmitter:
             if isinstance(exc, Exception):
                 code = _exception_code(exc)
                 self.result(failure(exc, code, engine=self.engine), ok=False, code=code)
+            elif isinstance(exc, SystemExit):
+                raw = exc.code
+                if raw is None or (isinstance(raw, int) and not isinstance(raw, bool) and raw == 0):
+                    self.result({"ok": True, "exit": OK}, ok=True, code=OK)
+                else:
+                    exit_code = (
+                        raw if (isinstance(raw, int) and not isinstance(raw, bool)) else FAILED
+                    )
+                    self.result(
+                        {"error": str(raw), "kind": "SystemExit"},
+                        ok=False,
+                        code=exit_code,
+                    )
+            elif isinstance(exc, KeyboardInterrupt):
+                self.result(
+                    {"error": str(exc) or "interrupted", "kind": "KeyboardInterrupt"},
+                    ok=False,
+                    code=130,
+                )
             elif exc is None:
                 self.result({"ok": True, "exit": OK}, ok=True, code=OK)
         return False

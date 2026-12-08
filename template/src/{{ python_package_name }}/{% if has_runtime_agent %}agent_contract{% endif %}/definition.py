@@ -1,8 +1,8 @@
 """Operator-only agent definition: prompts and policy the agent must not rewrite.
 
 The operator commits a manifest in ``sha256sum`` format (so ``sha256sum -c`` also verifies it).
-At startup the runtime calls ``require_intact``; any changed, missing, unlisted, malformed, or
-symlink-escaping entry refuses to start.
+At startup the runtime calls ``require_intact``; any changed, missing, unlisted, malformed, cyclic,
+broken, non-regular, or symlink-escaping entry refuses to start.
 """
 
 from __future__ import annotations
@@ -20,48 +20,91 @@ class DefinitionTampered(RuntimeError):  # noqa: N818 -- reads as a domain event
     """The agent definition on disk does not match the operator's manifest."""
 
 
-def _record_path(
-    candidate: Path, rel: str, resolved_root: Path, found: dict[str, str], problems: list[str]
-) -> None:
-    resolved = candidate.resolve()
+def _resolve_checked(
+    candidate: Path,
+    rel: str,
+    resolved_root: Path,
+    problems: list[str],
+) -> Path | None:
+    is_link = candidate.is_symlink()
+    try:
+        resolved = candidate.resolve(strict=True)
+    except (OSError, RuntimeError):
+        loose = candidate.resolve(strict=False)
+        if is_link and not loose.is_relative_to(resolved_root):
+            problems.append(f"symlink escapes root: {rel}")
+        elif is_link:
+            problems.append(f"broken symlink: {rel}")
+        elif not loose.is_relative_to(resolved_root):
+            problems.append(f"path escapes root: {rel}")
+        return None
     if not resolved.is_relative_to(resolved_root):
-        problems.append(f"symlink escapes root: {rel}")
-    elif resolved.is_file():
-        found[rel] = hashlib.sha256(resolved.read_bytes()).hexdigest()
+        label = "symlink escapes root" if is_link else "path escapes root"
+        problems.append(f"{label}: {rel}")
+        return None
+    return resolved
 
 
-def _walk_symlink_dir(
-    sub: Path, srel: str, resolved_root: Path, found: dict[str, str], problems: list[str]
+def _ancestor_realpaths(target: Path, resolved_root: Path) -> set[str]:
+    return {str(anc) for anc in (target, *target.parents) if anc.is_relative_to(resolved_root)}
+
+
+def _walk_tree(
+    cur_dir: Path,
+    rel_prefix: Path,
+    resolved_root: Path,
+    ancestors: set[str],
+    found: dict[str, str],
+    problems: list[str],
 ) -> None:
-    if not sub.resolve().is_relative_to(resolved_root):
-        problems.append(f"symlink escapes root: {srel}")
+    try:
+        entries = sorted(os.scandir(cur_dir), key=lambda e: e.name)
+    except OSError as exc:
+        problems.append(f"unreadable directory {rel_prefix.as_posix()}: {exc}")
         return
-    for s_dp, _, s_files in os.walk(sub, followlinks=True):
-        for sf in sorted(s_files):
-            sp = Path(s_dp) / sf
-            _record_path(
-                sp, (Path(srel) / sp.relative_to(sub)).as_posix(), resolved_root, found, problems
+    for entry in entries:
+        child = cur_dir / entry.name
+        rel_path = rel_prefix / entry.name
+        rel_str = rel_path.as_posix()
+        resolved = _resolve_checked(child, rel_str, resolved_root, problems)
+        if resolved is None:
+            continue
+        if resolved.is_dir():
+            real_key = str(resolved)
+            if real_key in ancestors:
+                problems.append(f"symlink cycle: {rel_str}")
+                continue
+            _walk_tree(
+                child,
+                rel_path,
+                resolved_root,
+                ancestors | {real_key},
+                found,
+                problems,
             )
+        elif resolved.is_file():
+            found[rel_str] = hashlib.sha256(resolved.read_bytes()).hexdigest()
+        else:
+            problems.append(f"non-regular file: {rel_str}")
 
 
-def _walk_dir(
-    target: Path, root: Path, resolved_root: Path, found: dict[str, str], problems: list[str]
-) -> None:
-    for dirpath, dirnames, filenames in os.walk(target, followlinks=False):
-        dp = Path(dirpath)
-        kept: list[str] = []
-        for dname in sorted(dirnames):
-            sub = dp / dname
-            if sub.is_symlink():
-                _walk_symlink_dir(
-                    sub, sub.relative_to(root).as_posix(), resolved_root, found, problems
-                )
-            else:
-                kept.append(dname)
-        dirnames[:] = kept
-        for fname in sorted(filenames):
-            fp = dp / fname
-            _record_path(fp, fp.relative_to(root).as_posix(), resolved_root, found, problems)
+def _relative_entry_path(root: Path, resolved_root: Path, entry: str) -> Path:
+    raw = Path(entry)
+    if raw.is_absolute():
+        try:
+            return raw.relative_to(root)
+        except ValueError:
+            try:
+                return raw.resolve(strict=False).relative_to(resolved_root)
+            except ValueError as exc:
+                raise DefinitionTampered(f"path escapes root: {entry}") from exc
+    lexical = root / raw
+    if not lexical.is_symlink() and not lexical.resolve(strict=False).is_relative_to(resolved_root):
+        raise DefinitionTampered(f"path escapes root: {entry}")
+    try:
+        return Path(os.path.normpath(raw.as_posix()))
+    except ValueError as exc:
+        raise DefinitionTampered(f"path escapes root: {entry}") from exc
 
 
 def _collect_files(root: Path, paths: Iterable[str]) -> tuple[dict[str, str], list[str]]:
@@ -69,15 +112,29 @@ def _collect_files(root: Path, paths: Iterable[str]) -> tuple[dict[str, str], li
     found: dict[str, str] = {}
     problems: list[str] = []
     for entry in paths:
-        target = root / entry
-        if target.is_symlink() and not target.resolve().is_relative_to(resolved_root):
-            problems.append(f"symlink escapes root: {entry}")
-        elif target.is_dir():
-            _walk_dir(target, root, resolved_root, found, problems)
-        elif target.exists() or target.is_symlink():
-            _record_path(
-                target, target.relative_to(root).as_posix(), resolved_root, found, problems
+        rel_path = _relative_entry_path(root, resolved_root, entry)
+        rel_str = rel_path.as_posix()
+        if rel_str.startswith("../") or rel_str == "..":
+            raise DefinitionTampered(f"path escapes root: {entry}")
+        target = root / rel_path
+        if not target.exists() and not target.is_symlink():
+            continue
+        resolved = _resolve_checked(target, rel_str, resolved_root, problems)
+        if resolved is None:
+            continue
+        if resolved.is_dir():
+            _walk_tree(
+                target,
+                rel_path,
+                resolved_root,
+                _ancestor_realpaths(resolved, resolved_root),
+                found,
+                problems,
             )
+        elif resolved.is_file():
+            found[rel_str] = hashlib.sha256(resolved.read_bytes()).hexdigest()
+        else:
+            problems.append(f"non-regular file: {rel_str}")
     return found, problems
 
 
@@ -118,6 +175,7 @@ def verify(root: Path, paths: Iterable[str], manifest: Path) -> list[str]:
 
 
 def require_intact(root: Path, paths: Iterable[str], manifest: Path) -> None:
+    """Raise ``DefinitionTampered`` if any manifest or filesystem integrity check fails."""
     problems = verify(root, paths, manifest)
     if problems:
         raise DefinitionTampered("; ".join(problems))

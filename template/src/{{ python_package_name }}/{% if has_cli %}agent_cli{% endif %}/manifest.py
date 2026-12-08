@@ -75,13 +75,16 @@ def _subparsers(
     found: dict[str, tuple[str, argparse.ArgumentParser]] = {}
     for action in parser._actions:
         if isinstance(action, argparse._SubParsersAction):
-            helps = {
-                choice.dest: (choice.help or "")
-                for choice in getattr(action, "_choices_actions", ())
-            }
-            for name, sub in action.choices.items():
-                if isinstance(sub, argparse.ArgumentParser):
-                    found[str(name)] = (helps.get(str(name), ""), sub)
+            choices_actions = getattr(action, "_choices_actions", ())
+            canonical = [str(choice.dest) for choice in choices_actions]
+            helps = {str(choice.dest): (choice.help or "") for choice in choices_actions}
+            ordered = [*canonical, *(str(k) for k in action.choices if str(k) not in helps)]
+            seen_ids: set[int] = set()
+            for name in ordered:
+                sub = action.choices.get(name)
+                if isinstance(sub, argparse.ArgumentParser) and id(sub) not in seen_ids:
+                    seen_ids.add(id(sub))
+                    found[name] = (helps.get(name, ""), sub)
     return found
 
 

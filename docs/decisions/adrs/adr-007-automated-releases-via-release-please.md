@@ -2,13 +2,18 @@
 kind: adr
 status: accepted
 owner: founder
-last_reviewed: 2026-08-09
+last_reviewed: 2026-12-07
 ---
 
 # ADR-007 — Automated releases via release-please
 
-- **Status:** Accepted (2026-08-09)
+- **Status:** Accepted (2026-08-09); amended 2026-12-07
 - **Deciders:** founder
+
+> **AMENDED 2026-12-07:** Stamped projects now also receive `renovate.json`
+> (`template/renovate.json.jinja`), so `template/.github/workflows/{% if enable_release_automation %}release-please.yaml{% endif %}`
+> (no `.jinja` suffix needed) SHA-pins `googleapis/release-please-action` just like chassis root
+> workflows (enforced by `just accept`).
 
 ## Context
 

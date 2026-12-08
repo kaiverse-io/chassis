@@ -63,18 +63,46 @@ def _handle_guide(
     )
 
 
+def _resolve_doctor_plugin_dirs(
+    args: argparse.Namespace,
+    *,
+    exported_plugin_dirs: Sequence[Path],
+    pyproject_path: Path,
+    package_name: str,
+    root: Path,
+) -> Sequence[Path]:
+    cli_dirs = getattr(args, "plugin_dirs", None)
+    if isinstance(cli_dirs, list) and cli_dirs:
+        return [Path(p) for p in cli_dirs]
+    if exported_plugin_dirs:
+        return exported_plugin_dirs
+    cfg = load_guard_config(pyproject_path, package_name=package_name)
+    return [p if (p := Path(d)).is_absolute() else (root / p) for d in cfg.plugin_dirs]
+
+
 def _handle_doctor(
     args: argparse.Namespace,
     *,
     root_parser: argparse.ArgumentParser,
+    pyproject_path: Path,
     engine_name: str,
     package_name: str,
+    version: str,
+    root: Path,
     exported_plugin_dirs: Sequence[Path],
 ) -> int:
+    plugin_dirs = _resolve_doctor_plugin_dirs(
+        args,
+        exported_plugin_dirs=exported_plugin_dirs,
+        pyproject_path=pyproject_path,
+        package_name=package_name,
+        root=root,
+    )
     ok, checks = run_doctor(
         package_name=package_name,
         parser=root_parser,
-        exported_plugin_dirs=exported_plugin_dirs,
+        exported_plugin_dirs=plugin_dirs,
+        expected_version=version,
     )
     code = cliout.OK if ok else cliout.FAILED
     lines = [f"[{'OK' if c.ok else 'FAIL'}] {c.name}: {c.detail}" for c in checks]
@@ -94,7 +122,7 @@ def _handle_guard(
     pyproject_path: Path,
     engine_name: str,
     package_name: str,
-    root: Path | None,
+    root: Path,
 ) -> int:
     harness = str(getattr(args, "harness", "cli") or "cli")
     code, payload = run_guard_cli(
@@ -106,9 +134,31 @@ def _handle_guard(
         harness=harness,
     )
     if harness in ("codex", "cursor") and code != cliout.OK:
-        cliout.diag(str(payload.get("reason") or "refused"))
+        cliout.diag(str(payload.get("reason") or payload.get("user_message") or "refused"))
     cliout.emit(payload)
     return code
+
+
+def _handle_mcp(
+    *,
+    root_parser: argparse.ArgumentParser,
+    handlers: Mapping[str, ToolHandler],
+    pyproject_path: Path,
+    engine_name: str,
+    package_name: str,
+    version: str,
+    root: Path,
+) -> int:
+    cfg = load_guard_config(pyproject_path, package_name=package_name)
+    server = build_mcp_server(
+        root_parser,
+        handlers,
+        name=engine_name,
+        version=version,
+        tool_descriptions=cfg.mcp_descriptions,
+        schemas_dir=root / "schemas" / "cli",
+    )
+    return serve_stdio(server)
 
 
 def _handle_plugin_export(
@@ -203,13 +253,24 @@ def register_standard_commands(
         subparsers.add_parser("doctor", help="Verify package version, manifest, and plugins"),
         effect="read",
     )
+    doc_p.add_argument(
+        "--plugin-dir",
+        dest="plugin_dirs",
+        action="append",
+        type=Path,
+        default=None,
+        help="Exported plugin directory to verify (repeatable; defaults to configured plugin_dirs)",
+    )
     _add_json_flag(doc_p)
     doc_p.set_defaults(
         _handler=lambda a: _handle_doctor(
             a,
             root_parser=root_parser,
+            pyproject_path=pyproject_path,
             engine_name=engine_name,
             package_name=package_name,
+            version=version,
+            root=root,
             exported_plugin_dirs=exported_plugin_dirs,
         )
     )
@@ -231,7 +292,7 @@ def register_standard_commands(
             pyproject_path=pyproject_path,
             engine_name=engine_name,
             package_name=package_name,
-            root=repo_root,
+            root=root,
         )
     )
 
@@ -240,14 +301,14 @@ def register_standard_commands(
         effect="read",
     )
     mcp_p.set_defaults(
-        _handler=lambda _a: serve_stdio(
-            build_mcp_server(
-                root_parser,
-                handlers,
-                name=engine_name,
-                version=version,
-                schemas_dir=root / "schemas" / "cli",
-            )
+        _handler=lambda _a: _handle_mcp(
+            root_parser=root_parser,
+            handlers=handlers,
+            pyproject_path=pyproject_path,
+            engine_name=engine_name,
+            package_name=package_name,
+            version=version,
+            root=root,
         )
     )
 

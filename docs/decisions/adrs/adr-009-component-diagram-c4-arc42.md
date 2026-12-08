@@ -2,13 +2,18 @@
 kind: adr
 status: accepted
 owner: founder
-last_reviewed: 2026-11-06
+last_reviewed: 2026-12-07
 ---
 
 # ADR-009 — A required Component Diagram, with views named after C4 and arc42
 
-- **Status:** Accepted (2026-11-06)
+- **Status:** Accepted (2026-11-06); amended 2026-12-07
 - **Deciders:** founder
+
+> **AMENDED 2026-12-07:** The prose `/arch-review` skill was retired in `v0.26.0` after `grimp`
+> cross-component import-edge arrow verification was promoted directly into `just ci-arch`
+> (`template/justfile.jinja`), turning static component-diagram dependency checking into a
+> deterministic CI gate.
 
 ## Context
 

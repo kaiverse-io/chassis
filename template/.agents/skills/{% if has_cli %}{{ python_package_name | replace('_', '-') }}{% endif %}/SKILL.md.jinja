@@ -2,6 +2,10 @@
 name: {{ python_package_name | replace('_', '-') }}
 description: "Route operator and agent tasks through the {{ python_package_name | replace('_', '-') }} CLI and MCP contract (guide, commands --json, mcp, and operator rules)."
 audience: operator
+metadata:
+  owner: "{{ python_package_name }}"
+  last_reviewed: "2026-12-07"
+  state: "established"
 ---
 
 # {{ project_name }} Operator Router

@@ -2,13 +2,20 @@
 kind: adr
 status: accepted
 owner: founder
-last_reviewed: 2026-08-09
+last_reviewed: 2026-12-07
 ---
 
 # ADR-006 — Governance adapters for Codex CLI and goose
 
-- **Status:** Accepted (2026-08-09)
+- **Status:** Accepted (2026-08-09); amended 2026-12-07
 - **Deciders:** founder
+
+> **AMENDED 2026-12-07:** Workspace Governance now ships **four** unconditional per-harness
+> adapters, adding **Antigravity** (`.agents/hooks.json` invoking `scripts/workflow_guard.py`,
+> `.claude/hooks/session-start-cockpit.sh --antigravity`, and
+> `.claude/hooks/log-skill-run.sh --antigravity`). Per-harness caveats now live in
+> [docs/explanation/harness-and-cockpit.md](../../explanation/harness-and-cockpit.md) rather than
+> inline in `AGENTS.md`.
 
 ## Context
 
@@ -62,8 +69,8 @@ above), each honestly documented for exactly what it does and doesn't guarantee:
   rules, and the docs say so plainly rather than implying parity with Claude Code's adapter.
 
 None of the three is a substitute for CI. Guardrails/Ratchet remain the only unconditional
-floor — see `docs/explanation/design.md`'s "Harness neutrality" section, which this ADR is
-linked from.
+floor — see `docs/explanation/design.md`'s "Harness neutrality: what's guaranteed vs. what's
+harness-specific" section, which this ADR is linked from.
 
 ## Consequences
 
@@ -75,5 +82,5 @@ zero stamp-time decision required and zero runtime cost for a harness that's nev
 require manual per-machine trust before they do anything; goose's is coarser than either. A
 future contributor could mistake "an adapter exists" for "the guarantee is uniform" if they
 don't read each one's own caveat. Mitigated by stating the caveats directly in
-`AGENTS.md`'s "Harness-specific configuration" section, in `docs/explanation/design.md`, and in
+`docs/explanation/harness-and-cockpit.md`'s "Harness-specific configuration" section, in `docs/explanation/design.md`, and in
 each config file's own comments — not just in this ADR, which fewer people will read day to day.

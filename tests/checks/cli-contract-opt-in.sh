@@ -24,6 +24,7 @@ for p in \
   scripts/gen_cli_ref.py \
   scripts/gen_llms_txt.py \
   tests/test_agent_cli_contract.py \
+  tests/test_agent_cli_hardening.py \
   schemas/cli \
   docs/operator-rules.md \
   docs/explanation/agent-friendly-cli.md \

@@ -1,14 +1,22 @@
 ---
 kind: adr
-status: proposed
+status: accepted
 owner: founder
-last_reviewed: 2026-11-25
+last_reviewed: 2026-12-07
 ---
 
 # ADR-013 — Skill lifecycle, and the autonomy ceiling on steering files
 
-- **Status:** Accepted (2026-11-30)
+- **Status:** Accepted (2026-11-30); amended 2026-12-07
 - **Deciders:** founder
+
+> **AMENDED 2026-12-07:** Applying this lifecycle's prune stage in `v0.26.0`–`v0.28.0` retired
+> `arch-review`, `ub-mode`, and `security-audit` in favor of four lean default skills
+> (`/adversarial-audit`, `/dev-coach`, `/research`, `/state-machine-audit`). Skill runs are logged
+> across both Claude Code (`UserPromptSubmit`) and Antigravity (`PreInvocation`) via
+> `.claude/hooks/log-skill-run.sh` into gitignored `.agents/memory/skill-runs.jsonl`; deterministic
+> coaching signals run via `.agents/skills/dev-coach/scripts/collect_signals.py`; and dev-skill
+> ablation fixtures live in `evals/dev/` (`evals/dev/ablate_skill.py` + `evals/dev/golden/`).
 
 ## Context
 

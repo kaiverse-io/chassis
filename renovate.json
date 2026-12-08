@@ -3,6 +3,24 @@
   "extends": ["config:recommended"],
   "labels": ["dependencies"],
   "minimumReleaseAge": "7 days",
+  "dockerfile": {
+    "managerFilePatterns": [
+      "/(^|/)(?:Dockerfile|Containerfile)(?:\\.[^/]+)?$/"
+    ]
+  },
+  "github-actions": {
+    "managerFilePatterns": [
+      "/^\\.github/workflows/[^/]+\\.ya?ml$/",
+      "/^template/\\.github/workflows/.+\\.ya?ml(?:\\.jinja)?$/"
+    ]
+  },
+  "pre-commit": {
+    "enabled": true,
+    "managerFilePatterns": [
+      "/^\\.pre-commit-config\\.yaml$/",
+      "/^template/\\.pre-commit-config\\.yaml\\.jinja$/"
+    ]
+  },
   "packageRules": [
     {
       "description": "SHA-pin GitHub Actions (OpenSSF Scorecard Pinned-Dependencies) and keep the digest current",
@@ -17,14 +35,17 @@
   ],
   "customManagers": [
     {
-      "description": "Version pins in shell scripts, marked by a `# renovate: datasource=... depName=...` comment on the line above the `SOMETHING_VERSION=\"x.y.z\"` assignment. Covers gitleaks/codeburn/abtop/graphify/ctx in template/.devcontainer/post-create.sh and just in .github/workflows/ci.yml.",
+      "description": "Version pins in shell scripts and GitHub Actions workflows marked by `# renovate: datasource=... depName=...` on the line above `SOMETHING_VERSION=\"x.y.z\"` or `SOMETHING_VERSION: \"x.y.z\"`.",
       "customType": "regex",
       "managerFilePatterns": [
+        "/^\\.devcontainer/post-create\\.sh$/",
         "/^template/\\.devcontainer/post-create\\.sh$/",
-        "/^\\.github/workflows/ci\\.yml$/"
+        "/^scripts/bootstrap-global-harness\\.sh$/",
+        "/^\\.github/workflows/[^/]+\\.ya?ml$/",
+        "/^template/\\.github/workflows/.+\\.ya?ml(?:\\.jinja)?$/"
       ],
       "matchStrings": [
-        "# renovate: datasource=(?<datasource>[a-z-]+?) depName=(?<depName>\\S+?)(?: extractVersion=(?<extractVersion>\\S+?))?\\s+\\w+_VERSION=\"(?<currentValue>[^\"]+)\""
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: extractVersion=(?<extractVersion>\\S+))?\\n\\s*\\w+_VERSION(?::\\s*|=)\"(?<currentValue>[^\"]+)\""
       ]
     }
   ]

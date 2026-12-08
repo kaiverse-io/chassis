@@ -1,13 +1,34 @@
 #!/usr/bin/env bash
 # Verifies codeowners_handle defaults to github_owner, overrides cleanly when set,
+# stamped CODEOWNERS protects check_mcp_and_skills.py and check_doc_truth.py,
 # root CODEOWNERS protects chassis governance files, and every job in root + template
-# workflows sets an explicit timeout-minutes.
+# workflows sets an explicit timeout-minutes (with workflow counts enforced fail-closed).
 set -euo pipefail
 
 repo_root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 tmpdir="${1:-}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+
+resolve_yaml_python() {
+  local cand
+  for cand in \
+    "${tmpdir}/.venv/bin/python" \
+    "$(dirname "$(realpath "$(command -v copier 2>/dev/null || echo /nonexistent)" 2>/dev/null || echo /nonexistent)")/python" \
+    "$(head -n1 "$(command -v copier 2>/dev/null || echo /nonexistent)" 2>/dev/null | sed 's/^#!//' | awk '{print $1}')" \
+    "python3"; do
+    if [ -n "$cand" ] && [ -x "$cand" ] && "$cand" -c "import yaml" 2>/dev/null; then
+      printf '%s\n' "$cand"
+      return 0
+    fi
+  done
+  if command -v uv >/dev/null 2>&1; then
+    printf '%s\n' "uv run --with pyyaml python3"
+    return 0
+  fi
+  echo "FAIL: no Python interpreter with PyYAML available" >&2
+  return 1
+}
 
 if [ -z "$tmpdir" ]; then
   tmpdir="$work/default"
@@ -18,7 +39,7 @@ if [ -z "$tmpdir" ]; then
     --data "license=Proprietary" --overwrite >/dev/null
 fi
 
-# 1. Default stamp falls back codeowners_handle -> github_owner.
+# 1. Default stamp falls back codeowners_handle -> github_owner and protects check_mcp_and_skills.py & check_doc_truth.py.
 grep -q 'codeowners_handle: kaiverse-io' "$tmpdir/.copier-answers.yml" || {
   echo "FAIL: .copier-answers.yml missing codeowners_handle: kaiverse-io"
   exit 1
@@ -27,8 +48,14 @@ grep -qE '^\*[[:space:]]+@kaiverse-io$' "$tmpdir/CODEOWNERS" || {
   echo "FAIL: default CODEOWNERS does not fall back to @kaiverse-io"
   exit 1
 }
+for gate_script in 'scripts/check_mcp_and_skills\.py' 'scripts/check_doc_truth\.py'; do
+  grep -qE "^${gate_script}[[:space:]]+@kaiverse-io$" "$tmpdir/CODEOWNERS" || {
+    echo "FAIL: default CODEOWNERS missing '${gate_script} @kaiverse-io'"
+    exit 1
+  }
+done
 
-# 2. Explicit codeowners_handle overrides github_owner in CODEOWNERS, and all 6 workflows have timeout-minutes.
+# 2. Explicit codeowners_handle overrides github_owner in CODEOWNERS, and all 6 opt-in workflows have timeout-minutes.
 override="$work/override"
 copier copy "$repo_root" "$override" --vcs-ref=HEAD --defaults --skip-tasks --quiet \
   --data "project_name=OverrideProject" --data "python_package_name=override_project" \
@@ -47,6 +74,12 @@ if grep -qE '[[:space:]]+@kaiverse-io$' "$override/CODEOWNERS"; then
   echo "FAIL: CODEOWNERS leaked bare org handle @kaiverse-io when codeowners_handle was overridden"
   exit 1
 fi
+for gate_script in 'scripts/check_mcp_and_skills\.py' 'scripts/check_doc_truth\.py'; do
+  grep -qE "^${gate_script}[[:space:]]+@kaiverse-io/founders$" "$override/CODEOWNERS" || {
+    echo "FAIL: overridden CODEOWNERS missing '${gate_script} @kaiverse-io/founders'"
+    exit 1
+  }
+done
 
 # 3. Root CODEOWNERS exists and protects required governance paths with @kaiverse-io/founders.
 root_co="$repo_root/CODEOWNERS"
@@ -54,45 +87,41 @@ test -f "$root_co" || {
   echo "FAIL: missing root $root_co"
   exit 1
 }
-for pattern in '\*' 'copier\.yml' 'template/' '\.github/workflows/' 'docs/decisions/' 'SECURITY\.md' 'justfile' 'AGENTS\.md' 'CONSTITUTION\.md' 'OUTCOMES\.md' 'docs/explanation/customers\.md' '\.agents/skills/'; do
+for pattern in '\*' 'copier\.yml' 'template/' '\.github/workflows/' 'docs/decisions/' 'SECURITY\.md' 'justfile' 'AGENTS\.md' 'docs/explanation/customers\.md' 'docs/explanation/meta-kpis\.md' '\.agents/skills/' '\.agents/hooks\.json' 'scripts/' 'tests/checks/'; do
   grep -qE "^${pattern}[[:space:]]+@kaiverse-io/founders$" "$root_co" || {
     echo "FAIL: root CODEOWNERS missing '${pattern} @kaiverse-io/founders'"
     exit 1
   }
 done
 
-# 4. Every job in root workflows and rendered template workflows has timeout-minutes.
-COPIER_PY="$(head -n1 "$(command -v copier)" | sed 's/^#!//')"
-if [ ! -x "$COPIER_PY" ]; then
-  COPIER_PY="python3"
-fi
+# 4. Every job in root workflows (>=2) and rendered template workflows (>=4 default, >=6 opt-in) has timeout-minutes (fail-closed PyYAML).
+yaml_py="$(resolve_yaml_python)"
+# shellcheck disable=SC2086
+$yaml_py - "$repo_root/.github/workflows:2" "$tmpdir/.github/workflows:4" "$override/.github/workflows:6" <<'PY'
+import pathlib
+import sys
 
-"$COPIER_PY" - "$repo_root/.github/workflows" "$tmpdir/.github/workflows" "$override/.github/workflows" <<'PY'
-import pathlib, re, sys
+import yaml
 
-try:
-    import yaml  # type: ignore[import-untyped]
-except ImportError:
-    yaml = None
-
-for wf_dir in sys.argv[1:]:
-    files = sorted(pathlib.Path(wf_dir).glob("*.y*ml"))
-    if not files:
-        print(f"FAIL: no workflows found in {wf_dir}", file=sys.stderr)
+for spec in sys.argv[1:]:
+    wf_dir_str, min_str = spec.rsplit(":", 1)
+    min_count = int(min_str)
+    wf_dir = pathlib.Path(wf_dir_str)
+    files = sorted(wf_dir.glob("*.y*ml"))
+    if len(files) < min_count:
+        print(
+            f"FAIL: expected >= {min_count} workflows in {wf_dir}, found {len(files)} ({[f.name for f in files]})",
+            file=sys.stderr,
+        )
         sys.exit(1)
     for wf in files:
-        text = wf.read_text(encoding="utf-8")
-        if yaml is not None:
-            data = yaml.safe_load(text)
-            assert isinstance(data, dict) and isinstance(data.get("jobs"), dict), f"{wf}: invalid workflow"
-            for job_id, job in data["jobs"].items():
-                t = job.get("timeout-minutes")
-                if not isinstance(t, int) or t <= 0:
-                    print(f"FAIL: {wf} job {job_id!r} missing valid timeout-minutes (got {t!r})", file=sys.stderr)
-                    sys.exit(1)
-        else:
-            if not re.search(r"^[ \t]+timeout-minutes:[ \t]*\d+[ \t]*$", text, re.MULTILINE):
-                print(f"FAIL: {wf} missing timeout-minutes", file=sys.stderr)
+        data = yaml.safe_load(wf.read_text(encoding="utf-8"))
+        assert isinstance(data, dict) and isinstance(data.get("jobs"), dict), f"{wf}: invalid workflow mapping"
+        for job_id, job in data["jobs"].items():
+            t = job.get("timeout-minutes")
+            if not isinstance(t, int) or t <= 0:
+                print(f"FAIL: {wf} job {job_id!r} missing valid timeout-minutes (got {t!r})", file=sys.stderr)
                 sys.exit(1)
-print("ok: codeowners_handle, root CODEOWNERS, and workflow timeout-minutes verified")
+
+print("ok: codeowners_handle, gate script CODEOWNERS, root CODEOWNERS, and workflow timeout-minutes verified")
 PY

@@ -30,7 +30,7 @@ chassis improvements without a human reconciling drift by hand.
 ## Rules
 
 - **The 2-minute ceiling is a guardrail, not a KPI.** If a feature pushes `just accept` over it,
-  the feature becomes opt-in (a Copier flag), as `include_iac` and `include_ub_mode` did.
+  the feature becomes opt-in (a Copier flag), as `include_iac`, `has_runtime_agent`, and `has_cli` did.
 - **Prune on evidence.** A gate that has caught nothing across two release cycles, or a skill
   with `lift <= 0`, is a removal candidate — see
   [skill lifecycle principles](skill-lifecycle-principles.md).

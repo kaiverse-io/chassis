@@ -6,7 +6,7 @@
 #   triggers scan-only on pull_request, lowercases GHCR owner, and attests pushed digest
 # - ci.yaml runs gitleaks with --redact
 # - product-gate.yaml rejects raw and comment-stripped blank PULL_REQUEST_TEMPLATE.md
-# - adlc-dispatch.yaml blocks HTTP 301/302 redirects via _NoRedirectHandler and signs X-Workforce-Timestamp
+# - adlc-dispatch.yaml blocks HTTP 301/302 redirects via _NoRedirectHandler and signs X-ADLC-* headers
 set -euo pipefail
 
 repo_root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
@@ -105,11 +105,12 @@ for label, text in [("default", rt_default), ("opt_in", rt_opt_in)]:
 assert "ghcr.io/kaiverse-io/sec_img_project-runtime" in rt_opt_in, "opt_in GHCR image repo not lowercased"
 assert "ghcr.io/Kaiverse-IO" not in rt_opt_in, "opt_in GHCR reference leaked uppercase github_owner"
 
-# 2. adlc-dispatch.yaml: _NoRedirectHandler in both Python blocks, no raw urlopen, dual HMAC + timestamp, verify_existing_fix.
+# 2. adlc-dispatch.yaml: _NoRedirectHandler in both Python blocks, no raw urlopen, generic ADLC HMAC + timestamp, verify_existing_fix.
 assert adlc_wf.count("class _NoRedirectHandler") == 2, "expected _NoRedirectHandler in both adlc-dispatch Python blocks"
 assert "urlopen(" not in adlc_wf, "adlc-dispatch.yaml still calls urllib.request.urlopen directly"
-assert "X-Workforce-Timestamp" in adlc_wf, "adlc-dispatch.yaml missing X-Workforce-Timestamp header"
-assert "X-Workforce-Signature-Timestamp-256" in adlc_wf, "adlc-dispatch.yaml missing X-Workforce-Signature-Timestamp-256"
+assert "X-ADLC-Signature-256" in adlc_wf, "adlc-dispatch.yaml missing X-ADLC-Signature-256 header"
+assert re.search(r"X-ADLC-Timestamp", adlc_wf, re.IGNORECASE), "adlc-dispatch.yaml missing X-ADLC-Timestamp header"
+assert re.search(r"X-ADLC-Signature-Timestamp-256", adlc_wf, re.IGNORECASE), "adlc-dispatch.yaml missing X-ADLC-Signature-Timestamp-256"
 assert '"dispatched_at":' in adlc_wf or 'payload["dispatched_at"]' in adlc_wf, "adlc-dispatch.yaml missing dispatched_at"
 assert "verify_existing_fix" in adlc_wf, "adlc-dispatch.yaml missing verify_existing_fix mode"
 
@@ -170,8 +171,8 @@ try:
             assert exc.code == code, f"expected HTTP {code}, got {exc.code}"
     assert not leaked_hits, f"redirect target was contacted and leaked headers: {leaked_hits}"
 
-    # Verify Block #2 wire compatibility: X-Workforce-Signature-256 signs raw_body (with dispatched_at),
-    # while X-Workforce-Signature-Timestamp-256 signs f"{ts}." + raw_body.
+    # Verify Block #2 wire compatibility: X-ADLC-Signature-256 signs raw_body (with dispatched_at),
+    # while X-ADLC-Signature-Timestamp-256 signs f"{ts}." + raw_body.
     rtemp = work_dir / "adlc_rtemp"
     rtemp.mkdir(parents=True, exist_ok=True)
     (rtemp / "adlc-payload.json").write_text(
@@ -185,8 +186,8 @@ try:
     d_env = dict(os.environ)
     d_env.update(
         {
-            "WORKFORCE_INGRESS_URL": f"http://127.0.0.1:{srv.server_port}/github-trigger/",
-            "WORKFORCE_WEBHOOK_SECRET": "wire-compat-secret",
+            "ADLC_INGRESS_URL": f"http://127.0.0.1:{srv.server_port}/github-trigger/",
+            "ADLC_WEBHOOK_SECRET": "wire-compat-secret",
             "OIDC_ID_TOKEN": "",
             "EVENT_NAME": "issues",
             "RUNNER_TEMP": str(rtemp),
@@ -198,16 +199,16 @@ try:
     assert isinstance(raw_sent, bytes)
     sent_hdrs = captured_dispatch["headers"]
     assert isinstance(sent_hdrs, dict)
-    ts_val = sent_hdrs["x-workforce-timestamp"]
+    ts_val = sent_hdrs["x-adlc-timestamp"]
     parsed_sent = json.loads(raw_sent.decode("utf-8"))
-    assert parsed_sent["dispatched_at"] == int(ts_val), "dispatched_at must equal X-Workforce-Timestamp"
+    assert parsed_sent["dispatched_at"] == int(ts_val), "dispatched_at must equal X-ADLC-Timestamp"
     exp_body_sig = "sha256=" + hmac.new(b"wire-compat-secret", raw_sent, hashlib.sha256).hexdigest()
     exp_ts_sig = (
         "sha256="
         + hmac.new(b"wire-compat-secret", f"{ts_val}.".encode("utf-8") + raw_sent, hashlib.sha256).hexdigest()
     )
-    assert sent_hdrs["x-workforce-signature-256"] == exp_body_sig, "X-Workforce-Signature-256 broke raw_body compat"
-    assert sent_hdrs["x-workforce-signature-timestamp-256"] == exp_ts_sig, "X-Workforce-Signature-Timestamp-256 mismatch"
+    assert sent_hdrs["x-adlc-signature-256"] == exp_body_sig, "X-ADLC-Signature-256 broke raw_body compat"
+    assert sent_hdrs["x-adlc-signature-timestamp-256"] == exp_ts_sig, "X-ADLC-Signature-Timestamp-256 mismatch"
 finally:
     srv.shutdown()
     srv.server_close()

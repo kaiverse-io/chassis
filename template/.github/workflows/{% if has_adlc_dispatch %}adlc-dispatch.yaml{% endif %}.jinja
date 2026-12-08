@@ -2,7 +2,7 @@ name: ADLC Dispatch
 
 # Opt-in Ready-gated dispatcher (chassis#54). Enforces actor authorization (OWNER/MEMBER),
 # Issue Spec Bar (Acceptance Criteria checklist, zero open blocked_by issues, zero open
-# linked PRs), and Project V2 Status == Ready before dispatching to workforce.
+# linked PRs), and Project V2 Status == Ready before dispatching to the ADLC ingress.
 
 on:
   issues:
@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   dispatch:
-    name: Ready-gate & dispatch to workforce
+    name: Ready-gate & dispatch to ADLC ingress
     runs-on: ubuntu-latest
     timeout-minutes: 10
     if: >-
@@ -55,10 +55,10 @@ jobs:
           ISSUE_NUMBER: ${% raw %}{{ github.event.issue.number || inputs.issue_number }}{% endraw %}
           ADLC_PROJECT_NUMBER: ${% raw %}{{ vars.ADLC_PROJECT_NUMBER }}{% endraw %}
           ADLC_REQUIRE_ISSUE_TYPE: ${% raw %}{{ vars.ADLC_REQUIRE_ISSUE_TYPE }}{% endraw %}
-          WORKFORCE_INGRESS_URL: ${% raw %}{{ vars.WORKFORCE_INGRESS_URL }}{% endraw %}
-          WORKFORCE_WIF_PROVIDER: ${% raw %}{{ vars.WORKFORCE_WIF_PROVIDER }}{% endraw %}
-          WORKFORCE_WIF_SERVICE_ACCOUNT: ${% raw %}{{ vars.WORKFORCE_WIF_SERVICE_ACCOUNT }}{% endraw %}
-          WORKFORCE_WEBHOOK_SECRET: ${% raw %}{{ secrets.WORKFORCE_WEBHOOK_SECRET }}{% endraw %}
+          ADLC_INGRESS_URL: ${% raw %}{{ vars.ADLC_INGRESS_URL }}{% endraw %}
+          ADLC_WIF_PROVIDER: ${% raw %}{{ vars.ADLC_WIF_PROVIDER }}{% endraw %}
+          ADLC_WIF_SERVICE_ACCOUNT: ${% raw %}{{ vars.ADLC_WIF_SERVICE_ACCOUNT }}{% endraw %}
+          ADLC_WEBHOOK_SECRET: ${% raw %}{{ secrets.ADLC_WEBHOOK_SECRET }}{% endraw %}
           GITHUB_RUN_ID: ${% raw %}{{ github.run_id }}{% endraw %}
           GITHUB_RUN_ATTEMPT: ${% raw %}{{ github.run_attempt }}{% endraw %}
           RUNNER_TEMP: ${% raw %}{{ runner.temp }}{% endraw %}
@@ -141,24 +141,24 @@ jobs:
 
 
           # 1. Fail closed if ingress URL, Project V2 number, or auth configuration is missing/invalid.
-          ingress_url = os.environ.get("WORKFORCE_INGRESS_URL", "").strip()
+          ingress_url = os.environ.get("ADLC_INGRESS_URL", "").strip()
           clean_base = ingress_url.rstrip("/")
           if clean_base.endswith("/github-trigger"):
               clean_base = clean_base[: -len("/github-trigger")].rstrip("/")
           if not clean_base.startswith("https://") or len(clean_base) <= len("https://"):
-              fail("vars.WORKFORCE_INGRESS_URL must be configured as an https:// URL")
+              fail("vars.ADLC_INGRESS_URL must be configured as an https:// URL")
 
           project_number = os.environ.get("ADLC_PROJECT_NUMBER", "").strip()
           if not project_number.isdigit() or int(project_number) <= 0:
               fail("vars.ADLC_PROJECT_NUMBER must be configured as a positive Project V2 number")
 
-          wif_provider = os.environ.get("WORKFORCE_WIF_PROVIDER", "").strip()
-          wif_sa = os.environ.get("WORKFORCE_WIF_SERVICE_ACCOUNT", "").strip()
-          webhook_secret = os.environ.get("WORKFORCE_WEBHOOK_SECRET", "").strip()
+          wif_provider = os.environ.get("ADLC_WIF_PROVIDER", "").strip()
+          wif_sa = os.environ.get("ADLC_WIF_SERVICE_ACCOUNT", "").strip()
+          webhook_secret = os.environ.get("ADLC_WEBHOOK_SECRET", "").strip()
           if wif_provider and not wif_sa:
-              fail("vars.WORKFORCE_WIF_PROVIDER is set without vars.WORKFORCE_WIF_SERVICE_ACCOUNT")
+              fail("vars.ADLC_WIF_PROVIDER is set without vars.ADLC_WIF_SERVICE_ACCOUNT")
           if not wif_provider and not webhook_secret:
-              fail("Neither vars.WORKFORCE_WIF_PROVIDER (OIDC/IAM) nor secrets.WORKFORCE_WEBHOOK_SECRET (HMAC-SHA256) is configured")
+              fail("Neither vars.ADLC_WIF_PROVIDER (OIDC/IAM) nor secrets.ADLC_WEBHOOK_SECRET (HMAC-SHA256) is configured")
 
           # 2. Validate trigger event and issue number.
           event_name = os.environ.get("EVENT_NAME", "").strip()
@@ -448,24 +448,24 @@ jobs:
 
       - name: Authenticate to Google Cloud (OIDC ID token)
         id: gcp_auth
-        if: ${% raw %}{{ vars.WORKFORCE_WIF_PROVIDER != '' }}{% endraw %}
+        if: ${% raw %}{{ vars.ADLC_WIF_PROVIDER != '' }}{% endraw %}
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         with:
-          workload_identity_provider: ${% raw %}{{ vars.WORKFORCE_WIF_PROVIDER }}{% endraw %}
-          service_account: ${% raw %}{{ vars.WORKFORCE_WIF_SERVICE_ACCOUNT }}{% endraw %}
+          workload_identity_provider: ${% raw %}{{ vars.ADLC_WIF_PROVIDER }}{% endraw %}
+          service_account: ${% raw %}{{ vars.ADLC_WIF_SERVICE_ACCOUNT }}{% endraw %}
           token_format: id_token
           # Align OIDC audience with normalized base service URL (trailing '/' and '/github-trigger' stripped).
-          id_token_audience: ${% raw %}{{ steps.ready_gate.outputs.ingress_base_url || vars.WORKFORCE_INGRESS_URL }}{% endraw %}
+          id_token_audience: ${% raw %}{{ steps.ready_gate.outputs.ingress_base_url || vars.ADLC_INGRESS_URL }}{% endraw %}
           id_token_include_email: true
           create_credentials_file: false
           export_environment_variables: false
 
-      - name: Dispatch to workforce ingress (/github-trigger)
+      - name: Dispatch to ADLC ingress (/github-trigger)
         env:
           EVENT_NAME: ${% raw %}{{ github.event_name }}{% endraw %}
-          WORKFORCE_INGRESS_URL: ${% raw %}{{ vars.WORKFORCE_INGRESS_URL }}{% endraw %}
+          ADLC_INGRESS_URL: ${% raw %}{{ vars.ADLC_INGRESS_URL }}{% endraw %}
           OIDC_ID_TOKEN: ${% raw %}{{ steps.gcp_auth.outputs.id_token }}{% endraw %}
-          WORKFORCE_WEBHOOK_SECRET: ${% raw %}{{ secrets.WORKFORCE_WEBHOOK_SECRET }}{% endraw %}
+          ADLC_WEBHOOK_SECRET: ${% raw %}{{ secrets.ADLC_WEBHOOK_SECRET }}{% endraw %}
           RUNNER_TEMP: ${% raw %}{{ runner.temp }}{% endraw %}
         run: |
           python3 - <<'PY'
@@ -496,18 +496,18 @@ jobs:
               sys.exit(1)
 
 
-          base_url = os.environ.get("WORKFORCE_INGRESS_URL", "").strip()
+          base_url = os.environ.get("ADLC_INGRESS_URL", "").strip()
           clean_base = base_url.rstrip("/")
           if clean_base.endswith("/github-trigger"):
               clean_base = clean_base[: -len("/github-trigger")].rstrip("/")
           if not clean_base.startswith("https://") or len(clean_base) <= len("https://"):
-              fail("vars.WORKFORCE_INGRESS_URL must be an https:// URL")
+              fail("vars.ADLC_INGRESS_URL must be an https:// URL")
           target_url = f"{clean_base}/github-trigger"
 
           id_token = os.environ.get("OIDC_ID_TOKEN", "").strip()
-          webhook_secret = os.environ.get("WORKFORCE_WEBHOOK_SECRET", "").strip()
+          webhook_secret = os.environ.get("ADLC_WEBHOOK_SECRET", "").strip()
           if not id_token and not webhook_secret:
-              fail("Fail-closed: neither OIDC ID token nor WORKFORCE_WEBHOOK_SECRET is available for dispatch")
+              fail("Fail-closed: neither OIDC ID token nor ADLC_WEBHOOK_SECRET is available for dispatch")
 
           payload_path = pathlib.Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "adlc-payload.json"
           if not payload_path.is_file():
@@ -525,7 +525,7 @@ jobs:
               "User-Agent": "chassis-adlc-dispatch/1.0",
               "X-GitHub-Event": os.environ.get("EVENT_NAME", "issues"),
               "X-GitHub-Delivery": event_id,
-              "X-Workforce-Timestamp": ts,
+              "X-ADLC-Timestamp": ts,
           }
           if id_token:
               headers["Authorization"] = f"Bearer {id_token}"
@@ -535,8 +535,8 @@ jobs:
               ts_digest = hmac.new(
                   secret_bytes, f"{ts}.".encode("utf-8") + body_bytes, hashlib.sha256
               ).hexdigest()
-              headers["X-Workforce-Signature-256"] = f"sha256={digest}"
-              headers["X-Workforce-Signature-Timestamp-256"] = f"sha256={ts_digest}"
+              headers["X-ADLC-Signature-256"] = f"sha256={digest}"
+              headers["X-ADLC-Signature-Timestamp-256"] = f"sha256={ts_digest}"
 
           req = urllib.request.Request(target_url, data=body_bytes, headers=headers, method="POST")
           opener = urllib.request.build_opener(_NoRedirectHandler)
@@ -547,7 +547,7 @@ jobs:
           except urllib.error.HTTPError as exc:
               err_body = exc.read().decode("utf-8", errors="replace") if exc.fp is not None else ""
               detail = err_body[:300] or str(exc.msg)
-              fail(f"Workforce ingress {target_url} rejected dispatch (HTTP {exc.code}): {detail}")
+              fail(f"ADLC ingress {target_url} rejected dispatch (HTTP {exc.code}): {detail}")
           except urllib.error.URLError as exc:
-              fail(f"Failed to reach workforce ingress {target_url}: {exc.reason}")
+              fail(f"Failed to reach ADLC ingress {target_url}: {exc.reason}")
           PY
