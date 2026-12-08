@@ -3,7 +3,7 @@ name: release-please
 # Replaces manually computing a version and tagging by hand. Merges to main accumulate
 # into a standing "chore(main): release X.Y.Z" PR; merging that PR bumps pyproject.toml's
 # version, updates CHANGELOG.md, and pushes the tag + GitHub Release automatically. See
-# AGENTS.md's "How to work here" and CONTRIBUTING.md's "Releasing a version" section.
+# CONTRIBUTING.md's "Releasing a version" section.
 
 on:
   push:

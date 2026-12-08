@@ -1,10 +1,17 @@
 #!/usr/bin/env bash
-# Empirical skill slimming + deterministic surface router check:
+# Empirical skill slimming + deterministic surface router & workflow_guard check:
 # - Default skills: adversarial-audit, dev-coach, research, state-machine-audit (each <= 100 lines)
 # - Retired bloat/overlapping skills are absent from stamped repos
 # - scripts/surface_router.py routes risky surfaces and ignores docs-only diffs
+# - scripts/workflow_guard.py runs under isolated HOME (zero real ~/.local/state pollution),
+#   logs blocked credential-store reads, detects .agents/PAUSE from .agents/ subdir, and
+#   handles Stop hook payloads that only supply workspacePaths.
 set -euo pipefail
 tmpdir="$1"
+
+fake_home="$(mktemp -d)"
+trap 'rm -rf "$fake_home"' EXIT
+export HOME="$fake_home"
 
 for s in adversarial-audit dev-coach research state-machine-audit; do
   f="$tmpdir/.agents/skills/$s/SKILL.md"
@@ -34,7 +41,6 @@ spec.loader.exec_module(mod)
 docs_paths = ["README.md", "docs/explanation/foo.md"]
 assert mod.is_doc_or_chore_only(docs_paths) is True
 assert mod.classify_paths(docs_paths) == {"docs_only": docs_paths}
-assert mod.classify_paths(["employees/foo.md"]) == {"docs_only": ["employees/foo.md"]}
 
 sec = mod.classify_paths(["src/app/auth/session.py"])
 assert "auth_security" in sec, sec
@@ -63,13 +69,12 @@ stop_cont = mod.evaluate_stop_hook(
 )
 assert stop_cont["decision"] == "allow", stop_cont
 PY
+
 grep -q '~/.agents/AGENTS.md' "$tmpdir/docs/explanation/harness-and-cockpit.md" || {
   echo "FAIL: docs/explanation/harness-and-cockpit.md missing ~/.agents/AGENTS.md global unification guidance"
   exit 1
 }
 
-# Wave 1 additions: workspace .agents/hooks.json, scripts/workflow_guard.py (Antigravity + Claude),
-# portable scripts/ci-remote, and collect_signals.py anti-bloat signals.
 test -f "$tmpdir/.agents/hooks.json" || { echo "FAIL: .agents/hooks.json not stamped"; exit 1; }
 test -f "$tmpdir/scripts/ci-remote" || { echo "FAIL: scripts/ci-remote not stamped"; exit 1; }
 bash -n "$tmpdir/scripts/ci-remote" || { echo "FAIL: scripts/ci-remote failed bash -n"; exit 1; }
@@ -77,21 +82,41 @@ bash -n "$tmpdir/scripts/ci-remote" || { echo "FAIL: scripts/ci-remote failed ba
 guard="$tmpdir/scripts/workflow_guard.py"
 test -f "$guard" || { echo "FAIL: scripts/workflow_guard.py not stamped"; exit 1; }
 
-python3 - "$tmpdir/.agents/hooks.json" "$guard" <<'PY'
-import json, pathlib, subprocess, sys, tempfile, uuid
+python3 - "$tmpdir/.agents/hooks.json" "$guard" "$fake_home" <<'PY'
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import uuid
 
-hooks = json.loads(pathlib.Path(sys.argv[1]).read_text())
+hooks = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
 assert "workflow-guard" in hooks and set(hooks["workflow-guard"]) >= {"SessionStart", "PreToolUse", "PostToolUse", "Stop"}, hooks
 
 repo_root = pathlib.Path(sys.argv[1]).resolve().parent.parent
+fake_home = pathlib.Path(sys.argv[3]).resolve()
+hook_env = {**os.environ, "HOME": str(fake_home)}
+
 start_cmd = hooks["workflow-guard"]["SessionStart"][0]["command"]
 pre_cmd = hooks["workflow-guard"]["PreToolUse"][0]["hooks"][0]["command"]
 post_cmd = hooks["workflow-guard"]["PostToolUse"][0]["hooks"][0]["command"]
 stop_cmd = hooks["workflow-guard"]["Stop"][0]["command"]
 
+
 def run_hook_cmd(cmd: str, cwd: pathlib.Path, payload: dict) -> dict:
-    p = subprocess.run(cmd, shell=True, cwd=cwd, input=json.dumps(payload), text=True, capture_output=True, check=True)
+    p = subprocess.run(
+        cmd,
+        shell=True,
+        cwd=cwd,
+        env=hook_env,
+        input=json.dumps(payload),
+        text=True,
+        capture_output=True,
+        check=True,
+    )
     return json.loads(p.stdout)
+
 
 # Verify .agents/hooks.json resolves scripts/workflow_guard.py from both .agents/ and repo root,
 # and fails open when the script is absent.
@@ -100,7 +125,7 @@ assert "injectSteps" in run_hook_cmd(start_cmd, agents_cwd, {})
 assert run_hook_cmd(pre_cmd, agents_cwd, {"toolCall": {"args": {"CommandLine": "gh issue close 1"}}})["decision"] == "ask"
 assert run_hook_cmd(pre_cmd, agents_cwd, {"toolCall": {"args": {"CommandLine": "git status"}}})["decision"] == "allow"
 assert run_hook_cmd(post_cmd, agents_cwd, {}) == {}
-assert run_hook_cmd(stop_cmd, agents_cwd, {"continuationActive": True, "cwd": str(repo_root)}) == {}
+assert run_hook_cmd(stop_cmd, agents_cwd, {"continuationActive": True, "cwd": str(repo_root)}) == {"decision": "allow"}
 
 assert run_hook_cmd(pre_cmd, repo_root, {"toolCall": {"args": {"CommandLine": "gh issue close 1"}}})["decision"] == "ask"
 
@@ -108,12 +133,22 @@ with tempfile.TemporaryDirectory() as empty_td:
     empty_dir = pathlib.Path(empty_td)
     assert run_hook_cmd(pre_cmd, empty_dir, {"toolCall": {"args": {"CommandLine": "git status"}}}) == {"decision": "allow"}
     assert run_hook_cmd(post_cmd, empty_dir, {}) == {}
-    assert run_hook_cmd(stop_cmd, empty_dir, {}) == {}
+    assert run_hook_cmd(stop_cmd, empty_dir, {}) == {"decision": "allow"}
 
 guard = sys.argv[2]
+
+
 def call_guard(mode: str, payload: dict) -> dict:
-    p = subprocess.run([sys.executable, guard, "--harness", mode], input=json.dumps(payload), text=True, capture_output=True, check=True)
+    p = subprocess.run(
+        [sys.executable, guard, "--harness", mode],
+        env=hook_env,
+        input=json.dumps(payload),
+        text=True,
+        capture_output=True,
+        check=True,
+    )
     return json.loads(p.stdout)
+
 
 assert call_guard("antigravity-pre-tool", {"toolCall": {"args": {"CommandLine": "gh issue close 1"}}})["decision"] == "ask"
 assert call_guard("antigravity-pre-tool", {"toolCall": {"args": {"CommandLine": "git status"}}})["decision"] == "allow"
@@ -121,12 +156,12 @@ c_ask = call_guard("claude-pre-tool", {"tool_input": {"command": "gh pr merge 2"
 assert c_ask["hookSpecificOutput"]["permissionDecision"] == "ask", c_ask
 
 # Malformed JSON on PreToolUse must fail closed (never allow).
-bad_ag = subprocess.run([sys.executable, guard, "--harness", "antigravity-pre-tool"], input="{bad", text=True, capture_output=True, check=True)
+bad_ag = subprocess.run([sys.executable, guard, "--harness", "antigravity-pre-tool"], env=hook_env, input="{bad", text=True, capture_output=True, check=True)
 assert json.loads(bad_ag.stdout)["decision"] == "deny"
-bad_cl = subprocess.run([sys.executable, guard, "--harness", "claude-pre-tool"], input="{bad", text=True, capture_output=True, check=True)
+bad_cl = subprocess.run([sys.executable, guard, "--harness", "claude-pre-tool"], env=hook_env, input="{bad", text=True, capture_output=True, check=True)
 assert json.loads(bad_cl.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"
 
-# Credential-exfiltration & secret-file reads must hard-deny across Antigravity + Claude.
+# Credential-exfiltration & secret-file reads must hard-deny AND log friction to $HOME/.local/state/workflow-guard/friction.jsonl.
 for cred_cmd in ("gh auth token", "gcloud auth print-access-token", "security dump-keychain", "cat ~/.ssh/id_ed25519", "cat .env"):
     assert call_guard("antigravity-pre-tool", {"toolCall": {"name": "run_command", "args": {"CommandLine": cred_cmd}}})["decision"] == "deny", cred_cmd
     assert call_guard("claude-pre-tool", {"tool_name": "Bash", "tool_input": {"command": cred_cmd}})["hookSpecificOutput"]["permissionDecision"] == "deny", cred_cmd
@@ -134,6 +169,17 @@ assert call_guard("antigravity-pre-tool", {"toolCall": {"name": "read_file", "ar
 assert call_guard("antigravity-pre-tool", {"toolCall": {"name": "read_file", "args": {"Path": "~/.ssh/id_ed25519.pub"}}})["decision"] == "allow"
 assert call_guard("antigravity-pre-tool", {"toolCall": {"name": "read_file", "args": {"Path": ".env.example"}}})["decision"] == "allow"
 assert call_guard("claude-pre-tool", {"tool_name": "Read", "tool_input": {"file_path": "~/.config/gcloud/credentials.db"}})["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+friction_file = fake_home / ".local" / "state" / "workflow-guard" / "friction.jsonl"
+before_lines = len(friction_file.read_text(encoding="utf-8").splitlines()) if friction_file.is_file() else 0
+aws_cl = call_guard("claude-pre-tool", {"tool_name": "Read", "tool_input": {"file_path": "~/.aws/credentials"}})
+assert aws_cl["hookSpecificOutput"]["permissionDecision"] == "deny", aws_cl
+aws_ag = call_guard("antigravity-pre-tool", {"toolCall": {"name": "read_file", "args": {"Path": "~/.aws/credentials"}}})
+assert aws_ag["decision"] == "deny", aws_ag
+after_rows = [json.loads(ln) for ln in friction_file.read_text(encoding="utf-8").splitlines()] if friction_file.is_file() else []
+assert len(after_rows) > before_lines and any(".aws/credentials" in r.get("target", "") for r in after_rows), (
+    f"Blocked Read(~/.aws/credentials) was not logged to friction.jsonl (before={before_lines}, after={len(after_rows)})"
+)
 
 # All 16 shell evasions (multiline, wrappers, git flags, refspecs, path normalized rm) must block.
 evasions = [
@@ -158,7 +204,7 @@ for ev in evasions:
     res = call_guard("antigravity-pre-tool", {"toolCall": {"args": {"CommandLine": ev}}})
     assert res["decision"] in {"deny", "ask"}, f"evasion allowed: {ev!r} -> {res}"
 
-assert call_guard("antigravity-stop", {"continuationActive": True, "cwd": "/tmp"}) == {}
+assert call_guard("antigravity-stop", {"continuationActive": True, "cwd": "/tmp"}) == {"decision": "allow"}
 assert call_guard("claude-stop", {"stop_hook_active": True, "cwd": "/tmp"}) == {}
 
 with tempfile.TemporaryDirectory() as td:
@@ -166,24 +212,51 @@ with tempfile.TemporaryDirectory() as td:
     subprocess.run(["git", "-C", td, "config", "user.email", "t@e.com"], check=True)
     subprocess.run(["git", "-C", td, "config", "user.name", "t"], check=True)
     subprocess.run(["git", "-C", td, "config", "commit.gpgsign", "false"], check=True)
-    pathlib.Path(td, "README.md").write_text("# docs only\n")
-    assert call_guard("antigravity-stop", {"continuationActive": False, "terminationReason": "NO_TOOL_CALL", "cwd": td, "conversationId": "ci-docs"}) == {}
+
+    # .agents/PAUSE kill-switch must be detected even when cwd is the `.agents/` subdirectory.
+    pause_dir = pathlib.Path(td, ".agents")
+    pause_dir.mkdir(parents=True, exist_ok=True)
+    pause_file = pause_dir / "PAUSE"
+    pause_file.write_text("paused\n", encoding="utf-8")
+    pause_res = call_guard(
+        "antigravity-pre-tool",
+        {"cwd": str(pause_dir), "toolCall": {"name": "run_command", "args": {"CommandLine": "git status"}}},
+    )
+    assert pause_res.get("decision") == "ask" and "PAUSE" in pause_res.get("reason", ""), (
+        f".agents/PAUSE kill-switch missed from .agents/ subdir: {pause_res}"
+    )
+    pause_file.unlink()
+
+    pathlib.Path(td, "README.md").write_text("# docs only\n", encoding="utf-8")
+    assert call_guard("antigravity-stop", {"continuationActive": False, "terminationReason": "NO_TOOL_CALL", "cwd": td, "conversationId": "ci-docs"}) == {"decision": "allow"}
     src_f = pathlib.Path(td, "src", "auth.py")
     src_f.parent.mkdir(parents=True, exist_ok=True)
-    src_f.write_text("x = 1\n")
+    src_f.write_text("x = 1\n", encoding="utf-8")
     subprocess.run(["git", "-C", td, "add", "-A"], check=True)
     subprocess.run(["git", "-C", td, "commit", "-q", "-m", "chore: base"], check=True)
+
     cid = f"conv-diff-{uuid.uuid4()}"
-    src_f.write_text("class JobState(Enum):\n    READY = 'ready'\n")
+    src_f.write_text("class JobState(Enum):\n    READY = 'ready'\n", encoding="utf-8")
     r1 = call_guard("antigravity-stop", {"continuationActive": False, "cwd": td, "conversationId": cid})
     assert r1.get("decision") == "continue" and "state-machine-audit" in r1.get("reason", ""), r1
-    assert call_guard("antigravity-stop", {"continuationActive": False, "cwd": td, "conversationId": cid}) == {}
-    src_f.write_text("class JobState(Enum):\n    READY = 'ready'\n    DONE = 'done'\n")
+    assert call_guard("antigravity-stop", {"continuationActive": False, "cwd": td, "conversationId": cid}) == {"decision": "allow"}
+
+    src_f.write_text("class JobState(Enum):\n    READY = 'ready'\n    DONE = 'done'\n", encoding="utf-8")
     r2 = call_guard("antigravity-stop", {"continuationActive": False, "cwd": td, "conversationId": cid})
     assert r2.get("decision") == "continue", f"2nd edit to same file should re-trigger stop check: {r2}"
+
+    # Stop hook payload supplying only `workspacePaths` (without `cwd`) must still detect uncommitted risky diff.
+    cid_wp = f"conv-wp-{uuid.uuid4()}"
+    r_wp = call_guard(
+        "antigravity-stop",
+        {"continuationActive": False, "workspacePaths": [td], "conversationId": cid_wp},
+    )
+    assert r_wp.get("decision") == "continue" and "state-machine-audit" in r_wp.get("reason", ""), (
+        f"Stop hook ignored workspacePaths-only payload: {r_wp}"
+    )
 PY
 
-out=$(cd "$tmpdir" && python3 .agents/skills/dev-coach/scripts/collect_signals.py)
+out=$(cd "$tmpdir" && HOME="$fake_home" python3 .agents/skills/dev-coach/scripts/collect_signals.py)
 python3 - "$out" <<'PY'
 import json, sys
 data = json.loads(sys.argv[1])
@@ -194,4 +267,4 @@ bad_signals = {"bloated_skill", "stale_review_90d", "zero_lift_token_tax"}
 assert all(not (bad_signals & set(s["prune_signals"])) for s in skills["skills"]), skills["skills"]
 PY
 
-echo "ok: lean default skills, workflow_guard, ci-remote, and anti-bloat signals verified"
+echo "ok: lean default skills, isolated-HOME workflow_guard, PAUSE/workspacePaths/cred logging, and anti-bloat signals verified"

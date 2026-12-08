@@ -1,8 +1,9 @@
 """MCP tool-poisoning defence: pin reviewed tool definitions, reject changes and hidden text.
 
 A human reviews each tool's full definition once and commits the pins. At runtime, any tool that
-is unpinned, duplicated, or changed since review (including title, annotations, or outputSchema)
-is rejected, and every model-visible field is scanned for invisible formatting characters.
+is unpinned, duplicated, or changed since review (including title, annotations, outputSchema,
+_meta, or vendor extensions) is rejected, and every string field is scanned for invisible or
+control-spoofing Unicode characters.
 """
 
 from __future__ import annotations
@@ -13,43 +14,74 @@ import unicodedata
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-_HASHED_FIELDS: tuple[str, ...] = (
-    "name",
-    "title",
-    "description",
-    "inputSchema",
-    "outputSchema",
-    "annotations",
+_INVISIBLE_FILLERS: frozenset[int] = frozenset(
+    {
+        0x034F,
+        0x115F,
+        0x1160,
+        0x17B4,
+        0x17B5,
+        0x180B,
+        0x180C,
+        0x180D,
+        0x180E,
+        0x3164,
+        0xFFA0,
+    }
 )
+_ALLOWED_ASCII_CONTROLS: frozenset[str] = frozenset({"\t", "\n", "\r"})
+
+
+def _normalize_value(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {str(k): _normalize_value(v) for k, v in value.items() if v is not None}
+    if isinstance(value, list | tuple):
+        return [_normalize_value(v) for v in value]
+    return value
 
 
 def tool_digest(tool: Mapping[str, Any]) -> str:
-    """Stable digest over every model-visible tool field (including title, annotations, schemas)."""
-    material = {k: tool.get(k) for k in _HASHED_FIELDS if tool.get(k) is not None}
+    """Stable SHA-256 digest over the full normalized MCP tool mapping (including _meta)."""
+    material: dict[str, Any] = _normalize_value(dict(tool))
     for k in ("name", "description", "inputSchema"):
-        material.setdefault(k, tool.get(k))
-    blob = json.dumps(material, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        material.setdefault(k, None)
+    blob = json.dumps(
+        material,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    )
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
 def pin_tools(tools: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+    """Compute `{tool_name: sha256}` pins for reviewed MCP tools, rejecting duplicates."""
     pins: dict[str, str] = {}
     for t in tools:
-        name = str(t["name"])
+        raw_name = t.get("name")
+        if not isinstance(raw_name, str) or not raw_name.strip():
+            raise ValueError("MCP tool definition must have a non-empty string 'name'")
+        name = raw_name
         if name in pins:
             raise ValueError(f"duplicate MCP tool name cannot be pinned: {name}")
         pins[name] = tool_digest(t)
     return pins
 
 
+def _is_hidden_codepoint(ch: str) -> bool:
+    cp = ord(ch)
+    if (cp < 0x20 and ch not in _ALLOWED_ASCII_CONTROLS) or (0x7F <= cp <= 0x9F):
+        return True
+    if (0xFE00 <= cp <= 0xFE0F) or (0xE0000 <= cp <= 0xE01EF) or cp in _INVISIBLE_FILLERS:
+        return True
+    return unicodedata.category(ch) == "Cf"
+
+
 def hidden_characters(text: str) -> list[str]:
-    """Names of invisible format characters (zero-width, bidi controls, tag characters)."""
+    """Names of invisible, variation-selector, tag, filler, or spoofing control characters."""
     return sorted(
-        {
-            unicodedata.name(ch, f"U+{ord(ch):04X}")
-            for ch in text
-            if unicodedata.category(ch) == "Cf"
-        }
+        {unicodedata.name(ch, f"U+{ord(ch):04X}") for ch in text if _is_hidden_codepoint(ch)}
     )
 
 
@@ -58,7 +90,7 @@ def _strings(value: Any) -> list[str]:
     if isinstance(value, str):
         return [value]
     if isinstance(value, Mapping):
-        return [s for k, v in value.items() for s in (*_strings(k), *_strings(v))]
+        return [s for k, v in value.items() for s in (*_strings(str(k)), *_strings(v))]
     if isinstance(value, list | tuple):
         return [s for v in value for s in _strings(v)]
     return []
@@ -68,15 +100,20 @@ def check_tools(tools: Sequence[Mapping[str, Any]], pins: Mapping[str, str]) -> 
     """Problems with current tools versus the reviewed pins; empty means safe to use."""
     problems: list[str] = []
     seen: set[str] = set()
-    for tool in tools:
-        name = str(tool.get("name"))
-        if name in seen:
-            problems.append(f"duplicate tool: {name}")
-        seen.add(name)
-        if name not in pins:
-            problems.append(f"unpinned tool: {name}")
-        elif tool_digest(tool) != pins[name]:
-            problems.append(f"changed since review: {name}")
+    for idx, tool in enumerate(tools):
+        raw_name = tool.get("name")
+        if not isinstance(raw_name, str) or not raw_name.strip():
+            problems.append(f"malformed tool at index {idx}: missing non-empty string 'name'")
+            name = f"<unnamed:{idx}>"
+        else:
+            name = raw_name
+            if name in seen:
+                problems.append(f"duplicate tool: {name}")
+            seen.add(name)
+            if name not in pins:
+                problems.append(f"unpinned tool: {name}")
+            elif tool_digest(tool) != pins[name]:
+                problems.append(f"changed since review: {name}")
         hidden = hidden_characters("".join(_strings(tool)))
         if hidden:
             problems.append(f"hidden characters in {name}: {', '.join(hidden)}")

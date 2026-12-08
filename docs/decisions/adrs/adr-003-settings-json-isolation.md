@@ -2,7 +2,7 @@
 kind: adr
 status: accepted
 owner: platform
-last_reviewed: 2026-07-13
+last_reviewed: 2026-12-07
 ---
 
 # ADR-003 — Isolate the agent's user-level `settings.json` per project
@@ -66,10 +66,10 @@ mounts by specificity, so this shadows the parent mount for that one path only.
 Every other path under `~/.claude` (skills, credentials, `projects/<slug>`) still falls through
 to the real shared host directory, unchanged.
 
-Each project gets its own independent, git-visible `settings.json` for its container; nothing
+Each project gets its own independent, gitignored, project-local `settings.json` for its container; nothing
 written there is reachable from the host or any other project's container, by construction.
-Project-scoped Claude Code settings that genuinely need to travel with the repo (e.g. OTEL
-config) belong in the project-scoped `.claude/settings.json` that Claude Code already layers on
+Project-scoped Claude Code settings that genuinely need to travel with the repo (e.g. hooks,
+permissions, or future OTLP collector env) belong in the project-scoped `.claude/settings.json` that Claude Code already layers on
 top of the user-scoped one — that path was never part of the problem. Full mechanism in
 [docs/explanation/devcontainer-persistence.md](../../explanation/devcontainer-persistence.md).
 

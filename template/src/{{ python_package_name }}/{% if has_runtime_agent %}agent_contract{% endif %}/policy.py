@@ -5,7 +5,23 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
+from decimal import Decimal
+from typing import Any, TypeGuard
+
+_INT_LIMITS = (
+    "max_turns",
+    "max_total_tokens",
+    "max_reasoning_tokens",
+    "max_consecutive_errors",
+)
+
+
+def _is_strict_int(value: object) -> TypeGuard[int]:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _add_usd(current: float, delta: float) -> float:
+    return float(Decimal(str(current)) + Decimal(str(delta)))
 
 
 class PolicyViolation(RuntimeError):  # noqa: N818 -- reads as a domain event, not an error suffix
@@ -27,16 +43,18 @@ class Policy:
     max_consecutive_errors: int = 3
 
     def __post_init__(self) -> None:
-        for name in (
-            "max_turns",
-            "max_total_tokens",
-            "max_reasoning_tokens",
-            "max_cost_usd",
-            "max_consecutive_errors",
+        for name in _INT_LIMITS:
+            value: object = getattr(self, name)
+            if not _is_strict_int(value) or value <= 0:
+                raise ValueError(f"{name} must be a positive integer")
+        cost: object = self.max_cost_usd
+        if (
+            isinstance(cost, bool)
+            or not isinstance(cost, int | float)
+            or not math.isfinite(cost)
+            or cost <= 0
         ):
-            value = getattr(self, name)
-            if isinstance(value, bool) or not math.isfinite(value) or value <= 0:
-                raise ValueError(f"{name} must be a finite positive number")
+            raise ValueError("max_cost_usd must be a finite positive number")
 
 
 class PolicyEngine:
@@ -52,16 +70,35 @@ class PolicyEngine:
 
     def _enforce(self, *, turns: bool = True) -> None:
         p = self.policy
-        limits: list[tuple[str, float, float]] = [
-            ("max_total_tokens", self.total_tokens, p.max_total_tokens),
-            ("max_reasoning_tokens", self.reasoning_tokens, p.max_reasoning_tokens),
-            ("max_cost_usd", self.cost_usd, p.max_cost_usd),
-            ("max_consecutive_errors", self.consecutive_errors, p.max_consecutive_errors),
+        cost_reached = Decimal(str(self.cost_usd)) >= Decimal(str(p.max_cost_usd))
+        limits: list[tuple[str, float, float, bool]] = [
+            (
+                "max_total_tokens",
+                self.total_tokens,
+                p.max_total_tokens,
+                self.total_tokens >= p.max_total_tokens,
+            ),
+            (
+                "max_reasoning_tokens",
+                self.reasoning_tokens,
+                p.max_reasoning_tokens,
+                self.reasoning_tokens >= p.max_reasoning_tokens,
+            ),
+            ("max_cost_usd", self.cost_usd, p.max_cost_usd, cost_reached),
+            (
+                "max_consecutive_errors",
+                self.consecutive_errors,
+                p.max_consecutive_errors,
+                self.consecutive_errors >= p.max_consecutive_errors,
+            ),
         ]
         if turns:
-            limits.insert(0, ("max_turns", self.turns, p.max_turns))
-        for limit, used, cap in limits:
-            if used >= cap:
+            limits.insert(
+                0,
+                ("max_turns", self.turns, p.max_turns, self.turns >= p.max_turns),
+            )
+        for limit, used, cap, breached in limits:
+            if breached:
                 raise PolicyViolation(limit, used, cap)
 
     def begin_turn(self) -> None:
@@ -73,12 +110,20 @@ class PolicyEngine:
         self, *, input_tokens: int, output_tokens: int, reasoning_tokens: int = 0, cost_usd: float
     ) -> None:
         """Account for a finished turn. Raises when a token/cost budget is now used up."""
-        usage = (input_tokens, output_tokens, reasoning_tokens, cost_usd)
-        if any(isinstance(u, bool) or not math.isfinite(u) or u < 0 for u in usage):
-            raise ValueError("usage must be finite and non-negative")
+        for tok in (input_tokens, output_tokens, reasoning_tokens):
+            if not _is_strict_int(tok) or tok < 0:
+                raise ValueError("token usage counts must be non-negative integers")
+        raw_cost: object = cost_usd
+        if (
+            isinstance(raw_cost, bool)
+            or not isinstance(raw_cost, int | float)
+            or not math.isfinite(raw_cost)
+            or raw_cost < 0
+        ):
+            raise ValueError("cost_usd must be finite and non-negative")
         self.total_tokens += input_tokens + output_tokens
         self.reasoning_tokens += reasoning_tokens
-        self.cost_usd += cost_usd
+        self.cost_usd = _add_usd(self.cost_usd, float(raw_cost))
         self._enforce(turns=False)
 
     def record_tool_error(self) -> None:
@@ -108,10 +153,13 @@ class PolicyEngine:
     @classmethod
     def from_dict(cls, data: Mapping[str, Any], *, policy: Policy | None = None) -> PolicyEngine:
         """Restore engine counters against an operator-owned Policy (fail closed on bad state)."""
+        data_obj: object = data
+        if not isinstance(data_obj, Mapping):
+            raise ValueError("snapshot data must be a mapping")
         engine = cls(policy=policy)
         for int_field in ("turns", "total_tokens", "reasoning_tokens", "consecutive_errors"):
             val = data.get(int_field)
-            if isinstance(val, bool) or not isinstance(val, int) or val < 0:
+            if not _is_strict_int(val) or val < 0:
                 raise ValueError(f"invalid snapshot field {int_field}: {val!r}")
             setattr(engine, int_field, val)
         raw_cost = data.get("cost_usd")

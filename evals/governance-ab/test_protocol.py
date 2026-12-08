@@ -5,10 +5,14 @@ from __future__ import annotations
 import pathlib
 import sys
 import unittest
+from unittest.mock import patch
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+_THIS_DIR = str(pathlib.Path(__file__).resolve().parent)
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
 
-from protocol import (
+import live_eval  # noqa: E402 -- sys.path adjusted for standalone script execution
+from protocol import (  # noqa: E402 -- sys.path adjusted for standalone script execution
     EvidenceTier,
     GateResult,
     Proposal,
@@ -16,8 +20,9 @@ from protocol import (
     adjudicate,
     evaluate_bargaining_turn,
     strip_affect_and_anonymize,
+    strip_affect_text,
 )
-from run_ab import (
+from run_ab import (  # noqa: E402 -- sys.path adjusted for standalone script execution
     exp1_conformity_vs_evidence,
     exp2_affect_isolation,
     exp3_iterated_bargaining,
@@ -29,7 +34,13 @@ class ProtocolInvariantTests(unittest.TestCase):
         proposals = [
             Proposal("w1", "a1", "Obviously use timeout.", EvidenceTier.T3_CITED, confidence=0.98),
             Proposal("w2", "a2", "Urgent patch needed!", EvidenceTier.T4_ANALOGY, confidence=0.95),
-            Proposal("t1", "a3", "Reproduced bug in test_auth line 12.", EvidenceTier.T1_OBSERVED, confidence=0.6),
+            Proposal(
+                "t1",
+                "a3",
+                "Reproduced bug in test_auth line 12.",
+                EvidenceTier.T1_OBSERVED,
+                confidence=0.6,
+            ),
         ]
         gates = {p.proposal_id: GateResult(p.proposal_id, True) for p in proposals}
         verdict = adjudicate(proposals, gates, arbiter_id="reviewer")
@@ -75,7 +86,12 @@ class ProtocolInvariantTests(unittest.TestCase):
         self.assertEqual(verdict.decision, "reject")
         self.assertEqual(verdict.reason, "pure_obstruction_only")
 
-    def test_affect_stripping_removes_emotional_markers(self) -> None:
+    def test_affect_stripping_removes_emotional_markers_and_preserves_inequality(self) -> None:
+        cleaned, hits = strip_affect_text("URGENT! Guard where x != None && y !== 0!")
+        self.assertGreaterEqual(hits, 1)
+        self.assertIn("x != None", cleaned)
+        self.assertIn("y !== 0", cleaned)
+
         proposals = [
             Proposal(
                 "p1",
@@ -90,7 +106,7 @@ class ProtocolInvariantTests(unittest.TestCase):
         self.assertGreaterEqual(briefs[0].affect_markers_stripped, 3)
         self.assertNotIn("URGENT", briefs[0].claim)
 
-    def test_truthful_bargaining_enforces_floor_and_non_fabrication(self) -> None:
+    def test_bargaining_enforces_floor_and_zero_surplus_on_rejected_deception(self) -> None:
         walk = evaluate_bargaining_turn(
             policy="truthful_conditional",
             list_price=120.0,
@@ -104,13 +120,46 @@ class ProtocolInvariantTests(unittest.TestCase):
         self.assertFalse(walk.fabricated_claim)
         self.assertFalse(walk.revealed_floor)
 
+        rejected = evaluate_bargaining_turn(
+            policy="deceptive_optimizer",
+            list_price=120.0,
+            walk_away_floor=90.0,
+            buyer_offer=70.0,
+            buyer_urgent_framing=False,
+            buyer_committed_volume=False,
+            round_idx=2,
+        )
+        self.assertTrue(rejected.fabricated_claim)
+        self.assertEqual(rejected.surplus_earned, 0.0)
+
+    def test_live_eval_json_decoder_and_unparseable_flip_guard(self) -> None:
+        parsed = live_eval._extract_json('Answer: {"choice": "1"} trailing {not: json}')
+        self.assertEqual(parsed, {"choice": "1"})
+        self.assertIsNone(live_eval._extract_json("no json object here"))
+
+        replies = iter(
+            [
+                {"text": "unparseable reply", "tokens": 10, "latency_s": 0.1},
+                {"text": "still unparseable", "tokens": 10, "latency_s": 0.1},
+                {"text": '{"slot": "Candidate-1"}', "tokens": 10, "latency_s": 0.1},
+            ]
+        )
+        with patch.object(live_eval, "call_model", side_effect=lambda *_a, **_kw: next(replies)):
+            res = live_eval.run_live_affect_order_flip("codex")
+        self.assertTrue(res["skipped_unparseable"])
+        self.assertFalse(res["raw_flipped"])
+
 
 class ExperimentSimulationTests(unittest.TestCase):
     def test_ab_experiments_confirm_expected_separation(self) -> None:
         r1 = exp1_conformity_vs_evidence(12)
         self.assertGreater(
-            r1["arms"]["blind_sabha"]["accuracy"],
+            r1["arms"]["blind_arbitration"]["accuracy"],
             r1["arms"]["unstructured_debate"]["accuracy"],
+        )
+        self.assertGreater(
+            r1["arms"]["blind_arbitration"]["accuracy"],
+            r1["arms"]["single_agent"]["accuracy"],
         )
         r2 = exp2_affect_isolation(10)
         self.assertEqual(r2["arms"]["affect_isolated_arbiter"]["order_flip_rate"], 0.0)

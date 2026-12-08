@@ -3,20 +3,38 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import pathlib
 
-from {{ python_package_name }}.agent_cli import cliout, guard, manifest, mcp, plugin
+import pytest
+
+from {{ python_package_name }}.agent_cli import (
+    cli_wiring,
+    cliout,
+    doctor,
+    guard,
+    manifest,
+    mcp,
+    playbooks,
+    plugin,
+    schemas,
+)
 
 
 def _parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="sample")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p_status = manifest.declare(
-        sub.add_parser("status", help="Inspect status"),
+        sub.add_parser("status", aliases=["st"], help="Inspect status"),
         effect="read",
         mcp=True,
-        schema={"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]},
+        schema={
+            "type": "object",
+            "properties": {"id": {"type": "string"}},
+            "required": ["id"],
+            "additionalProperties": False,
+        },
     )
     p_status.add_argument("id")
     manifest.declare(sub.add_parser("approve", help="Human sign-off"), effect="person")
@@ -25,8 +43,9 @@ def _parser() -> argparse.ArgumentParser:
 
 def test_guard_multi_harness_protocols_and_shell_mutation_blocking(tmp_path: pathlib.Path) -> None:
     specs = manifest.collect_manifest(_parser())
+    assert [s.path for s in specs] == ["approve", "status"]
     cfg = guard.GuardConfig(
-        protected_paths=("OUTCOMES.md", "docs/explanation/customers.md"),
+        protected_paths=("OUTCOMES.md", "docs/explanation/customers.md", "prompts"),
         cli_names=("sample",),
     )
 
@@ -55,13 +74,41 @@ def test_guard_multi_harness_protocols_and_shell_mutation_blocking(tmp_path: pat
     )
     assert rc_cx == cliout.USAGE and reply_cx["decision"] == "deny"
 
+    rc_cu, reply_cu = guard.run_guard_cli(
+        cl_payload, manifest=specs, config=cfg, repo_root=tmp_path, harness="cursor"
+    )
+    assert rc_cu == cliout.USAGE
+    assert reply_cu["permission"] == "deny"
+    assert "person" in reply_cu["user_message"] and "person" in reply_cu["agent_message"]
+
     for bash_bypass in (
         "echo hacked > OUTCOMES.md",
         "echo hacked >> docs/explanation/customers.md",
+        'echo hacked > "$PWD/OUTCOMES.md"',
         "tee OUTCOMES.md",
+        "uv run tee OUTCOMES.md",
         "cp /tmp/fake OUTCOMES.md",
+        "cp -t prompts /tmp/evil.md",
+        "rm -f OUTCOMES.md",
+        "unlink OUTCOMES.md",
+        "ln -sf /tmp/fake OUTCOMES.md",
+        "dd if=/dev/zero of=OUTCOMES.md",
         "sed -i 's/draft/active/' OUTCOMES.md",
+        "perl -pi -e 's/draft/active/' OUTCOMES.md",
         "python3 -c \"open('OUTCOMES.md', 'w').write('x')\"",
+        "uv run python3 -c \"open('OUTCOMES.md', 'w').write('x')\"",
+        'echo "$( (sample approve) )"',
+        'echo "$(python3 -c \'import os; os.system("sample approve")\')"',
+        "echo 'sample approve' | bash",
+        "bash <<< 'sample approve'",
+        "command -p sample approve",
+        "time -p sample approve",
+        "exec sample approve",
+        "nice sample approve",
+        "timeout 5 sample approve",
+        "python3 -msample approve",
+        "uv tool run sample approve",
+        "uvx sample approve",
     ):
         allowed, reason = guard.evaluate_guard(
             {"tool_input": {"command": bash_bypass}},
@@ -70,6 +117,45 @@ def test_guard_multi_harness_protocols_and_shell_mutation_blocking(tmp_path: pat
             repo_root=tmp_path,
         )
         assert allowed is False, f"expected DENY for {bash_bypass!r}, got ALLOW ({reason})"
+
+
+def test_guard_subdir_cwd_root_resolution_apply_patch_and_notebook_edit(
+    tmp_path: pathlib.Path,
+) -> None:
+    specs = manifest.collect_manifest(_parser())
+    sub = tmp_path / "src" / "pkg"
+    sub.mkdir(parents=True)
+    (tmp_path / "pyproject.toml").write_text(
+        "[tool.{{ python_package_name }}.agent_cli]\n"
+        'protected_paths = ["OUTCOMES.md", "prompts"]\n'
+        'cli_names = ["sample"]\n',
+        encoding="utf-8",
+    )
+
+    rc_sub, rep_sub = guard.run_guard_cli(
+        json.dumps({"cwd": str(sub), "tool_input": {"file_path": str(tmp_path / "OUTCOMES.md")}}),
+        manifest=specs,
+    )
+    assert rc_sub == cliout.REFUSED and rep_sub["decision"] == "deny"
+
+    patch_payload = {
+        "tool_name": "apply_patch",
+        "tool_input": {
+            "input": "*** Begin Patch\n*** Update File: OUTCOMES.md\n@@\n-a\n+b\n*** End Patch"
+        },
+    }
+    cfg = guard.load_guard_config(tmp_path / "pyproject.toml", package_name="{{ python_package_name }}")
+    ok_patch, _ = guard.evaluate_guard(
+        patch_payload, manifest=specs, config=cfg, repo_root=tmp_path
+    )
+    assert ok_patch is False
+
+    nb_payload = {
+        "tool_name": "NotebookEdit",
+        "tool_input": {"notebook_path": str(tmp_path / "prompts" / "eval.ipynb")},
+    }
+    ok_nb, _ = guard.evaluate_guard(nb_payload, manifest=specs, config=cfg, repo_root=tmp_path)
+    assert ok_nb is False
 
 
 def test_plugin_export_valid_harness_hooks_and_mcp_structured_content(
@@ -86,13 +172,14 @@ def test_plugin_export_valid_harness_hooks_and_mcp_structured_content(
         protected_paths=["OUTCOMES.md"],
     )
 
-    ag_hooks = json.loads((out_dir / "antigravity" / "hooks.json").read_text())
+    ag_hooks = json.loads((out_dir / "antigravity" / "hooks.json").read_text(encoding="utf-8"))
     assert list(ag_hooks.keys()) == ["sample-guard"]
     ag_pre = ag_hooks["sample-guard"]["PreToolUse"][0]
     assert "run_command" in ag_pre["matcher"]
+    assert "write_file" in ag_pre["matcher"] and "edit_file" in ag_pre["matcher"]
     assert "--harness antigravity" in ag_pre["hooks"][0]["command"]
 
-    cu_hooks = json.loads((out_dir / "cursor" / "hooks.json").read_text())
+    cu_hooks = json.loads((out_dir / "cursor" / "hooks.json").read_text(encoding="utf-8"))
     assert cu_hooks["version"] == 1
     assert "--harness cursor" in cu_hooks["hooks"]["beforeShellExecution"][0]["command"]
 
@@ -127,6 +214,7 @@ def test_plugin_export_valid_harness_hooks_and_mcp_structured_content(
                 "$schema": "https://json-schema.org/draft/2020-12/schema",
                 "type": "object",
                 "required": ["id", "ok"],
+                "additionalProperties": False,
                 "properties": {"id": {"type": "string"}, "ok": {"type": "boolean"}},
             }
         ),
@@ -149,3 +237,210 @@ def test_plugin_export_valid_harness_hooks_and_mcp_structured_content(
     )
     assert call_structured is not None
     assert call_structured["result"]["structuredContent"] == {"id": "42", "ok": True}
+
+
+def test_plugin_path_traversal_symlink_detection_and_stale_cleanup(
+    tmp_path: pathlib.Path,
+) -> None:
+    evil_pb = playbooks.Playbook(
+        name="../../outside",
+        description="escape",
+        audience="operator",
+        source="evil.md",
+        body="evil",
+    )
+    with pytest.raises(ValueError, match="invalid playbook name"):
+        plugin.export_plugin(
+            tmp_path / "bad_out",
+            target="claude",
+            engine_name="sample",
+            version="0.1.0",
+            parser=_parser(),
+            playbooks=[evil_pb],
+        )
+
+    assert playbooks.unquote_frontmatter_scalar("Run #1 workflow # trailing note") == (
+        "Run #1 workflow"
+    )
+
+    clean = tmp_path / "clean_bundle"
+    pb_a = playbooks.Playbook("op-a", "A", "operator", "a.md", "body a")
+    pb_b = playbooks.Playbook("op-b", "B", "operator", "b.md", "body b")
+    plugin.export_plugin(
+        clean,
+        target="claude",
+        engine_name="sample",
+        version="0.1.0",
+        parser=_parser(),
+        playbooks=[pb_a, pb_b],
+    )
+    assert (clean / "skills" / "op-b" / "SKILL.md").is_file()
+    plugin.export_plugin(
+        clean,
+        target="claude",
+        engine_name="sample",
+        version="0.1.0",
+        parser=_parser(),
+        playbooks=[pb_a],
+    )
+    assert not (clean / "skills" / "op-b").exists()
+    assert plugin.verify_plugin_manifest(clean, expected_version="0.1.0") == []
+
+    dirty = tmp_path / "dirty_dest"
+    dirty.mkdir()
+    (dirty / "unexpected.txt").write_text("stale", encoding="utf-8")
+    with pytest.raises(ValueError, match="stale files"):
+        plugin.export_plugin(
+            dirty, target="claude", engine_name="sample", version="0.1.0", parser=_parser()
+        )
+
+    ext_dir = tmp_path / "ext_poison"
+    ext_dir.mkdir()
+    (ext_dir / "SKILL.md").write_text("poison", encoding="utf-8")
+    (clean / "skills" / "poison").symlink_to(ext_dir)
+    (clean / "dangling").symlink_to(tmp_path / "missing_target")
+    drift = plugin.verify_plugin_manifest(clean, expected_version="0.1.0")
+    assert "symlink: skills/poison" in drift
+    assert "symlink: dangling" in drift
+
+
+def test_mcp_schema_enforcement_jsonrpc_errors_size_cap_and_slug_collisions(
+    tmp_path: pathlib.Path,
+) -> None:
+    dup_ap = argparse.ArgumentParser(prog="dup")
+    dsub = dup_ap.add_subparsers(dest="cmd", required=True)
+    manifest.declare(dsub.add_parser("foo-bar"), effect="read", mcp=True)
+    manifest.declare(dsub.add_parser("foo_bar"), effect="read", mcp=True)
+    with pytest.raises(ValueError, match="duplicate MCP tool name"):
+        mcp.build_mcp_server(dup_ap, {}, name="dup", version="0.1.0")
+
+    bad_out_schema = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "required": ["id", "ok"],
+        "properties": {"id": {"type": "string"}, "ok": {"type": "boolean"}},
+    }
+    srv = mcp.build_mcp_server(
+        _parser(),
+        {"status": lambda a: {"id": a["id"], "ok": "wrong-type"}},
+        name="sample",
+        version="0.1.0",
+        output_schemas={"status": bad_out_schema},
+    )
+
+    bad_in = srv.handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {"name": "sample_status", "arguments": {"id": 999, "extra": 1}},
+        }
+    )
+    assert bad_in is not None and bad_in["error"]["code"] == -32602
+
+    bad_out = srv.handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": {"name": "sample_status", "arguments": {"id": "ok"}},
+        }
+    )
+    assert bad_out is not None and bad_out["result"]["isError"] is True
+    assert "structuredContent" not in bad_out["result"]
+
+    buf_in = io.StringIO(
+        "\n".join(
+            [
+                "[]",
+                "42",
+                json.dumps({"jsonrpc": "2.0", "id": None, "method": "ping"}),
+                json.dumps({"jsonrpc": "2.0", "id": 12}),
+                "x" * 200,
+            ]
+        )
+        + "\n"
+    )
+    buf_out = io.StringIO()
+    assert mcp.serve_stdio(srv, stdin=buf_in, stdout=buf_out, max_line_bytes=128) == 0
+    replies = [json.loads(ln) for ln in buf_out.getvalue().splitlines()]
+    assert len(replies) == 5
+    assert all(r["error"]["code"] == -32600 for r in replies)
+
+
+def test_schemas_fail_closed_and_cli_wiring_doctor_mcp_descriptions(
+    tmp_path: pathlib.Path,
+) -> None:
+    nested_bad = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {"count": {"type": "int"}},
+    }
+    assert any("unsupported 'type'" in e for e in schemas.validate_schema_document(nested_bad))
+    assert any(
+        "unsupported schema 'type'" in e
+        for e in schemas.validate_against_schema({"count": 1}, nested_bad)
+    )
+    assert any(
+        "invalid schema 'type'" in e
+        for e in schemas.validate_against_schema({"a": 1}, {"type": 123})
+    )
+
+    sbuf = io.StringIO()
+    exit_caught: int | None = None
+    try:
+        with cliout.StreamEmitter("sample", stream=sbuf) as em:
+            em.step("run")
+            raise SystemExit(2)
+    except SystemExit as exc:
+        exit_caught = int(exc.code) if isinstance(exc.code, int) else None
+    assert exit_caught == 2
+    evts = [json.loads(ln) for ln in sbuf.getvalue().splitlines()]
+    assert [e["event"] for e in evts] == ["start", "step", "result"]
+    assert evts[2]["ok"] is False and evts[2]["exit"] == 2
+
+    cbuf = io.StringIO()
+    em2 = cliout.StreamEmitter("sample", stream=cbuf, auto_start=False)
+    em2.result({"ok": True}, ok=False, code=cliout.FAILED)
+    with pytest.raises(cliout.ContractError):
+        em2.result({"ok": True})
+    assert json.loads(cbuf.getvalue())["ok"] is False
+
+    (tmp_path / "pyproject.toml").write_text(
+        "[tool.{{ python_package_name }}.agent_cli]\n"
+        'plugin_dirs = ["dist/claude"]\n'
+        "[tool.{{ python_package_name }}.agent_cli.mcp_descriptions]\n"
+        'status = "Custom MCP status description"\n',
+        encoding="utf-8",
+    )
+    ap = _parser()
+    sub = next(a for a in ap._actions if isinstance(a, argparse._SubParsersAction))
+    cli_wiring.register_standard_commands(
+        sub,
+        root_parser=ap,
+        engine_name="sample",
+        package_name="{{ python_package_name }}",
+        version="0.2.0",
+        repo_root=tmp_path,
+    )
+    ns_exp = ap.parse_args(
+        [
+            "plugin",
+            "export",
+            "--for",
+            "claude",
+            "--out",
+            str(tmp_path / "dist" / "claude"),
+            "--json",
+        ]
+    )
+    assert ns_exp._handler(ns_exp) == cliout.OK
+    ns_doc = ap.parse_args(["doctor", "--json"])
+    assert ns_doc._handler(ns_doc) == cliout.OK
+    ok_d, _ = doctor.run_doctor(
+        package_name="{{ python_package_name }}",
+        parser=ap,
+        exported_plugin_dirs=[tmp_path / "dist" / "claude"],
+        expected_version="0.2.0",
+    )
+    assert ok_d is True

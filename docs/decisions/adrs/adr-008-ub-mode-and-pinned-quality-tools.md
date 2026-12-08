@@ -1,14 +1,21 @@
 ---
 kind: adr
-status: accepted
+status: superseded
 owner: founder
-last_reviewed: 2026-11-06
+last_reviewed: 2026-12-07
 ---
 
 # ADR-008 — Ship ub-mode as an opt-in skill, with its quality tools pinned behind `just`
 
-- **Status:** Accepted (2026-11-06); amended 2026-11-06 — opt-in via `include_ub_mode`, default off (see Amendment)
+- **Status:** Superseded (2026-12-07; originally Accepted 2026-11-06)
 - **Deciders:** founder
+
+> **SUPERSEDED 2026-12-07 (v0.28.0):** Both the `ub-mode` prose skill (`0.0` ablation lift in
+> `v0.26.0`) and the `include_ub_mode` Copier flag (`just crap`/`dry`/`mutate`/`ub-tools`) have
+> been retired. Cloning unreleased tools and building unlocked virtualenvs at runtime violated
+> chassis's supply-chain discipline while duplicating deterministic gates already active in every
+> stamp (`ruff` `C901` complexity limits, `coverage_fail_under` ratchets, and diff-scoped AST
+> mutation testing via `scripts/mutate_diff.py`).
 
 ## Context
 

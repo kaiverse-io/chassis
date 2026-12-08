@@ -22,11 +22,11 @@ class CheckResult:
     detail: str
 
 
-def _resolve_version(package_name: str) -> str:
+def _resolve_version(package_name: str, fallback: str = "0.0.0") -> str:
     try:
         return importlib.metadata.version(package_name)
     except importlib.metadata.PackageNotFoundError:
-        return "0.0.0"
+        return fallback
 
 
 def run_doctor(
@@ -35,10 +35,11 @@ def run_doctor(
     parser: argparse.ArgumentParser,
     exported_plugin_dirs: Sequence[Path] = (),
     extra_checks: Sequence[Callable[[], CheckResult]] = (),
+    expected_version: str | None = None,
 ) -> tuple[bool, list[CheckResult]]:
     """Run baseline package, manifest, plugin-drift, and product diagnostic checks."""
     results: list[CheckResult] = []
-    version = _resolve_version(package_name)
+    version = expected_version if expected_version is not None else _resolve_version(package_name)
     results.append(CheckResult(name="package_version", ok=True, detail=f"{package_name} {version}"))
 
     manifest_errors = validate_manifest(parser)

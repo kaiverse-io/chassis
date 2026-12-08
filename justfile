@@ -6,18 +6,31 @@ default:
 
 # ── Acceptance test ──────────────────────────────────────────────────────────
 
-# Stamp a throwaway project and verify just ci is green (the chassis acceptance test)
+# Stamp throwaway projects and verify `tests/checks/*.sh` + `just ci` are green.
 # --trust: copier 9.x refuses to run copier.yml's _tasks (git init/uv sync/pre-commit
 # install) without it. Safe here — this is our own template, not a third-party one.
 # --vcs-ref=HEAD: without it, copier silently pins to the latest git *tag* on a local
-# path source, not the current commit — so uncommitted or untagged work on main would
-# never actually be exercised by this test. Found while verifying this recipe's own
-# .copier-answers.yml guardrail below: it kept failing against stale tagged content.
+# path source, not the current commit.
 accept:
     #!/usr/bin/env bash
     set -euo pipefail
-    tmpdir=$(mktemp -d)
-    echo "Stamping test project at $tmpdir …"
+    tmpdirs=()
+    cleanup() {
+        if [ "${#tmpdirs[@]}" -gt 0 ]; then
+            rm -rf "${tmpdirs[@]}"
+        fi
+    }
+    trap cleanup EXIT
+
+    new_tmpdir() {
+        local d
+        d="$(mktemp -d)"
+        tmpdirs+=("$d")
+        printf '%s\n' "$d"
+    }
+
+    tmpdir="$(new_tmpdir)"
+    echo "Stamping default test project at $tmpdir …"
     copier copy . "$tmpdir" --vcs-ref=HEAD --defaults --trust \
         --data "project_name=TestProject" \
         --data "python_package_name=test_project" \
@@ -44,6 +57,7 @@ accept:
         exit 1
     fi
     echo "All tests/checks/ passed."
+
     # Default coverage floor must stamp as 0 in BOTH enforcement sites (keep in sync).
     grep -q -- '--cov-fail-under=0' "$tmpdir/justfile" || {
         echo "FAIL: default stamp missing --cov-fail-under=0 in justfile ci-test"
@@ -57,10 +71,10 @@ accept:
         echo "FAIL: .copier-answers.yml missing coverage_fail_under: 0"
         exit 1
     }
-    # Parameterization: a non-default floor must render into both sites (no full ci —
-    # a high floor would fail the smoke test; we only check the stamp).
-    tmpdir_floor=$(mktemp -d)
-    copier copy . "$tmpdir_floor" --vcs-ref=HEAD --defaults --trust \
+
+    # Parameterization: a non-default floor must render into both sites (--skip-tasks: static stamp check only).
+    tmpdir_floor="$(new_tmpdir)"
+    copier copy . "$tmpdir_floor" --vcs-ref=HEAD --defaults --skip-tasks --trust \
         --data "project_name=FloorProject" \
         --data "python_package_name=floor_project" \
         --data "description=Coverage floor stamp check" \
@@ -68,22 +82,21 @@ accept:
         --data "author_email=test@example.com" \
         --data "github_owner=kaiverse-io" \
         --data "license=Proprietary" \
-        --data "coverage_fail_under=42" \
+        --data "coverage_fail_under=80" \
         --overwrite --quiet
-    grep -q -- '--cov-fail-under=42' "$tmpdir_floor/justfile" || {
-        echo "FAIL: coverage_fail_under=42 did not render into --cov-fail-under in justfile"
+    grep -q -- '--cov-fail-under=80' "$tmpdir_floor/justfile" || {
+        echo "FAIL: coverage_fail_under=80 did not render into --cov-fail-under in justfile"
         exit 1
     }
-    grep -qE '^fail_under = 42$' "$tmpdir_floor/pyproject.toml" || {
-        echo "FAIL: coverage_fail_under=42 did not render into fail_under"
+    grep -qE '^fail_under = 80$' "$tmpdir_floor/pyproject.toml" || {
+        echo "FAIL: coverage_fail_under=80 did not render into fail_under"
         exit 1
     }
     rm -rf "$tmpdir_floor"
-    # enable_release_automation defaults to false (release-automation-gated-by-default.sh
-    # checks that case above) — this second stamp is the "true" case: confirm the
-    # conditional-filename files actually render, with the expected pinned content, when asked.
-    tmpdir_release=$(mktemp -d)
-    copier copy . "$tmpdir_release" --vcs-ref=HEAD --defaults --trust \
+
+    # enable_release_automation=true (--skip-tasks: static file/pin assertions).
+    tmpdir_release="$(new_tmpdir)"
+    copier copy . "$tmpdir_release" --vcs-ref=HEAD --defaults --skip-tasks --trust \
         --data "project_name=ReleaseProject" \
         --data "python_package_name=release_project" \
         --data "description=Release automation stamp check" \
@@ -122,10 +135,10 @@ accept:
         exit 1
     }
     rm -rf "$tmpdir_release"
-    # include_iac defaults to false (iac-gated-by-default.sh checks that case) —
-    # test the true case: verify IaC files, ci-infra wiring, and gate integrity.
-    tmpdir_iac=$(mktemp -d)
-    copier copy . "$tmpdir_iac" --vcs-ref=HEAD --defaults --trust \
+
+    # include_iac=true (--skip-tasks: _ci-gate-integrity and ci-infra use stdlib python + IaC CLI binaries, no .venv).
+    tmpdir_iac="$(new_tmpdir)"
+    copier copy . "$tmpdir_iac" --vcs-ref=HEAD --defaults --skip-tasks --trust \
         --data "project_name=IacProject" \
         --data "python_package_name=iac_project" \
         --data "description=IaC gate stamp check" \
@@ -154,28 +167,30 @@ accept:
         exit 1
     }
     rm -rf "$tmpdir_iac"
-    # has_runtime_agent defaults to false (runtime-agent-opt-in.sh checks that case) — the "true"
-    # case must stamp the whole contract and pass the full `just ci` (incl. ci-arch + strict mypy).
-    tmpdir_agent=$(mktemp -d)
-    copier copy . "$tmpdir_agent" --vcs-ref=HEAD --defaults --trust \
-        --data "project_name=AgentProject" \
-        --data "python_package_name=agent_project" \
-        --data "description=Runtime-agent contract stamp check" \
+
+    # Combined Plane-2 Python packages (`has_runtime_agent=true` + `has_cli=true`): one full `uv sync`
+    # stamp verifying both `agent_contract` and `agent_cli` together under full `just ci`
+    # (strict mypy, import-linter sibling separation, opengrep, ci-arch, ci-docs, and pytest --cov).
+    tmpdir_combo="$(new_tmpdir)"
+    copier copy . "$tmpdir_combo" --vcs-ref=HEAD --defaults --trust \
+        --data "project_name=AgentCliProject" \
+        --data "python_package_name=agent_cli_project" \
+        --data "description=Combined runtime-agent and agent-CLI contract stamp check" \
         --data "author_name=Test" \
         --data "author_email=test@example.com" \
         --data "github_owner=kaiverse-io" \
         --data "license=Proprietary" \
         --data "has_runtime_agent=true" \
+        --data "has_cli=true" \
         --overwrite --quiet
-    (cd "$tmpdir_agent" && just ci) || {
-        echo "FAIL: has_runtime_agent=true stamp failed just ci"
+    (cd "$tmpdir_combo" && just ci) || {
+        echo "FAIL: combined has_runtime_agent=true + has_cli=true stamp failed just ci"
         exit 1
     }
-    rm -rf "$tmpdir_agent"
-    echo "Running just ci in stamped project …"
-    cd "$tmpdir"
-    just ci
-    cd -
+    rm -rf "$tmpdir_combo"
+
+    echo "Running just ci in default stamped project …"
+    (cd "$tmpdir" && just ci)
     rm -rf "$tmpdir"
     echo "Acceptance test PASSED"
 
@@ -184,57 +199,107 @@ accept:
 ci: ci-lint ci-secrets
 
 ci-secrets:
-    gitleaks detect --source . --verbose
+    gitleaks detect --source . --redact --verbose
     opengrep scan --config template/.opengrep/rules/ . --error --severity ERROR
 
 ci-lint:
-    #!/usr/bin/env python3
-    import pathlib, re, subprocess, sys
-    print("Chassis lint: checking YAML/JINJA files and memory frontmatter are well-formed …")
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    resolve_lint_py() {
+        local copier_bin shebang_py real_py
+        copier_bin="$(command -v copier 2>/dev/null || true)"
+        if [ -n "$copier_bin" ]; then
+            shebang_py="$(head -n1 "$copier_bin" 2>/dev/null | sed 's/^#!//' | awk '{print $1}')"
+            if [ -n "$shebang_py" ] && [ -x "$shebang_py" ] && "$shebang_py" -c "import jinja2, yaml" 2>/dev/null; then
+                printf '%s\n' "$shebang_py"
+                return 0
+            fi
+            real_py="$(dirname "$(realpath "$copier_bin" 2>/dev/null || echo /nonexistent)")/python"
+            if [ -x "$real_py" ] && "$real_py" -c "import jinja2, yaml" 2>/dev/null; then
+                printf '%s\n' "$real_py"
+                return 0
+            fi
+        fi
+        if python3 -c "import jinja2, yaml" 2>/dev/null; then
+            printf '%s\n' "python3"
+            return 0
+        fi
+        if command -v uv >/dev/null 2>&1; then
+            printf '%s\n' "uv run --with jinja2 --with pyyaml python3"
+            return 0
+        fi
+        echo "FAIL: no Python interpreter with jinja2 and PyYAML found (install copier or uv)" >&2
+        return 1
+    }
+
+    LINT_PY="$(resolve_lint_py)"
+    # shellcheck disable=SC2086
+    $LINT_PY - <<'PY'
+    import pathlib
+    import re
+    import subprocess
+    import sys
+
+    import jinja2
+    import yaml
+
+    print("Chassis lint: checking copier.yml, Jinja templates, and memory frontmatter (fail-closed) …")
+    errors: list[str] = []
+
     try:
-        import jinja2
-    except ImportError:
-        jinja2 = None
-    try:
-        import yaml
-    except ImportError:
-        yaml = None
-    errors = []
+        copier_cfg = yaml.safe_load(pathlib.Path("copier.yml").read_text(encoding="utf-8"))
+        if not isinstance(copier_cfg, dict):
+            errors.append("copier.yml: did not parse to a YAML mapping")
+    except Exception as exc:
+        errors.append(f"copier.yml: invalid YAML: {exc}")
+
+    env = jinja2.Environment()
     jinja_files = sorted(pathlib.Path("template").rglob("*.jinja"))
+    if not jinja_files:
+        errors.append("template/: zero *.jinja files discovered")
     for f in jinja_files:
         try:
-            src = f.read_text()
-            if jinja2 is not None:
-                jinja2.Environment().parse(src)
-        except Exception as e:
-            errors.append(f"{f}: {e}")
-    if yaml is not None:
-        for mf in sorted(pathlib.Path(".agents/memory").glob("*.md")):
-            if mf.name == "MEMORY.md":
-                continue
-            mtxt = mf.read_text()
-            if mtxt.startswith("---\n") and "\n---\n" in mtxt[4:]:
+            env.parse(f.read_text(encoding="utf-8"))
+        except Exception as exc:
+            errors.append(f"{f}: {exc}")
+
+    mem_dir = pathlib.Path(".agents/memory")
+    index_file = mem_dir / "MEMORY.md"
+    index_txt = index_file.read_text(encoding="utf-8") if index_file.is_file() else ""
+    for mf in sorted(mem_dir.glob("*.md")):
+        if mf.name == "MEMORY.md":
+            continue
+        if mf.name not in index_txt:
+            errors.append(f"{mf}: not indexed in .agents/memory/MEMORY.md")
+        mtxt = mf.read_text(encoding="utf-8")
+        if mtxt.startswith("---\n"):
+            end = mtxt.find("\n---\n", 4)
+            if end == -1:
+                errors.append(f"{mf}: unclosed YAML frontmatter (missing closing ---)")
+            else:
                 try:
-                    yaml.safe_load(mtxt[4:].split("\n---\n", 1)[0])
-                except Exception as e:
-                    errors.append(f"{mf}: invalid frontmatter YAML: {e}")
+                    fm_data = yaml.safe_load(mtxt[4:end])
+                    if not isinstance(fm_data, dict):
+                        errors.append(f"{mf}: frontmatter must parse to a YAML mapping")
+                except Exception as exc:
+                    errors.append(f"{mf}: invalid frontmatter YAML: {exc}")
+
     if errors:
         print("\n".join(errors), file=sys.stderr)
         sys.exit(1)
-    print(f"All {len(jinja_files)} jinja templates and memory frontmatter files valid.")
+    print(f"copier.yml, all {len(jinja_files)} Jinja templates, and memory frontmatter files valid.")
 
     print("Chassis lint: checking AGENTS.md cockpit section matches template/AGENTS.md.jinja …")
 
-    def extract(path):
-        text = pathlib.Path(path).read_text()
+    def extract(path: str) -> str | None:
+        text = pathlib.Path(path).read_text(encoding="utf-8")
         m = re.search(
             r"<!-- cockpit-section:start.*?-->\n(.*)<!-- cockpit-section:end -->",
             text,
             re.DOTALL,
         )
-        if not m:
-            return None
-        return m.group(1)
+        return m.group(1) if m else None
 
     own = extract("AGENTS.md")
     template = extract("template/AGENTS.md.jinja")
@@ -248,23 +313,38 @@ ci-lint:
     if own != template:
         print(
             "AGENTS.md's cockpit section has drifted from template/AGENTS.md.jinja's — "
-            "these are meant to be identical (see AGENTS.md 'Hard rules'). Update whichever "
-            "one is stale so both match, then rerun.",
+            "keep both identical.",
             file=sys.stderr,
         )
         sys.exit(1)
     print("Cockpit sections match.")
 
-    print("Chassis lint: checking tracked files for local-path or machine-name leaks …")
+    print("Chassis lint: checking tracked files for local-path, machine-name, or downstream-project leaks …")
     needles = ("/" + "Users/", "coastal" + "-burner")
-    ci_needles = ("mac" + "book",)
-    leak_hits = []
+    ci_needles = (
+        "mac" + "book",
+        "work" + "force",
+        "kalai" + "nova",
+        "kbm" + "-desk",
+        "ag" + "nova",
+        "qor" + "tia",
+        "mar" + "qe",
+        "ai" + "ther",
+    )
+    tmpl_only_needles = ("employ" + "ees/",)
+    leak_hits: list[str] = []
     tracked = subprocess.check_output(["git", "ls-files", "-z"]).split(b"\x00")
     for raw in tracked:
         if not raw:
             continue
         rel = raw.decode("utf-8", errors="replace")
         p = pathlib.Path(rel)
+        is_tmpl = rel.startswith("template/")
+        if is_tmpl:
+            rel_low = rel.lower()
+            for needle in tmpl_only_needles:
+                if needle in rel_low:
+                    leak_hits.append(f"{rel}: path contains forbidden template token {needle!r}")
         if not p.is_file():
             continue
         for lineno, line in enumerate(
@@ -277,10 +357,19 @@ ci-lint:
             for needle in ci_needles:
                 if needle in low:
                     leak_hits.append(f"{rel}:{lineno}: contains forbidden token {needle!r}")
+            if is_tmpl:
+                for needle in tmpl_only_needles:
+                    if needle in low:
+                        leak_hits.append(f"{rel}:{lineno}: template contains forbidden token {needle!r}")
     if leak_hits:
         print("\n".join(leak_hits), file=sys.stderr)
         sys.exit(1)
-    print("OSS hygiene check passed (zero local-path or machine-name leaks).")
+    print("OSS hygiene check passed (zero local-path, machine-name, or downstream-project leaks).")
+    PY
+
+    python3 scripts/check_doc_truth.py
+    python3 template/scripts/check_mcp_and_skills.py
+    python3 template/scripts/check_anti_slop.py --root . AGENTS.md scripts/check_doc_truth.py
 
 # ── Evals (chassis testing itself — bucket C, not a gate) ────────────────────
 

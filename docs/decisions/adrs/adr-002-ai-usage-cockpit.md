@@ -2,7 +2,7 @@
 kind: adr
 status: accepted
 owner: platform
-last_reviewed: 2026-07-08
+last_reviewed: 2026-12-07
 ---
 
 # ADR-002 — Standardize an "AI-usage cockpit" bucket-C tool set across every stamped project
@@ -21,10 +21,17 @@ last_reviewed: 2026-07-08
 > [ADR-004](adr-004-no-silent-rewriters.md); the mount-level root cause is
 > [ADR-003](adr-003-settings-json-isolation.md).
 
-> For the plain-language version of this decision — what each tool does, how the loop works,
-> why it's language-agnostic, and how to extend it — see
-> [docs/explanation/ai-usage-cockpit.md](../../explanation/ai-usage-cockpit.md). This ADR is the
-> terse decision record; that doc is the standalone one.
+> **AMENDED 2026-12-07 (v0.28.0):** `AI Engineer Coach` (`install_ai_coach`) was retired from
+> `copier.yml` and `post-create.sh` (unreleased upstream `git clone` + `npm ci` build with
+> unconfirmed Claude Code session-log support); `ctx` now installs from a pinned GitHub Release
+> binary verified against `SHA256SUMS`; `/dev-coach` runs deterministically via
+> `.agents/skills/dev-coach/scripts/collect_signals.py` (Code Mode); and the standalone cockpit
+> doc was consolidated into
+> [docs/explanation/harness-and-cockpit.md](../../explanation/harness-and-cockpit.md).
+
+> For the current cockpit and per-harness adapter guide, see
+> [docs/explanation/harness-and-cockpit.md](../../explanation/harness-and-cockpit.md). This ADR is
+> the historical decision record.
 
 ## Context
 

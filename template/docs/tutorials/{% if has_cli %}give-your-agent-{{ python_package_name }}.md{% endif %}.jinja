@@ -36,7 +36,7 @@ just _ci-cli-contract
 uv run {{ python_package_name | replace('_', '-') }} plugin export --for all --out dist/plugins --json
 ```
 
-Each target directory (`claude`, `cursor`, `codex`, `gemini`, `antigravity`) ships a SHA-256 `MANIFEST.json` verified by `doctor`.
+Each target directory (`claude`, `antigravity`, `cursor`, `codex`) ships a SHA-256 `MANIFEST.json` verified by `doctor`.
 
 ## 4. Connect the stdio MCP server (`mcp`)
 

@@ -53,14 +53,6 @@ graphify-out/
 # generated as `{}` by devcontainer.json's initializeCommand, not tracked — committing it would
 # pin one developer's prefs onto everyone.
 .devcontainer/claude-user-settings.json
-
-{%- if include_ub_mode %}
-
-# /ub-mode quality tools (just crap|dry|mutate): pinned tool checkouts and their reports
-.cache/ub-tools/
-.metrics/
-target/coverage/
-{%- endif %}
 {%- if include_iac %}
 
 # OpenTofu / Terraform local state and sensitive var files (keep *.example and .terraform.lock.hcl tracked)

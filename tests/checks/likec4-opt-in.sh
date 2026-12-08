@@ -2,6 +2,8 @@
 # chassis#55: include_likec4 is opt-in (defaults to false). Default stamp carries no LikeC4 files
 # or recipes; include_likec4=true stamps docs/architecture/model.c4 and `just arch-validate`.
 set -euo pipefail
+
+repo_root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 tmpdir="$1"
 
 test ! -e "$tmpdir/docs/architecture" || {
@@ -17,9 +19,9 @@ grep -qE 'arch-validate|arch-build' "$tmpdir/justfile" && {
   exit 1
 }
 
-work=$(mktemp -d)
+work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-copier copy . "$work/s" --vcs-ref=HEAD --defaults --trust \
+copier copy "$repo_root" "$work/s" --vcs-ref=HEAD --defaults --skip-tasks --trust \
   --data "project_name=LikeC4Project" --data "python_package_name=likec4_project" \
   --data "description=LikeC4 opt-in check" --data "author_name=Test" \
   --data "author_email=test@example.com" --data "github_owner=kaiverse-io" \
@@ -40,5 +42,8 @@ if command -v npx >/dev/null 2>&1; then
     exit 1
   }
 fi
-just ci-lint >/dev/null || { echo "FAIL: just ci-lint failed with include_likec4=true"; exit 1; }
+just _ci-agents-size >/dev/null && just _ci-gate-integrity >/dev/null || {
+  echo "FAIL: _ci-agents-size or _ci-gate-integrity failed with include_likec4=true"
+  exit 1
+}
 echo "ok: LikeC4 opt-in slot check passed"

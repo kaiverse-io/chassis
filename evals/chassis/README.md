@@ -18,11 +18,12 @@ transcripts before trusting the number.
 - `graphify-before-grep.prompt.md` — a scripted, code-exploration-shaped task chosen so an
   agent that's actually using the cockpit's reminder should reach for the graph or `ctx`
   before a raw search.
-- `run.sh` — drives `claude -p "$(cat graphify-before-grep.prompt.md)" --output-format json`
-  N times against a disposable scratch clone of chassis's own repo, capturing each transcript.
+- `run.sh` — drives `claude -p "$(cat graphify-before-grep.prompt.md)" --output-format stream-json --verbose`
+  N times against a disposable scratch clone of chassis's own repo (seeding `graphify-out/` if
+  present), capturing each transcript and failing closed on CLI errors or empty transcripts.
 - `check_transcript.py` — deterministically checks each transcript's tool-call *ordering*: did
   a read of `graphify-out/GRAPH_REPORT.md` or a `ctx search` Bash call happen before the first
-  raw `Grep`/`Glob`/`grep`/`find` call?
+  raw `Grep`/`Glob`/`rg`/`grep`/`find` call?
 
 ## Running it
 

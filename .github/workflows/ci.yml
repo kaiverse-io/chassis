@@ -30,40 +30,46 @@ jobs:
         with:
           egress-policy: audit
 
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
 
       - name: Install uv
-        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
 
       - name: Install just and copier
+        env:
+          # renovate: datasource=pypi depName=copier
+          COPIER_VERSION: "9.19.1"
         run: |
-          # Pin just to a GitHub release binary rather than piping the unpinned
-          # just.systems/install.sh through bash — that host intermittently 403s a
-          # runner and would flake a release run (chassis's own ADR-004 preference:
-          # a pinned release asset over a piped install script). --retry rides out
-          # transient GitHub blips too.
+          # Pin just to a GitHub release binary verified against upstream SHA256SUMS rather
+          # than piping the unpinned just.systems/install.sh through bash — that host
+          # intermittently 403s a runner and would flake a release run (ADR-004).
           # renovate: datasource=github-releases depName=casey/just extractVersion=^(?<version>.*)$
           JUST_VERSION="1.56.0"
           arch="$(uname -m)"
           case "$arch" in
-            x86_64) just_arch=x86_64; sha="fa2a8ec1015d9df5330941ade12437488fc40d33f9c9f8cd4eb70a26de11b639" ;;
-            aarch64|arm64) just_arch=aarch64; sha="c8c1d656e9f47569ec1ae2bf8779af2621cdeea6bbbba3b0cacd64f951d25e2b" ;;
+            x86_64) just_arch=x86_64 ;;
+            aarch64|arm64) just_arch=aarch64 ;;
             *) echo "unsupported arch: $arch"; exit 1 ;;
           esac
           mkdir -p "$HOME/.local/bin"
           tmp="$(mktemp -d)"
+          just_asset="just-${JUST_VERSION}-${just_arch}-unknown-linux-musl.tar.gz"
+          just_base="https://github.com/casey/just/releases/download/${JUST_VERSION}"
           curl --proto '=https' --tlsv1.2 -fsSL --retry 5 --retry-all-errors \
-            "https://github.com/casey/just/releases/download/${JUST_VERSION}/just-${JUST_VERSION}-${just_arch}-unknown-linux-musl.tar.gz" \
-            -o "$tmp/just.tar.gz"
+            "${just_base}/${just_asset}" -o "$tmp/just.tar.gz"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 5 --retry-all-errors \
+            "${just_base}/SHA256SUMS" -o "$tmp/SHA256SUMS"
+          sha="$(grep " ${just_asset}\$" "$tmp/SHA256SUMS" | awk '{print $1}')"
+          test -n "$sha"
           echo "$sha  $tmp/just.tar.gz" | sha256sum -c -
           tar -xzf "$tmp/just.tar.gz" -C "$HOME/.local/bin" just
           rm -rf "$tmp"
-          uv tool install copier
+          uv tool install "copier==${COPIER_VERSION}"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Install gitleaks
@@ -87,6 +93,7 @@ jobs:
 
       - name: Install opengrep
         env:
+          # manual-pin (update SHA256 below together with OPENGREP_VERSION)
           OPENGREP_VERSION: "1.26.0"
         run: |
           arch="$(uname -m)"
@@ -111,14 +118,19 @@ jobs:
         run: |
           arch="$(uname -m)"
           case "$arch" in
-            x86_64) la=x86_64; sha="1f4e0ef7f6554a6ed33dd7ac144fb2e1bbed98598e7af973042fc5cd43951c9a" ;;
-            aarch64|arm64) la=aarch64; sha="91a7bd65685da41b90ccb9bc867a3d649a7818042dae04ff405e55a25bddee4c" ;;
+            x86_64) la=x86_64 ;;
+            aarch64|arm64) la=aarch64 ;;
             *) echo "unsupported arch: $arch"; exit 1 ;;
           esac
           tmp="$(mktemp -d)"
+          ly_asset="lychee-${la}-unknown-linux-gnu.tar.gz"
+          ly_base="https://github.com/lycheeverse/lychee/releases/download/lychee-v${LYCHEE_VERSION}"
           curl --proto '=https' --tlsv1.2 -fsSL --retry 5 --retry-all-errors \
-            "https://github.com/lycheeverse/lychee/releases/download/lychee-v${LYCHEE_VERSION}/lychee-${la}-unknown-linux-gnu.tar.gz" \
-            -o "$tmp/lychee.tar.gz"
+            "${ly_base}/${ly_asset}" -o "$tmp/lychee.tar.gz"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 5 --retry-all-errors \
+            "${ly_base}/${ly_asset}.sha256" -o "$tmp/lychee.sha256"
+          sha="$(awk '{print $1}' "$tmp/lychee.sha256")"
+          test -n "$sha"
           echo "$sha  $tmp/lychee.tar.gz" | sha256sum -c -
           tar -xzf "$tmp/lychee.tar.gz" -C "$tmp"
           sudo install -m 0755 "$(find "$tmp" -type f -name lychee | head -1)" /usr/local/bin/lychee
@@ -214,17 +226,20 @@ jobs:
         with:
           egress-policy: audit
 
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           package-manager-cache: false
 
       - name: Build chassis's own devcontainer image
+        env:
+          # renovate: datasource=npm depName=@devcontainers/cli
+          DEVCONTAINERS_CLI_VERSION: "0.92.0"
         run: |
-          npm install -g @devcontainers/cli
+          npm install -g "@devcontainers/cli@${DEVCONTAINERS_CLI_VERSION}"
           devcontainer build --workspace-folder .

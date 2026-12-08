@@ -47,8 +47,30 @@ pf="$rt/evals/runtime/promptfoo.owasp-agentic.yaml"
 test -f "$pf" || { echo "FAIL: missing $pf when has_runtime_agent=true"; exit 1; }
 test ! -e "${pf}.jinja" || { echo "FAIL: unrendered ${pf}.jinja stamped"; exit 1; }
 
-python3 - "$pf" <<'PY'
-import pathlib, sys
+resolve_yaml_python() {
+  local cand
+  for cand in \
+    "$tmpdir/.venv/bin/python" \
+    "$(dirname "$(realpath "$(command -v copier 2>/dev/null || echo /nonexistent)" 2>/dev/null || echo /nonexistent)")/python" \
+    "$(head -n1 "$(command -v copier 2>/dev/null || echo /nonexistent)" 2>/dev/null | sed 's/^#!//' | awk '{print $1}')" \
+    "python3"; do
+    if [ -n "$cand" ] && [ -x "$cand" ] && "$cand" -c "import yaml" 2>/dev/null; then
+      printf '%s\n' "$cand"
+      return 0
+    fi
+  done
+  if command -v uv >/dev/null 2>&1; then
+    printf '%s\n' "uv run --with pyyaml python3"
+    return 0
+  fi
+  echo "FAIL: no Python interpreter with PyYAML available" >&2
+  return 1
+}
+
+yaml_py="$(resolve_yaml_python)"
+# shellcheck disable=SC2086
+$yaml_py - "$pf" <<'PY'
+import pathlib, sys, yaml
 
 text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
 for leak in ("{{ project_name }}", "{{ description }}"):
@@ -60,16 +82,11 @@ for expected in ("RtProject agent_contract stub", "Runtime adlc gate check", "{{
 for plugin in ("owasp:agentic:asi01", "owasp:agentic:asi02", "owasp:agentic:asi06"):
     if plugin not in text:
         raise SystemExit(f"FAIL: missing {plugin} in {sys.argv[1]}")
-try:
-    import yaml
-except ImportError:
-    pass
-else:
-    parsed = yaml.safe_load(text)
-    assert isinstance(parsed, dict), "promptfoo YAML did not parse to mapping"
-    assert parsed["targets"][0]["label"] == "RtProject agent_contract stub", parsed["targets"]
-    assert parsed["prompts"] == ["{{prompt}}"], parsed["prompts"]
-    assert parsed["redteam"]["purpose"] == "Runtime adlc gate check", parsed["redteam"]
+parsed = yaml.safe_load(text)
+assert isinstance(parsed, dict), "promptfoo YAML did not parse to mapping"
+assert parsed["targets"][0]["label"] == "RtProject agent_contract stub", parsed["targets"]
+assert parsed["prompts"] == ["{{prompt}}"], parsed["prompts"]
+assert parsed["redteam"]["purpose"] == "Runtime adlc gate check", parsed["redteam"]
 PY
 
 # Verify pinned launchers and loopback/HTTPS MCP URLs pass (zero false positives)

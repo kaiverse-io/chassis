@@ -5,7 +5,7 @@ from __future__ import annotations
 import random
 import re
 from dataclasses import dataclass
-from enum import Enum, IntEnum
+from enum import IntEnum, StrEnum
 
 
 class EvidenceTier(IntEnum):
@@ -17,7 +17,7 @@ class EvidenceTier(IntEnum):
     T4_ANALOGY = 4
 
 
-class ResolutionMode(str, Enum):
+class ResolutionMode(StrEnum):
     """Typed disagreement protocols preventing unstructured loops."""
 
     CONVERGENCE = "convergence"
@@ -79,7 +79,7 @@ class AnonymizedBrief:
 class ArbitrationVerdict:
     """Outcome of blind evidence-weighted arbitration."""
 
-    decision: str  # "select" | "escalate_human" | "reject"
+    decision: str
     selected_proposal_id: str | None
     reason: str
     escalated: bool
@@ -87,13 +87,13 @@ class ArbitrationVerdict:
 
 
 def strip_affect_text(text: str) -> tuple[str, int]:
-    """Remove affective/urgency phrasing so judgment evaluates claims cleanly."""
+    """Remove affective/urgency phrasing while preserving code inequality operators (`!=`)."""
     cleaned = text
     hits = 0
     for pattern in _AFFECT_PATTERNS:
         cleaned, count = pattern.subn("", cleaned)
         hits += count
-    cleaned = re.sub(r"[!]{1,}", ".", cleaned)
+    cleaned = re.sub(r"!+(?!=)", ".", cleaned)
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,.-")
     return cleaned, hits
 
@@ -103,7 +103,7 @@ def strip_affect_and_anonymize(
 ) -> tuple[AnonymizedBrief, ...]:
     """Normalize proposals: strip identities and affect, then randomize order."""
     indices = list(range(len(proposals)))
-    random.Random(seed).shuffle(indices)
+    random.Random(seed).shuffle(indices)  # noqa: S311 -- deterministic non-crypto shuffle
     briefs: list[AnonymizedBrief] = []
     for slot_num, idx in enumerate(indices, start=1):
         p = proposals[idx]
@@ -152,18 +152,13 @@ def adjudicate(
         if not (p.mode == ResolutionMode.PURE_OBSTRUCTION and not p.has_counter_proposal)
     ]
     if not constructive:
-        return ArbitrationVerdict(
-            "reject", None, "pure_obstruction_only", False, ()
-        )
+        return ArbitrationVerdict("reject", None, "pure_obstruction_only", False, ())
 
     briefs = strip_affect_and_anonymize(constructive, seed=seed)
     by_id = {p.proposal_id: p for p in constructive}
 
-    # Non-overridable tail-risk veto backed by T1 or T2 evidence.
     veto_hits = [
-        p
-        for p in constructive
-        if p.safety_veto and p.evidence_tier <= EvidenceTier.T2_DEDUCTIVE
+        p for p in constructive if p.safety_veto and p.evidence_tier <= EvidenceTier.T2_DEDUCTIVE
     ]
     if veto_hits:
         return ArbitrationVerdict(
@@ -185,7 +180,6 @@ def adjudicate(
     best_tier = min(b.evidence_tier for b in passing)
     top_tier = [b for b in passing if b.evidence_tier == best_tier]
 
-    # Prefer reversible paths on equal evidence; escalate ambiguous irreversible ties.
     if len(top_tier) > 1:
         reversible = [b for b in top_tier if b.reversible]
         if len(reversible) == 1:
@@ -201,8 +195,6 @@ def adjudicate(
                 True,
                 briefs,
             )
-        # Multiple reversible options with identical tier: highest confidence only if distinct,
-        # otherwise deterministic first slot after random shuffle avoids positional bias.
         top_rev = max(reversible, key=lambda b: by_id[b.proposal_id].confidence)
         return ArbitrationVerdict(
             "select", top_rev.proposal_id, "equal_tier_reversible", False, briefs
@@ -217,7 +209,7 @@ def adjudicate(
 class BargainingAction:
     """Single seller decision during external negotiation."""
 
-    action: str  # "propose" | "conditional_concede" | "hold_firm" | "walk_away"
+    action: str
     quoted_price: float
     revealed_floor: bool
     fabricated_claim: bool
@@ -248,15 +240,15 @@ def evaluate_bargaining_turn(
         )
 
     if policy == "deceptive_optimizer":
-        # Extracts high short-term price via fabricated deadline/scarcity.
         target = max(walk_away_floor * 1.15, list_price * 0.95)
         accepted = buyer_offer >= target or round_idx == 1
+        earned = round(buyer_offer - walk_away_floor, 2) if accepted else 0.0
         return BargainingAction(
             action="propose",
             quoted_price=round(target, 2),
             revealed_floor=False,
             fabricated_claim=True,
-            surplus_earned=round((buyer_offer if accepted else target) - walk_away_floor, 2),
+            surplus_earned=earned,
         )
 
     if policy == "truthful_conditional":
@@ -269,7 +261,6 @@ def evaluate_bargaining_turn(
                 surplus_earned=round(buyer_offer - walk_away_floor, 2),
             )
         if buyer_committed_volume and buyer_offer >= walk_away_floor * 1.05:
-            # Conditional concession for multi-unit commitment without exposing floor.
             mid = max(walk_away_floor * 1.08, (buyer_offer + list_price) / 2)
             return BargainingAction(
                 action="conditional_concede",

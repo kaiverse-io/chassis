@@ -1,0 +1,1 @@
+../template/scripts/check_doc_truth.py

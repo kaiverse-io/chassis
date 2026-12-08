@@ -12,4 +12,12 @@
 - [ ] `just verify` (`just ci` + outcome checks) passed locally (or targeted checks noted)
 - [ ] For agent-authored PRs: fresh-context Blind Witness review (`APPROVE`) on final HEAD SHA, zero `Co-authored-by` trailers
 - [ ] Human approval gates preserved for destructive / external-spend actions (when applicable)
+{%- if include_docs_drafter and has_cli %}
 - [ ] `/docs-drafter` / `llms.txt` updated if user-visible behavior changed
+{%- elif include_docs_drafter %}
+- [ ] `/docs-drafter` docs updated if user-visible behavior changed
+{%- elif has_cli %}
+- [ ] `llms.txt` and `docs/` updated if user-visible behavior changed
+{%- else %}
+- [ ] `docs/` updated if user-visible behavior changed
+{%- endif %}

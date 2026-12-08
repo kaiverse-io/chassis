@@ -15,6 +15,8 @@ from .manifest import CommandSpec
 
 _KEY_RE = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*):(?:\s+(.*))?$")
 _SUBKEY_RE = re.compile(r"^  +([A-Za-z][A-Za-z0-9_-]*):(?:\s+(.*))?$")
+_PLAYBOOK_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+_INLINE_COMMENT_RE = re.compile(r"\s+#(?:\s.*|$)")
 
 
 @dataclass(frozen=True)
@@ -39,7 +41,7 @@ def unquote_frontmatter_scalar(raw: str) -> str:
             return val[1:-1]
     if len(val) >= 2 and val[0] == "'" and val[-1] == "'":
         return val[1:-1].replace("''", "'")
-    return re.split(r"\s+#", val, maxsplit=1)[0].strip()
+    return _INLINE_COMMENT_RE.split(val, maxsplit=1)[0].strip()
 
 
 def _consume_indented_block(lines: list[str], idx: int, end: int) -> tuple[list[str], int]:
@@ -89,15 +91,27 @@ def parse_markdown_frontmatter(text: str) -> tuple[dict[str, str], str]:
     return meta, "\n".join(lines[end + 1 :]).strip()
 
 
+def _normalize_playbook_name(explicit_name: str | None, fallback_name: str, source: str) -> str:
+    if explicit_name is not None and explicit_name.strip():
+        candidate = explicit_name.strip()
+        if not _PLAYBOOK_NAME_RE.fullmatch(candidate):
+            raise ValueError(f"invalid playbook name {candidate!r} in {source}")
+        return candidate
+    slug = re.sub(r"[^a-z0-9_-]+", "-", fallback_name.strip().lower()).strip("-_")
+    if not _PLAYBOOK_NAME_RE.fullmatch(slug):
+        raise ValueError(f"invalid playbook name {fallback_name!r} in {source}")
+    return slug
+
+
 def _parse_playbook(text: str, *, fallback_name: str, source: str) -> Playbook | None:
     meta, body = parse_markdown_frontmatter(text)
     audience = (meta.get("audience") or meta.get("metadata.audience") or "operator").strip().lower()
     if audience == "developer":
         return None
-    name = meta.get("name") or fallback_name
+    name = _normalize_playbook_name(meta.get("name"), fallback_name, source)
     description = meta.get("description") or _first_heading_or_line(body)
     return Playbook(
-        name=name.strip(),
+        name=name,
         description=description.strip(),
         audience=audience or "operator",
         source=source,

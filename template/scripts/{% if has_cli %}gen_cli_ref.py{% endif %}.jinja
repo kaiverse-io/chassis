@@ -49,6 +49,10 @@ def render(parser: argparse.ArgumentParser, *, prog: str) -> str:
 
     specs = manifest.collect_manifest(parser, prog="")
     lines = [
+        "---",
+        'description: "Generated CLI command reference and effect tiers."',
+        "---",
+        "",
         "# CLI Command Reference",
         "",
         "Generated from the live CLI parser. Do not edit by hand; run:",

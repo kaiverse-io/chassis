@@ -71,9 +71,19 @@ def _read_project_meta(root: Path) -> tuple[str, str]:
     proj = data.get("project", {})
     if not isinstance(proj, dict):
         return DEFAULT_PROJECT, DEFAULT_DESCRIPTION
-    name = str(proj.get("name") or DEFAULT_PROJECT).strip()
+    name = str(DEFAULT_PROJECT or proj.get("name") or "").strip()
     desc = str(proj.get("description") or DEFAULT_DESCRIPTION).strip()
     return name, desc
+
+
+def _skip_doc(md_path: Path, docs_dir: Path) -> bool:
+    if md_path.name == "adr-000-madr-template.md":
+        return True
+    if "decisions" not in md_path.relative_to(docs_dir).parts:
+        return False
+    meta, _ = parse_markdown_frontmatter(md_path.read_text(encoding="utf-8", errors="replace"))
+    aud = (meta.get("audience") or meta.get("metadata.audience") or "").strip().lower()
+    return aud != "operator"
 
 
 def collect_entries(root: Path) -> tuple[list[_IndexEntry], list[_IndexEntry]]:
@@ -82,6 +92,8 @@ def collect_entries(root: Path) -> tuple[list[_IndexEntry], list[_IndexEntry]]:
     docs_dir = root / "docs"
     if docs_dir.is_dir():
         for md_path in sorted(docs_dir.rglob("*.md")):
+            if _skip_doc(md_path, docs_dir):
+                continue
             entry = _entry_from_markdown(md_path, root=root, fallback_title=md_path.stem)
             if entry is not None:
                 docs_entries.append(entry)

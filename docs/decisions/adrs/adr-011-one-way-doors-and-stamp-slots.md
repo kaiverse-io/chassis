@@ -2,13 +2,17 @@
 kind: adr
 status: accepted
 owner: founder
-last_reviewed: 2026-11-06
+last_reviewed: 2026-12-07
 ---
 
 # ADR-011 — Deny one-way doors, reviewed MCP config, bounded AGENTS.md, and #10's slots
 
-- **Status:** Accepted (2026-11-06)
+- **Status:** Accepted (2026-11-06); amended 2026-12-07
 - **Deciders:** founder
+
+> **AMENDED 2026-12-07:** `_ci-agents-size` tightened the `AGENTS.md` ceiling from `200` to `120`
+> lines (`v0.26.0`), and `.agents/hooks.json` + `scripts/workflow_guard.py` extends destructive
+> git, hook-bypass, and host credential-store protections to Antigravity and Claude Code hooks.
 
 ## Context
 

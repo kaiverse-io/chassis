@@ -6,19 +6,19 @@
 
   "features": {
     "ghcr.io/devcontainers/features/github-cli:1": {},
-    "ghcr.io/devcontainers/features/node:1": { "version": "22" },
-    // Docker-outside-of-docker, enabled by default — see
-    // template/.devcontainer/devcontainer.json.jinja (enable_docker_outside_of_docker)
+    "ghcr.io/devcontainers/features/node:1": { "version": "22", "installYarnUsingApt": false },
+    // Docker-outside-of-docker (opt-in in template, default: false — see
+    // template/.devcontainer/devcontainer.json.jinja enable_docker_outside_of_docker)
     // for the full rationale. `moby: false` avoids a known apt-repo network failure —
     // see agent memory devcontainer-docker-outside-of-docker-moby.md.
     "ghcr.io/devcontainers/features/docker-outside-of-docker:1": { "moby": false, "dockerDashComposeVersion": "none" }
   },
 
-  // Generate the shadow settings.json (mounted below) as `{}` before the container
-  // starts, if absent. It's gitignored, not tracked — Claude Code writes live per-dev
-  // prefs into it. Runs on the host, so the bind source is a real file, never a
-  // Docker-created directory. See docs/explanation/devcontainer-persistence.md / ADR-003.
-  "initializeCommand": "test -f .devcontainer/claude-user-settings.json || echo '{}' > .devcontainer/claude-user-settings.json",
+  // Generate the shadow settings.json and host ~/.claude.json (mounted below) as `{}`
+  // before the container starts, if absent. Runs on the host, so both bind sources are
+  // always real files, never Docker-created root-owned directories. See ADR-003 and
+  // docs/explanation/devcontainer-persistence.md.
+  "initializeCommand": "([ -f .devcontainer/claude-user-settings.json ] || printf '{}\\n' > .devcontainer/claude-user-settings.json) && ([ -f \"$HOME/.claude.json\" ] || printf '{}\\n' > \"$HOME/.claude.json\")",
   "postCreateCommand": "bash .devcontainer/post-create.sh",
 
   // See template/.devcontainer/devcontainer.json.jinja for the full rationale — kept

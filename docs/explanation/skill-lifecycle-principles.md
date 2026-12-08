@@ -184,7 +184,7 @@ Mimamsa sorts prescribed action into four kinds, plus the corrective:
 |---|---|---|---|
 | **Nitya** (always) | Obligatory, regular, no occasion needed. | A and B: always-on gates and ratchets | CI, lint, coverage ratchet, AGENTS.md size cap. |
 | **Naimittika** (on occasion) | Required when a specific event occurs. | C: on-demand | `/state-machine-audit` on stateful workflow changes, `/adversarial-audit` before release, `/dev-coach` after a correction. |
-| **Kamya** (desire-driven) | Optional, done to reach a chosen aim. | Opt-in Copier questions | `include_ub_mode` recipes, AI Engineer Coach, release automation. |
+| **Kamya** (desire-driven) | Optional, done to reach a chosen aim. | Opt-in Copier questions | `include_iac`, `has_runtime_agent`, `has_cli`, release automation. |
 | **Nishiddha** (prohibited) | Not to be done. | Deny rules, forbidden patterns | `--no-verify`, force-push, `reset --hard`, hardcoded secrets. |
 | **Prayashchitta** (corrective) | What to do after a lapse. | Fix stage | Incident leads to a deterministic check. |
 
@@ -211,7 +211,7 @@ The niyamas (YS 2.32) are the observances:
 | Observance | Meaning | Rule | Enforced by |
 |---|---|---|---|
 | **Shaucha** (cleanliness) | Keep the working surface clean. | Lint, format, no dead files, valid frontmatter. | Pre-commit, `_ci-skills` (#21). |
-| **Santosha** (contentment) | Know when it is enough. | Every task and skill has a stop condition. No work for its own sake. | Explicit completion criteria and `<=100`-line lean budget enforced on every `SKILL.md` (`_ci-skills`). |
+| **Santosha** (contentment) | Know when it is enough. | Every task and skill has a stop condition. No work for its own sake. | Explicit completion criteria, `<=120`-line lean coaching budget (`collect_signals.py`), and `500`-line hard body cap (`_ci-skills`). |
 | **Tapas** (discipline) | Keep the standard when it is inconvenient. | Gates are not skipped. A failing gate is fixed, not bypassed. | `--no-verify` denied; self-weakening opengrep rules. |
 | **Svadhyaya** (self-study) | Study one's own work. | The system reads its own record. | Observe stage; `dev-coach`. |
 | **Ishvara pranidhana** (offering up) | Hand the work over rather than own it. | The doer offers the result for review and does not self-approve. Read here as an analogy, not a theological claim. | Autonomy ceiling, below. |
@@ -295,9 +295,9 @@ is the nishiddha and ahimsa layer; ADR-004 is the exclusion of interceptors; `de
 Items 1–6 shipped in `chassis` `v0.17`–`v0.27`:
 
 1. **Shipped (`ADR-013`):** Autonomy ceiling, lifecycle states, and adaptation protocol recorded.
-2. **Shipped (`just _ci-skills` + `scripts/check_mcp_and_skills.py`):** Skill frontmatter (`status`, `owner`, `last_reviewed`), `<=100`-line lean ceiling, hidden-Unicode / prompt-injection scanner, and vendored `UPSTREAM.md` + `SHA256SUMS` provenance checks.
-3. **Shipped (`scripts/workflow_guard.py`):** Metadata-only `.agents/memory/friction.jsonl` capture across Antigravity and Claude Code hooks.
-4. **Shipped (`scripts/workflow_guard.py`):** `.agents/memory/skill-runs.jsonl` invocation telemetry without logging prompt text or file contents.
+2. **Shipped (`just _ci-skills` + `scripts/check_mcp_and_skills.py`):** Skill frontmatter (`metadata.state`, `owner`, `last_reviewed`), `<=120`-line lean coaching budget (`500`-line hard body cap in `_ci-skills`), hidden-Unicode / prompt-injection scanner, and vendored `UPSTREAM.md` + `SHA256SUMS` provenance checks.
+3. **Shipped (`scripts/workflow_guard.py`):** Metadata-only machine-local `~/.local/state/workflow-guard/friction.jsonl` capture across Antigravity and Claude Code hooks.
+4. **Shipped (`.claude/hooks/log-skill-run.sh`):** Gitignored `.agents/memory/skill-runs.jsonl` invocation telemetry across Claude Code (`UserPromptSubmit`) and Antigravity (`PreInvocation`) without logging prompt text or file contents.
 5. **Shipped (`/dev-coach` + `v0.26.0` prune pass):** `prune_signals` reporting and retirement of zero-lift prose skills (`ub-mode` prose skill, vendored `security-audit` pack, `arch-review`, `product-discovery`) in favor of lean `<=100`-line skills (`/adversarial-audit`, `/research`, `/state-machine-audit`, `/dev-coach`).
 6. **Shipped (`evals/dev/` + `just eval-gate`):** Golden ablation harness with clean-tree provenance envelopes.
 7. **Downstream Plane-2 scope:** In a runtime project that scaffolds unattended agent homes, apply the same provenance, hygiene, and human-gated promotion checks to those runtime homes once its message round-trip is active.

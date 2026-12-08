@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -12,9 +13,10 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from .manifest import MCP_ALLOWED_EFFECTS, CommandSpec, collect_manifest
-from .schemas import load_answer_schema, resolve_schema_path
+from .schemas import load_answer_schema, resolve_schema_path, validate_against_schema
 
 PROTOCOL = "2025-06-18"
+MAX_LINE_BYTES = 4 * 1024 * 1024
 
 ToolHandler = Callable[[dict[str, Any]], Any]
 
@@ -26,6 +28,18 @@ class _ToolEntry:
     input_schema: dict[str, Any]
     output_schema: dict[str, Any] | None
     handler: ToolHandler | None
+
+
+def _rpc_error(ident: Any, code: int, message: str) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": ident, "error": {"code": code, "message": message}}
+
+
+def _is_valid_rpc_id(value: Any) -> bool:
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, str | int):
+        return True
+    return isinstance(value, float) and math.isfinite(value)
 
 
 def load_tool_output_schema(
@@ -101,25 +115,28 @@ class McpServer:
         """Return registered MCP tool names in deterministic order."""
         return sorted(self._tools)
 
-    def handle(self, message: Mapping[str, Any]) -> dict[str, Any] | None:
-        """Process one JSON-RPC 2.0 message; return None for notifications."""
+    def handle(self, message: Any) -> dict[str, Any] | None:
+        """Process one JSON-RPC 2.0 message; return None for valid notifications."""
+        if not isinstance(message, Mapping):
+            return _rpc_error(None, -32600, "invalid request: message must be a JSON object")
+        has_id = "id" in message
+        raw_id = message.get("id")
+        if has_id and not _is_valid_rpc_id(raw_id):
+            return _rpc_error(None, -32600, "invalid request: id must be a string or number")
         method = message.get("method")
-        ident = message.get("id")
-        if ident is None:
+        if message.get("jsonrpc") != "2.0" or not isinstance(method, str) or not method.strip():
+            return _rpc_error(raw_id if has_id else None, -32600, "invalid request")
+        if not has_id:
             return None
         if method == "initialize":
-            return self._handle_initialize(ident, message.get("params"))
+            return self._handle_initialize(raw_id, message.get("params"))
         if method == "ping":
-            return {"jsonrpc": "2.0", "id": ident, "result": {}}
+            return {"jsonrpc": "2.0", "id": raw_id, "result": {}}
         if method == "tools/list":
-            return self._handle_list(ident)
+            return self._handle_list(raw_id)
         if method == "tools/call":
-            return self._handle_call(ident, message.get("params"))
-        return {
-            "jsonrpc": "2.0",
-            "id": ident,
-            "error": {"code": -32601, "message": f"method not found: {method}"},
-        }
+            return self._handle_call(raw_id, message.get("params"))
+        return _rpc_error(raw_id, -32601, f"method not found: {method}")
 
     def _handle_initialize(self, ident: Any, params: Any) -> dict[str, Any]:
         req = params if isinstance(params, Mapping) else {}
@@ -149,34 +166,40 @@ class McpServer:
 
     def _handle_call(self, ident: Any, params: Any) -> dict[str, Any]:
         if not isinstance(params, Mapping):
-            return {
-                "jsonrpc": "2.0",
-                "id": ident,
-                "error": {"code": -32602, "message": "params must be an object"},
-            }
+            return _rpc_error(ident, -32602, "params must be an object")
         tool_name = str(params.get("name") or "")
         raw_args = params.get("arguments")
         args = {} if raw_args is None else raw_args
         if not isinstance(args, Mapping):
-            return _tool_result(ident, "arguments must be an object", is_error=True)
+            return _rpc_error(ident, -32602, "arguments must be an object")
         entry = self._tools.get(tool_name)
         if entry is None:
             return _tool_result(ident, f"unknown tool: {tool_name}", is_error=True)
         if entry.handler is None:
             return _tool_result(ident, f"no handler registered for: {tool_name}", is_error=True)
+        arg_dict = dict(args)
+        in_errors = validate_against_schema(arg_dict, entry.input_schema)
+        if in_errors:
+            return _rpc_error(ident, -32602, f"invalid arguments: {'; '.join(in_errors)}")
         try:
-            output = entry.handler(dict(args))
+            output = entry.handler(arg_dict)
         except Exception as exc:  # noqa: BLE001 -- MCP tool boundary returns JSON-RPC error text
             return _tool_result(ident, str(exc), is_error=True)
+        structured: dict[str, Any] | None = None
+        if entry.output_schema is not None:
+            out_errors = validate_against_schema(output, entry.output_schema)
+            if out_errors:
+                return _tool_result(
+                    ident,
+                    f"tool output failed outputSchema: {'; '.join(out_errors)}",
+                    is_error=True,
+                )
+            if isinstance(output, Mapping):
+                structured = dict(output)
         text = (
             output
             if isinstance(output, str)
             else json.dumps(output, indent=2, ensure_ascii=False, default=str)
-        )
-        structured = (
-            dict(output)
-            if (entry.output_schema is not None and isinstance(output, Mapping))
-            else None
         )
         return _tool_result(ident, text, is_error=False, structured_content=structured)
 
@@ -220,6 +243,10 @@ def build_mcp_server(
                 f"command '{spec.path}' has effect '{spec.effect}' and cannot be exposed via MCP"
             )
         tname = _tool_name(name, spec.path)
+        if tname in tools:
+            raise ValueError(
+                f"duplicate MCP tool name {tname!r} generated for command {spec.path!r}"
+            )
         desc = descriptions.get(spec.path) or descriptions.get(tname) or spec.summary or spec.path
         schema = (
             dict(spec.schema) if spec.schema is not None else {"type": "object", "properties": {}}
@@ -241,29 +268,45 @@ def build_mcp_server(
     return McpServer(name=name, version=version, tools=tools)
 
 
+def _drain_oversized_line(src: TextIO, initial: str) -> None:
+    cur = initial
+    while not cur.endswith("\n"):
+        cur = src.readline(65536)
+        if not cur:
+            break
+
+
 def serve_stdio(
     server: McpServer,
     *,
     stdin: TextIO | None = None,
     stdout: TextIO | None = None,
+    max_line_bytes: int = MAX_LINE_BYTES,
 ) -> int:
     """Serve MCP JSON-RPC 2.0 line-delimited messages over stdin/stdout."""
+    if max_line_bytes <= 0:
+        raise ValueError("max_line_bytes must be positive")
     src = stdin or sys.stdin
     dst = stdout or sys.stdout
-    for line in src:
-        stripped = line.strip()
-        if not stripped:
-            continue
-        try:
-            message = json.loads(stripped)
-        except ValueError:
-            reply: dict[str, Any] | None = {
-                "jsonrpc": "2.0",
-                "id": None,
-                "error": {"code": -32700, "message": "parse error"},
-            }
+    while True:
+        line = src.readline(max_line_bytes + 1)
+        if not line:
+            break
+        if len(line) > max_line_bytes or len(line.encode("utf-8")) > max_line_bytes:
+            _drain_oversized_line(src, line)
+            reply: dict[str, Any] | None = _rpc_error(
+                None, -32600, f"request exceeds {max_line_bytes} bytes"
+            )
         else:
-            reply = server.handle(message) if isinstance(message, Mapping) else None
+            stripped = line.strip()
+            if not stripped:
+                continue
+            try:
+                message = json.loads(stripped)
+            except ValueError:
+                reply = _rpc_error(None, -32700, "parse error")
+            else:
+                reply = server.handle(message)
         if reply is not None:
             dst.write(json.dumps(reply, ensure_ascii=False) + "\n")
             dst.flush()

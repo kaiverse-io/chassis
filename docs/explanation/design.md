@@ -159,13 +159,13 @@ flowchart BT
 |---|---|---|---|---|
 | **Substrate** | What does this even run on? | — | Devcontainer's 4-sub-layer model: image → toolchain → cache volumes → host mounts | — |
 | **Governance** | Is the *agent* allowed to take this action? | — | Per-harness config — `.agents/hooks.json` (Antigravity) + `.claude/settings.json` (Claude Code) invoking `scripts/workflow_guard.py`, `.codex/config.toml` + `.codex/rules/` (Codex CLI), `GOOSE_MODE` (goose) — plus `AGENTS.md` Hard rules & invariants; see [Harness neutrality](#harness-neutrality-whats-guaranteed-vs-whats-harness-specific) for what each actually guarantees | A |
-| **Guardrails** | Does the *code* meet the bar? | — | ruff, mypy, import-linter, `check_anti_slop.py`, `check_mcp_and_skills.py`, vendored SHA-256 opengrep taint + self-weakening rules, gitleaks, zizmor, osv-scanner, `ARCHITECTURE.md` coverage (`just ci-arch`) | A |
+| **Guardrails** | Does the *code* meet the bar? | — | ruff, mypy, import-linter, `check_anti_slop.py`, `check_doc_truth.py`, `check_mcp_and_skills.py`, vendored SHA-256 opengrep taint + self-weakening rules, gitleaks, zizmor, osv-scanner, `ARCHITECTURE.md` coverage (`just ci-arch`) | A |
 | **Prompts** | Where do prompts live, how are they versioned? | F2 — Own your Prompts | `prompts/` convention; no inline literal over 200 chars | A |
 | **Ratchet** | What quality bar only ever goes up? | — | Coverage floor (`coverage_fail_under` Copier answer → `fail_under` + `--cov-fail-under`, CI via `just ci-test`), `.anti-slop-baseline.txt` legacy comment-ratio diff-ratchet, diff-scoped AST mutation check (`mutate_diff.py`), complexity ceiling | B |
 | **Memory** | What did we deliberately choose to remember forever? | — (adjacent to F3, but curated not automatic) | `.agents/memory/` — git-tracked, one file per insight, `MEMORY.md` index | A (git-tracked) |
 | **Context Engineering** | How does the agent spend fewer tokens re-discovering what's already known? | F3 — Own your Context Window | `graphify` (structure), `ctx` (session recall) | C |
 | **Tools/Skills** | How do new capabilities get provisioned, portably? | — | `.agents/skills/` (SKILL.md open standard) + `.claude/skills` symlink — canonical-then-adapt | C |
-| **Coaching** | How does friction turn into a durable rule? | — (meta: F2/F3 applied reflexively) | `/dev-coach`, `/adversarial-audit`, `/research`, `/state-machine-audit`, AI Engineer Coach, `codeburn`/`abtop` — consumes Memory + Context Engineering + Tools | C |
+| **Coaching** | How does friction turn into a durable rule? | — (meta: F2/F3 applied reflexively) | `/dev-coach`, `/adversarial-audit`, `/research`, `/state-machine-audit`, `codeburn`/`abtop` — consumes Memory + Context Engineering + Tools | C |
 | **Readiness** | What's provisioned now so it's trivial to activate later? | — | `evals/dev/` (plus opt-in `evals/runtime/`), ADLC agent-change gate | D |
 
 ### Determinism is the point of the Foundation group
@@ -212,8 +212,8 @@ Chassis's Plane 1 *is* the harness plane — the layer between the model and the
 settings, hooks, permissions, context tools, the observation path. Any tool proposed for the
 cockpit gets classified by **where it sits in the agent's observation/action path**:
 
-1. **Observers** — read session logs or repo state after the fact (`codeburn`, `abtop`,
-   AI Engineer Coach). Admissible, with version pinning.
+1. **Observers** — read session logs or repo state after the fact (`codeburn`, `abtop`).
+   Admissible, with version pinning.
 2. **Advisors** — on-demand, agent-invoked, purely additive context (`graphify` queries,
    `ctx search`, skills, memory). Admissible — their failure mode is staleness or non-use,
    not deception. This is bucket C's definition.
@@ -248,7 +248,7 @@ chassis earns that claim unconditionally; the rest has a real adapter per
 harness, each with its own honestly-documented caveat.
 
 **Universal, because it runs outside any harness:** Guardrails (ruff, mypy,
-import-linter, `check_anti_slop.py`, `check_mcp_and_skills.py`, opengrep,
+import-linter, `check_anti_slop.py`, `check_doc_truth.py`, `check_mcp_and_skills.py`, opengrep,
 gitleaks, zizmor, osv-scanner, `ARCHITECTURE.md` coverage) and Ratchet
 (coverage floor, `.anti-slop-baseline.txt` diff-ratchet) execute in CI and
 pre-commit — they check the diff, not who or what produced it. A commit from
@@ -257,9 +257,12 @@ floor; nothing below it is a substitute.
 
 **Harness-specific, with real caveats — not yet universal:** Governance now
 has an adapter for four harnesses — `.agents/hooks.json` (Antigravity
-`PreToolUse`/`PostToolUse`/`Stop` hooks invoking `scripts/workflow_guard.py` +
-`scripts/surface_router.py`), `.claude/settings.json` (`permissions.allow`/`deny`
-+ lifecycle hooks invoking `scripts/workflow_guard.py`, Claude Code),
+`SessionStart`/`PreInvocation`/`PreToolUse`/`PostToolUse`/`Stop` hooks invoking
+`.claude/hooks/session-start-cockpit.sh`, `.claude/hooks/log-skill-run.sh`, and
+`scripts/workflow_guard.py`, which imports `surface_router.classify_paths`),
+`.claude/settings.json` (`permissions.allow`/`deny`
++ lifecycle hooks invoking `session-start-cockpit.sh`, `log-skill-run.sh`, and
+`scripts/workflow_guard.py`, Claude Code),
 `.codex/config.toml` + `.codex/rules/` (`approval_policy`, `sandbox_mode`, and
 a best-effort `--no-verify` denial, Codex CLI), and `GOOSE_MODE` via the
 devcontainer's `containerEnv` (goose) — but none of the four is unconditional
@@ -280,13 +283,15 @@ the way Guardrails/Ratchet are:
   `workflow_guard.py`'s shell parser — see `.codex/rules/default.rules`'s own
   comment for exactly what it does and doesn't catch.
 
-Friction and skill-run telemetry (`scripts/workflow_guard.py` writing
-`.agents/memory/friction.jsonl` and `skill-runs.jsonl`) works identically across
-Antigravity and Claude Code, while the `SessionStart` cockpit reminder and
-auto-memory convention remain Claude-Code-specific (`ctx` itself indexes 30+
-harnesses). `AGENTS.md` is harness-neutral by convention (the open standard);
-whether an agent actually *obeys* it without a hook behind it is up to that
-harness.
+Friction telemetry (`scripts/workflow_guard.py` writing machine-local
+`~/.local/state/workflow-guard/friction.jsonl`), skill-run logging
+(`.claude/hooks/log-skill-run.sh` writing gitignored `.agents/memory/skill-runs.jsonl`),
+and the `SessionStart` cockpit reminder (`.claude/hooks/session-start-cockpit.sh`)
+work across both Antigravity and Claude Code, while Claude Code's personal
+`~/.claude/projects/<slug>/memory` auto-memory path remains Claude-Code-specific
+(`ctx` itself indexes 30+ harnesses). `AGENTS.md` is harness-neutral by convention
+(the open standard); whether an agent actually *obeys* it without a hook behind it
+is up to that harness.
 
 The rule this implies: never design a safety property that only holds because
 one harness's hook fired. If it matters, it belongs in bucket A/B (CI, git) —
@@ -302,9 +307,9 @@ behind each harness's adapter shape.
 Chassis orders agent guidance and verification by determinism (`Codebase > Static Analysis > Runtime & Formal Verification > Minimal Prose`):
 
 1. **Level 1 — Codebase & Types:** Self-documenting symbols, strict `mypy` (`warn_unreachable`, `truthy-bool`), and active day-0 `.importlinter` contracts (`acyclic_siblings`, `private_modules`, `layers`, `forbidden` vendor imports in `core/`, including `TYPE_CHECKING`).
-2. **Level 2 — Fast Static & Anti-Slop Gates (`just preflight`, `<1s`):** Ruff (`TID251`/`TID252`, `C901`, `ERA`, `T20`, `PT`, `SIM`), `scripts/check_anti_slop.py` (assertion-free/mock-tautology test detection, `<=8%` `src/` comment budget with 5 explicit keep-clauses, rationale-required `# noqa`/`# type: ignore`, unsolicited `.md` sprawl gate, AI filler phrase gate), `just _ci-rule-enforcers` (verifies every `AGENTS.md` `Rule-to-enforcer map` row resolves to a real check), and `.opengrep/rules/`.
+2. **Level 2 — Fast Static, Doc-Truth & Anti-Slop Gates (`just preflight`, `<1s`):** Ruff (`TID251`/`TID252`, `C901`, `ERA`, `T20`, `PT`, `SIM`), `scripts/check_anti_slop.py` (assertion-free/mock-tautology test detection, `<=8%` `.py` non-citation comment budget exempting `[Why:`/ADR/RFC/issue/URL citations, `# noqa`/`# type: ignore` with `-- reason`, and SPDX/copyright/`CHASSIS-OWNED` headers while rejecting `# ──────` divider banners, unsolicited `.md` sprawl gate, AI filler phrase gate), `scripts/check_doc_truth.py` (deterministic doc-to-code verification of paths, links, `CODEOWNERS`, `just` recipes, `/<skill>` commands, Copier defaults, and headings), `just _ci-rule-enforcers` (verifies every `AGENTS.md` `Rule-to-enforcer map` row resolves to a real check), and `.opengrep/rules/`.
 3. **Level 3 — Runtime, Mutation & Formal Verification (`just ci` / `ci-remote`):** Pytest + Hypothesis (`dev` and `ci` profiles in `tests/conftest.py`), diff-scoped AST mutation testing (`scripts/mutate_diff.py` exposing assertion theatre), `scripts/check_formal_models.py` (`sync_commit` drift check + deterministic `.fsm.json` to Mermaid `stateDiagram-v2` compiler), and opt-in Plane-2 contracts: runtime-agent `PolicyEngine` consecutive-error circuit breakers + `agent_contract/ifc.py` information-flow taint lattice + `to_dict()`/`from_dict()` resumable checkpoint state, plus `agent_cli/` deterministic exit codes `0..4` and fail-closed `guard` (12-Factor Agents F5/F6/F7/F8/F9/F12).
-4. **Level 4 — Minimal Prose (`AGENTS.md <=120` lines, lean skills `<=100` lines):** Only non-mechanizable human judgment calls live in prose; `/dev-coach` routes every new correction through deterministic checks first (`/correct` prove-fail + diff-ratchet protocol).
+4. **Level 4 — Minimal Prose (`AGENTS.md <=120` lines, lean skills `<=100` lines):** Only non-mechanizable human judgment calls live in prose; `/dev-coach` routes every new correction through deterministic checks first (prove-fail + diff-ratchet protocol).
 
 ## The thin-chassis discipline
 
@@ -316,9 +321,8 @@ function: `just accept` stamps a throwaway project and checks its `just ci` pass
 
 ## How this relates to the other explanation docs
 
-- [The AI-usage cockpit](ai-usage-cockpit.md) — the Context Engineering and Coaching layers,
-  expanded: what each of the five tools does and how the loop closes back into `AGENTS.md`.
-- [Harness & cockpit](harness-and-cockpit.md) — per-harness governance adapters and day-to-day usage.
+- [Harness & cockpit](harness-and-cockpit.md) — per-harness governance adapters, Context
+  Engineering and Coaching cockpit tools (`codeburn`, `abtop`, `graphify`, `ctx`), and `/dev-coach`.
 - [Skill lifecycle principles](skill-lifecycle-principles.md) — skill promotion, ablation, and pruning rules.
 - [Customers & ICP](customers.md) — who chassis serves and the evidence-tagged assumption log.
 - [Meta-KPIs](meta-kpis.md) — how chassis measures itself against the four persona KPIs.

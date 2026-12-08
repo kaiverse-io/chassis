@@ -18,6 +18,9 @@ import importlib.util
 import json
 import pathlib
 import sys
+from typing import Any
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 _spec = importlib.util.spec_from_file_location(
     "evals_metrics", pathlib.Path(__file__).resolve().parents[1] / "metrics.py"
@@ -28,14 +31,25 @@ metrics = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(metrics)
 
 
+def _format_score(value: float, threshold: float) -> str:
+    rounded = round(value, 3)
+    if rounded == round(threshold, 3):
+        return f"{value:.6f}"
+    return f"{rounded:.3f}".rstrip("0").rstrip(".")
+
+
 def evaluate(
     path: pathlib.Path,
     *,
     manifest: pathlib.Path | None = None,
     allow_stale: bool = False,
-) -> dict:
+    require_provenance: bool = False,
+) -> dict[str, Any]:
     data = json.loads(path.read_text(encoding="utf-8"))
-    cases, k = data.get("cases"), int(data.get("k", 1))
+    cases = data.get("cases")
+    k = metrics.require_strict_int(data.get("k", 1), f"{path.name}: 'k'")
+    if k < 1:
+        raise ValueError(f"{path.name}: 'k' must be >= 1")
     if not isinstance(cases, list) or not cases:
         raise ValueError(f"{path.name}: 'cases' must be a non-empty list")
     floor = data.get("min_pass_hat_k")
@@ -59,7 +73,7 @@ def evaluate(
     mean_hat = sum(hat) / len(hat)
     problems: list[str] = []
     if mean_hat < floor:
-        problems.append(f"pass^{k} {round(mean_hat, 3)} below {floor}")
+        problems.append(f"pass^{k} {_format_score(mean_hat, float(floor))} below {floor}")
     expected_hashes: dict[str, str] = {}
     if manifest is not None and manifest.is_file():
         expected_hashes["definition_sha256"] = metrics.sha256_file(manifest)
@@ -68,6 +82,8 @@ def evaluate(
             data.get("provenance"),
             expected_hashes=expected_hashes,
             allow_stale=allow_stale,
+            require_provenance=require_provenance,
+            required_hash_keys=("definition_sha256",) if require_provenance else (),
             label=path.name,
         )
     )
@@ -87,18 +103,37 @@ def evaluate(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--dir", default="evals/runtime/golden", type=pathlib.Path)
-    parser.add_argument("--manifest", default="MANIFEST.sha256", type=pathlib.Path)
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
+    parser.add_argument(
+        "--dir", default=REPO_ROOT / "evals" / "runtime" / "golden", type=pathlib.Path
+    )
+    parser.add_argument("--manifest", default=REPO_ROOT / "MANIFEST.sha256", type=pathlib.Path)
     parser.add_argument(
         "--allow-stale", action="store_true", help="ignore drifted definition_sha256 in provenance"
     )
+    parser.add_argument(
+        "--require-provenance",
+        action="store_true",
+        help="fail when provenance or definition_sha256 is absent",
+    )
     args = parser.parse_args(argv)
-    files = sorted(p for p in args.dir.glob("*.json") if not p.name.endswith(".example.json"))
+    files = (
+        sorted(p for p in args.dir.glob("*.json") if not p.name.endswith(".example.json"))
+        if args.dir.is_dir()
+        else []
+    )
     if not files:
         print(f"::notice::no runtime fixtures in {args.dir}: no-op")
         return 0
-    results = [evaluate(p, manifest=args.manifest, allow_stale=args.allow_stale) for p in files]
+    results = [
+        evaluate(
+            p,
+            manifest=args.manifest,
+            allow_stale=args.allow_stale,
+            require_provenance=args.require_provenance,
+        )
+        for p in files
+    ]
     json.dump(results, sys.stdout, indent=2)
     sys.stdout.write("\n")
     bad = [r for r in results if not r["ok"]]

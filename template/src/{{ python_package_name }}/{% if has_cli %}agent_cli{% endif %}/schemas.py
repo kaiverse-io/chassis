@@ -27,6 +27,7 @@ def _candidate_paths(name: str, schemas_dir: Path) -> list[Path]:
         schemas_dir / f"{under_slug}.schema.json",
         schemas_dir / f"{raw}.json",
         schemas_dir / f"{dash_slug}.json",
+        schemas_dir / f"{under_slug}.json",
     ):
         if cand not in seen:
             seen.append(cand)
@@ -96,26 +97,68 @@ def load_answer_schema(
     return dict(parsed)
 
 
+def _validate_type_field(raw_type: Any, source: str, *, required: bool) -> list[str]:
+    if raw_type is None:
+        return [f"{source}: missing 'type' field"] if required else []
+    if isinstance(raw_type, str):
+        return (
+            [] if raw_type in _VALID_JSON_TYPES else [f"{source}: unsupported 'type' {raw_type!r}"]
+        )
+    if isinstance(raw_type, list) and raw_type:
+        bad = [t for t in raw_type if not isinstance(t, str) or t not in _VALID_JSON_TYPES]
+        return [f"{source}: unsupported 'type' entries {bad!r}"] if bad else []
+    return [f"{source}: invalid 'type' declaration {raw_type!r}"]
+
+
+def _validate_subschemas(schema: Mapping[str, Any], source: str) -> list[str]:
+    errors: list[str] = []
+    props = schema.get("properties")
+    if props is not None:
+        if not isinstance(props, Mapping):
+            errors.append(f"{source}: 'properties' must be an object")
+        else:
+            for key, sub in props.items():
+                child_src = f"{source}.properties.{key}"
+                if not isinstance(sub, Mapping):
+                    errors.append(f"{child_src}: property schema must be an object")
+                else:
+                    errors.extend(_validate_type_field(sub.get("type"), child_src, required=False))
+                    errors.extend(_validate_subschemas(sub, child_src))
+
+    addl = schema.get("additionalProperties")
+    if isinstance(addl, Mapping):
+        addl_src = f"{source}.additionalProperties"
+        errors.extend(_validate_type_field(addl.get("type"), addl_src, required=False))
+        errors.extend(_validate_subschemas(addl, addl_src))
+
+    items = schema.get("items")
+    if isinstance(items, Mapping):
+        item_src = f"{source}.items"
+        errors.extend(_validate_type_field(items.get("type"), item_src, required=False))
+        errors.extend(_validate_subschemas(items, item_src))
+    elif isinstance(items, list):
+        for idx, sub in enumerate(items):
+            idx_src = f"{source}.items[{idx}]"
+            if not isinstance(sub, Mapping):
+                errors.append(f"{idx_src}: item schema must be an object")
+            else:
+                errors.extend(_validate_type_field(sub.get("type"), idx_src, required=False))
+                errors.extend(_validate_subschemas(sub, idx_src))
+    return errors
+
+
 def validate_schema_document(
     schema: Mapping[str, Any],
     *,
     source: str = "<schema>",
 ) -> list[str]:
-    """Verify a parsed JSON schema file declares `$schema` and a valid `type`."""
+    """Verify a parsed JSON schema file declares `$schema` and valid `type` declarations."""
     errors: list[str] = []
     schema_uri = schema.get("$schema")
     if not isinstance(schema_uri, str) or not schema_uri.strip():
         errors.append(f"{source}: missing non-empty '$schema' field")
-    raw_type = schema.get("type")
-    if isinstance(raw_type, str):
-        if raw_type not in _VALID_JSON_TYPES:
-            errors.append(f"{source}: unsupported 'type' {raw_type!r}")
-    elif isinstance(raw_type, list) and raw_type:
-        bad = [t for t in raw_type if not isinstance(t, str) or t not in _VALID_JSON_TYPES]
-        if bad:
-            errors.append(f"{source}: unsupported 'type' entries {bad!r}")
-    else:
-        errors.append(f"{source}: missing 'type' field")
+    errors.extend(_validate_type_field(schema.get("type"), source, required=True))
+    errors.extend(_validate_subschemas(schema, source))
     return errors
 
 
@@ -153,7 +196,7 @@ def _matches_type(value: Any, expected: str) -> bool:
         return isinstance(value, list)
     if expected == "object":
         return isinstance(value, Mapping)
-    return True
+    return False
 
 
 def _json_equal(left: Any, right: Any) -> bool:
@@ -174,10 +217,22 @@ def _check_type(payload: Any, schema: Mapping[str, Any], path: str) -> str | Non
     raw_type = schema.get("type")
     if raw_type is None:
         return None
-    allowed = [raw_type] if isinstance(raw_type, str) else list(raw_type)
-    if any(_matches_type(payload, t) for t in allowed if isinstance(t, str)):
+    if isinstance(raw_type, str):
+        allowed = [raw_type]
+    elif (
+        isinstance(raw_type, Sequence)
+        and not isinstance(raw_type, str | bytes)
+        and len(raw_type) > 0
+        and all(isinstance(t, str) for t in raw_type)
+    ):
+        allowed = [str(t) for t in raw_type]
+    else:
+        return f"{path}: invalid schema 'type' declaration {raw_type!r}"
+    if any(t not in _VALID_JSON_TYPES for t in allowed):
+        return f"{path}: unsupported schema 'type' {' | '.join(allowed)}"
+    if any(_matches_type(payload, t) for t in allowed):
         return None
-    label = " | ".join(str(t) for t in allowed)
+    label = " | ".join(allowed)
     return f"{path}: expected {label}, got {type(payload).__name__}"
 
 

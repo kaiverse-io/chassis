@@ -40,10 +40,11 @@ Conventional commits are enforced (`feat:`, `fix:`, `docs:`, `chore:`, `refactor
   `docs/`) lives at the repo root, kept out of stamped projects by `copier.yml`'s
   `_subdirectory: template` (see [ADR-001](docs/decisions/adrs/adr-001-copier-subdirectory.md)).
 - Some root files (`.devcontainer/post-create.sh`, `.claude/settings.json`, `.claude/hooks/*`,
-  `.agents/hooks.json`, `scripts/{workflow_guard,surface_router,check_anti_slop}.py`, the
-  `dev-coach` skill, and `docs/explanation/harness-and-cockpit.md`) are **symlinks** into
-  `template/` so chassis dogfoods the exact file it ships — edit the target in `template/`, and
-  both chassis and every future stamped project get the fix.
+  `.agents/hooks.json`, `scripts/{workflow_guard,surface_router,check_anti_slop,check_doc_truth}.py`,
+  the `dev-coach` skill, `docs/decisions/adrs/adr-000-madr-template.md`, and
+  `docs/explanation/harness-and-cockpit.md`) are **symlinks** into `template/` so chassis dogfoods
+  the exact file it ships — edit the target in `template/`, and both chassis and every future
+  stamped project get the fix.
 
 ## Working locally
 
@@ -96,14 +97,12 @@ an update process just becomes silent staleness, so [Renovate](https://github.co
 - **GitHub Actions** are pinned to a commit SHA with a `# vX` comment
   ([OpenSSF Scorecard](https://scorecard.dev/)'s Pinned-Dependencies convention); Renovate keeps
   the SHA current via `pinDigests`.
-- **Shell-variable pins** (`UV_VERSION`, `PRE_COMMIT_VERSION`, `GITLEAKS_VERSION`,
-  `OPENGREP_VERSION`, `LYCHEE_VERSION`, `CODEBURN_VERSION`, `ABTOP_VERSION`, `GRAPHIFY_VERSION`,
-  `CTX_VERSION`, `JUST_VERSION`) are matched by a custom regex manager, keyed
+- **Shell-variable pins** (`UV_VERSION`, `JUST_VERSION`, `PRE_COMMIT_VERSION`, `GITLEAKS_VERSION`,
+  `OPENGREP_VERSION`, `LYCHEE_VERSION`, `CLAUDE_CODE_VERSION`, `CODEBURN_VERSION`, `ABTOP_VERSION`,
+  `GRAPHIFY_VERSION`, `CTX_VERSION`) are matched by a custom regex manager in `renovate.json`, keyed
   off the `# renovate: datasource=... depName=...` comment directly above each assignment — add
-  that same comment above any new pinned variable and Renovate picks it up automatically.
-- The **AI Engineer Coach commit pin** (`AEC_COMMIT`) is intentionally *not* Renovate-managed —
-  it tracks upstream `main` with no releases, so bumping it is a deliberate, manual act (verify
-  what changed before moving the pin), not something to rubber-stamp via an automated PR.
+  that same comment above any new pinned variable whose checksum is verified against an upstream
+  release `SHA256SUMS` / `.sha256` asset so Renovate bumps validate cleanly in CI.
 
 Every Renovate PR still has to pass `just ci` + `just accept` + the devcontainer build before
 merge — pinning + automation doesn't mean unattended merges, it means the *proposal* to update

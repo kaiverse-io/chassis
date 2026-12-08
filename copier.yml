@@ -24,7 +24,7 @@ python_package_name:
   type: str
   help: "Python package name — snake_case (e.g. 'acme_service')"
   default: "{{ project_name | lower | replace(' ', '_') | replace('-', '_') }}"
-  validator: "{% if not (python_package_name | regex_search('^[a-z][a-z0-9_]*$')) %}Must be a valid lowercase snake_case Python package identifier{% endif %}"
+  validator: "{% if not (python_package_name | regex_search('^[a-z][a-z0-9]*(_[a-z0-9]+)*$')) %}Must be a valid lowercase snake_case Python package identifier (no consecutive or trailing underscores){% endif %}"
 
 description:
   type: str
@@ -52,24 +52,9 @@ include_iac:
   help: "Add deterministic OpenTofu/Terraform IaC CI gates (`just ci-infra`: fmt, lockfile-pinned validate, `tofu test`, tflint, trivy config, conftest/OPA policy slot) and generic IaC safety rules? Off by default; enable for repos with `infra/`."
   default: false
 
-install_ai_coach:
-  type: bool
-  help: "Install AI Engineer Coach? Opt-in — it publishes no release, so enabling it builds a VS Code extension from upstream source (git clone + npm ci, pinned to a commit), and its Claude Code session-log support is unconfirmed."
-  default: false
-
 enable_docker_outside_of_docker:
   type: bool
   help: "Enable docker-outside-of-docker (forwards the host's docker.sock, for projects whose docker-compose.yml boots services beyond `app`)? Only works when the host itself runs Docker — leave off for a no-host-Docker remote/cloud devcontainer. Grants the container read-write access to the host's docker socket (post-create.sh chmod 666's it) — equivalent to root on the host, so this is opt-in, not a default."
-  default: false
-
-include_ub_mode:
-  type: bool
-  help: "Opt-in pinned quality gates (`just crap` / `just dry` / `just mutate` via unclebob/crapper, dryer, mutator). Deprecated note: only the deterministic `just` tools are stamped (the 214L prose skill was retired after showing 0.0 ablation lift). Default: false."
-  default: false
-
-include_security_audit:
-  type: bool
-  help: "Deprecated opt-in flag (kept for `copier update` compatibility). Use the lean `/adversarial-audit` skill shipped by default; heavy vendored multi-agent pack retired after 2.88x token ablation showed 0.0 lift. Default: false."
   default: false
 
 include_docs_drafter:

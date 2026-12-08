@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
 # chassis#45: dev-agent evals are separate from runtime evals, ship pass^k + cost per passing
 # trial, and the ablation gate is a no-op on a fresh stamp but blocks a regressing skill.
+# Runs on a disposable scratch copy so shared $tmpdir is never mutated.
 set -euo pipefail
 tmpdir="$1"
-cd "$tmpdir"
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+cp -a "$tmpdir/." "$work/"
+cd "$work"
+
 for f in evals/metrics.py evals/dev/ablate_skill.py evals/dev/golden/skill-ablation.example.json tests/test_evals.py; do
   test -f "$f" || { echo "FAIL: $f not stamped"; exit 1; }
 done
@@ -16,5 +22,4 @@ cat > evals/dev/golden/regress.json <<'JSON'
 {"skill":"bad","k":2,"cases":[{"id":"c1","baseline":{"trials":[true,true]},"with_skill":{"trials":[true,false]}}]}
 JSON
 if just eval-gate >/dev/null 2>&1; then echo "FAIL: eval-gate passed a regressing skill"; exit 1; fi
-rm evals/dev/golden/regress.json
 echo "ok: dev-agent eval gate wired"

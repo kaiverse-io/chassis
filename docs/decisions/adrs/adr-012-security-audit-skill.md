@@ -1,14 +1,21 @@
 ---
 kind: adr
-status: accepted
+status: superseded
 owner: founder
-last_reviewed: 2026-11-07
+last_reviewed: 2026-12-07
 ---
 
 # ADR-012 — Vendor cloudflare/security-audit-skill, opt-in and verbatim
 
-- **Status:** Accepted (2026-11-07)
+- **Status:** Superseded (2026-12-07; originally Accepted 2026-11-07)
 - **Deciders:** founder
+
+> **SUPERSEDED 2026-12-07 (v0.28.0):** Both the vendored ~5,300-line `security-audit` skill pack
+> and the `include_security_audit` Copier flag have been retired. Controlled ablation runs showed
+> `2.88x` token overhead with `0.0` defect-detection lift; it is replaced in every default stamp
+> by the lean `/adversarial-audit` skill (`<=100` lines), vendored SHA-256-pinned Opengrep
+> Python/FastAPI taint rules (`.opengrep/rules/vendor/`), and `scripts/check_mcp_and_skills.py`
+> (MCP03/MCP09 tool and skill poisoning scanner).
 
 ## Context
 

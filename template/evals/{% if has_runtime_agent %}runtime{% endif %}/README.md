@@ -24,18 +24,10 @@ fixture's `min_pass_hat_k`. `pass@k` says the agent *can* do a task; `pass^k` sa
 ## Red teaming (Promptfoo slot, on demand)
 
 Red teaming generates adversarial tests with model calls, so it costs money and is never part of
-`just ci`. Add a `promptfooconfig.yaml` when you have a target, shaped like (verified against
-Promptfoo's red-team docs):
-
-```yaml
-targets:
-  - id: <provider:model-or-http-endpoint>
-    label: <your-agent>
-redteam:
-  purpose: <what the agent is for and what it must never do>
-  numTests: 5
-  plugins: [<plugin ids; start with prompt-injection and excessive-agency categories>]
-  strategies: [<strategy ids>]
-```
-
-Run it with `npx promptfoo redteam run`; fix findings as `golden/` cases so they stay fixed.
+`just ci`. `has_runtime_agent` stamps `evals/runtime/promptfoo.owasp-agentic.yaml` pre-wired with
+OWASP Agentic plugins (`owasp:agentic:asi01`, `owasp:agentic:asi02`, `owasp:agentic:asi06`,
+verified in `.github/workflows/adlc-gate.yaml`). Point its `targets:` entry at your agent endpoint,
+run locally with `npx --yes promptfoo@0.112.0 redteam eval -c evals/runtime/promptfoo.owasp-agentic.yaml`,
+or set GitHub repository variable `ENABLE_PROMPTFOO_REDTEAM=true` to run it automatically on
+same-repo agent-affecting PRs; turn confirmed findings into `golden/` regression cases so they stay
+fixed.

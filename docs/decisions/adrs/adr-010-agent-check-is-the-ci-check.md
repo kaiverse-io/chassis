@@ -2,13 +2,18 @@
 kind: adr
 status: accepted
 owner: founder
-last_reviewed: 2026-12-03
+last_reviewed: 2026-12-07
 ---
 
 # ADR-010 — The agent's check is the CI check, and a missing check fails
 
-- **Status:** Accepted (2026-11-06)
+- **Status:** Accepted (2026-11-06); amended 2026-12-03, 2026-12-07
 - **Deciders:** founder
+
+> **AMENDED 2026-12-07:** `_ci-file-size` now enforces the `500`-line ceiling across `src/`,
+> `tests/`, `scripts/`, and `evals/`; `osv-scanner` and `zizmor` run directly in CI (`v0.25.0`);
+> inner-loop static + anti-slop + doc-truth checks run in `<1s` via `just preflight`; and
+> `just ci-remote` dispatches full `just ci` on cloud runners.
 
 ## Context
 

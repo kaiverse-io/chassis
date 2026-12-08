@@ -9,6 +9,17 @@ changed, tersely. Anything longer is in git history or an ADR.
 
 ---
 
+## [0.28.0](https://github.com/kaiverse-io/chassis/compare/v0.27.2...v0.28.0) (2026-12-07)
+
+
+### Features
+
+* add deterministic doc-to-code truthfulness gate (`scripts/check_doc_truth.py`), bring Antigravity skill-run logging (`log-skill-run.sh --antigravity`) and bare-host cockpit bootstrap (`bootstrap-global-harness.sh --with-cockpit`) to parity, generalize ADLC dispatch identifiers (`ADLC_*`), and retire dead/unlocked Copier flags (`install_ai_coach`, `include_ub_mode`, `include_security_audit`)
+
+### Bug Fixes
+
+* consolidate `ai-usage-cockpit.md` into `harness-and-cockpit.md`, fix `.agents/memory/` & ADR status/artifact drift, protect `scripts/check_mcp_and_skills.py` and `scripts/check_doc_truth.py` in `CODEOWNERS`, remove unsupported `gemini` target from `has_cli` tutorial, and trim leading blank line in `LICENSE.jinja`
+
 ## [0.27.2](https://github.com/kaiverse-io/chassis/compare/v0.27.1...v0.27.2) (2026-12-07)
 
 
@@ -195,7 +206,7 @@ changed, tersely. Anything longer is in git history or an ADR.
 * close the gap between chassis's determinism claims and what's enforced ([06663d7](https://github.com/kaiverse-io/chassis/commit/06663d7ebb6faf30d8a4aeef0c95f604829fdbd2))
 * exclude jinja agent docs from opengrep self-weakening ([8d8600f](https://github.com/kaiverse-io/chassis/commit/8d8600f0d9df12645705f0146864c384e69d2d8f))
 
-## [Unreleased]
+## [0.12.0] (2026-07-17)
 
 ### Added
 

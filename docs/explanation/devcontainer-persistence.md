@@ -1,7 +1,7 @@
 ---
 kind: explanation
 status: active
-last_reviewed: 2026-07-13
+last_reviewed: 2026-12-07
 ---
 
 # Devcontainer persistence: what survives a rebuild, and what doesn't
@@ -20,8 +20,8 @@ else. This template uses three different somewhere-elses, each with a different 
 | Mechanism | Survives rebuild? | Survives a different host? | Used for |
 |---|---|---|---|
 | **Git-tracked files** | Always | Always (it's in the repo) | `.agents/memory/`, source, docs — anything that should be portable to a fresh clone |
-| **Docker named volume** | Only if the volume itself isn't recreated | No — tied to this Docker daemon, and lives on its VM disk, not the host disk | `uv-cache`, `precommit-cache`, any project-specific data store (e.g. Postgres) |
-| **Host bind mount** | Only if the host path is itself durable | No — by definition, it's this host's path | `~/.claude` (the whole tree, including `/projects`), `~/.gitconfig`, `~/.ssh`, `~/.config/gh` — real host state you want visible inside the container; `~/.aws` is the same mechanism, added per-project when needed |
+| **Docker named volume** | Only if the volume itself isn't recreated | No — tied to this Docker daemon, and lives on its VM disk, not the host disk | `uv-cache`, `precommit-cache`, `pnpm-cache` (when `include_ts` is enabled), any project-specific data store (e.g. Postgres) |
+| **Host bind mount** | Only if the host path is itself durable | No — by definition, it's this host's path | `~/.claude` (the whole tree, including `projects/`), `~/.claude.json` (account, trust, and MCP state), `~/.gitconfig`, `~/.ssh`, `~/.config/gh`, plus opt-in `/var/run/docker.sock` (`enable_docker_outside_of_docker`) — real host state visible inside the container |
 
 The bind mount's "only if" is the one that bites people. `devcontainer.json`'s `mounts` array
 binds `${localEnv:HOME}/.claude` from whatever machine is running the devcontainer. On a laptop
@@ -61,7 +61,7 @@ everyone — the same reason `.env` is gitignored while `.env.example` is commit
 `.gitignore`, and `devcontainer.json`'s `initializeCommand` creates it as `{}` on the host before
 the container starts if it's absent (so the bind source is always a real file, never a
 Docker-created directory on a fresh clone). Project-specific Claude Code settings that genuinely need to travel with the repo
-(e.g. the OTEL config mentioned in [ai-usage-cockpit.md](ai-usage-cockpit.md)) belong in the
+(e.g. hooks, permissions, or future OTLP collector settings mentioned in [harness-and-cockpit.md](harness-and-cockpit.md)) belong in the
 *project-scoped* `.claude/settings.json` (committed, stamped by this template), which Claude Code
 already layers on top of the user-scoped one — that path was never part of the problem.
 
@@ -111,21 +111,23 @@ therefore silently orphan every prior session with no host-side trace.
 
 The principle this proved: **a "safety net" that's less durable than the thing it protects is a
 new failure mode, not a hedge.** `~/.claude/projects` now falls through to the plain `~/.claude`
-host bind mount, same as everything else under `~/.claude`. The remote/cloud durability gap the
-volume was trying to close is real, but nothing in this template currently runs on a
-remote/cloud devcontainer, and a volume that actively makes the common case worse is the wrong
-way to hedge against a case that doesn't apply yet. Revisit if and when a project on this
-template actually needs a remote/cloud runner — the git history of this file and
-`.devcontainer/docker-compose.yml` has the exact mechanism, should that day come.
+host bind mount, same as everything else under `~/.claude`. Headless cloud sandboxes and CI jobs
+instead run against the stamped repository's two-stage `Layer 1 (runtime)` container image
+(`.github/workflows/runtime-image.yaml`) or `just ci-remote` with zero host mounts, keeping
+interactive devcontainer persistence optimized for local Docker hosts.
 
 ## What this means for tools that keep their own state
 
-One AI-usage cockpit tool ([docs/explanation/ai-usage-cockpit.md](ai-usage-cockpit.md)) keeps
-meaningful local state that isn't covered by any of the above: `ctx`'s session-history index
-(`~/.ctx`). It has no volume in this template — it's rebuilt from scratch (`ctx setup`, re-run
-by `post-create.sh`) every time, and it self-heals by re-indexing existing session transcripts,
-so nothing is lost as long as the transcripts themselves survived (see above). Nesting a named
-volume at its data path would "fix" rebuild persistence the same way `claude-projects` once did
-— meaning it would carry the identical durability trap on a local Docker Desktop devcontainer.
-Don't, unless it's paired with the bind-mount-first reasoning above and a real remote/cloud
-target.
+Two local tools documented in [docs/explanation/harness-and-cockpit.md](harness-and-cockpit.md)
+keep working state outside the three mechanisms above:
+
+- **`ctx`'s session-history index (`~/.ctx`):** rebuilt automatically via `ctx setup` in
+  `post-create.sh` and `session-start-cockpit.sh`, self-healing by re-indexing surviving session
+  transcripts.
+- **`workflow_guard.py`'s local state (`~/.local/state/workflow-guard/`):** stores machine-local
+  `friction.jsonl` and `stop-seen.json`. Inside a devcontainer (without a host mount at
+  `~/.local/state`), this directory lives on the container's writable layer and resets on rebuild,
+  whereas bare-host harness runs persist it across sessions in the user's home directory.
+
+Nesting a named volume at either path would carry the same Docker Desktop volume-recreation trap
+`claude-projects` hit above. Keep durable lessons in git-tracked `.agents/memory/` instead.

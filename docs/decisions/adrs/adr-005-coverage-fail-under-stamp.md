@@ -2,13 +2,19 @@
 kind: adr
 status: accepted
 owner: platform
-last_reviewed: 2026-08-02
+last_reviewed: 2026-12-07
 ---
 
 # ADR-005 — Stamp the coverage floor via Copier (`coverage_fail_under`)
 
-- **Status:** Accepted (2026-08-02)
+- **Status:** Accepted (2026-08-02); amended 2026-12-07
 - **Deciders:** founder
+
+> **AMENDED 2026-12-07:** `--cov-fail-under={{ coverage_fail_under }}` moved out of
+> `pyproject.toml` pytest `addopts` into `template/justfile.jinja`'s `ci-test` recipe so targeted
+> `just test-fast <paths>` runs do not fail whole-package coverage thresholds during inner-loop
+> edits. `fail_under = {{ coverage_fail_under }}` remains in `pyproject.toml`, and
+> `just _ci-gate-integrity` enforces parity between both sites.
 
 ## Context
 
