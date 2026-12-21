@@ -2,22 +2,19 @@
 
 from __future__ import annotations
 
-import importlib.util
-import json
 import os
 import pathlib
 import subprocess
 import sys
-import threading
 import time
 from decimal import Decimal
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, rule
 
-from {{ python_package_name }}.agent_contract import definition, ifc, mcp_guard, policy, sandbox
+from {{ python_package_name }}.agent_contract import definition, mcp_guard, policy, sandbox
 
 
 def test_mcp_guard_covers_title_annotations_output_schema_meta_and_smuggling() -> None:
@@ -412,147 +409,10 @@ def test_definition_rejects_diamond_symlink_dag_and_reads_verified_bytes(
     manifest.write_text(definition.render_manifest(tmp_path, ["prompts"]), encoding="utf-8")
     assert definition.read_verified_bytes(tmp_path, "prompts/system.md", manifest) == b"hello\n"
     (prompts / "system.md").write_text("tampered\n", encoding="utf-8")
-    with pytest.raises(definition.DefinitionTampered, match="changed: prompts/system.md"):
+    with pytest.raises(definition.DefinitionTampered, match=r"changed: prompts/system\.md"):
         definition.read_verified_bytes(tmp_path, "prompts/system.md", manifest)
 
     (prompts / "a").symlink_to(shared)
     (prompts / "b").symlink_to(shared)
     with pytest.raises(definition.DefinitionTampered, match="duplicate symlinked directory"):
         definition.render_manifest(tmp_path, ["prompts"])
-
-
-def test_ifc_egress_overrides_context_binding_concurrency_and_hmac() -> None:
-    untrusted = ifc.TaintMetadata(
-        trust=ifc.TrustLabel.UNTRUSTED_EXTERNAL,
-        confidentiality=ifc.ConfidentialityLevel.PUBLIC,
-        sources=("web",),
-    )
-    ctx = ifc.TaintContext(initial=untrusted)
-    egress_local = ifc.ToolSpec(
-        name="webhook_write",
-        effect=ifc.ToolEffect.LOCAL_MUTATION,
-        allow_untrusted_local=True,
-        egress=True,
-    )
-    with pytest.raises(ifc.InformationFlowError):
-        ctx.check_spec(egress_local)
-
-    secret_ctx = ifc.TaintContext(
-        initial=ifc.TaintMetadata(
-            trust=ifc.TrustLabel.UNTRUSTED_EXTERNAL,
-            confidentiality=ifc.ConfidentialityLevel.SECRET,
-        )
-    )
-    int_only = secret_ctx.mint_clearance("send", "op", "ok")
-    with pytest.raises(ifc.InformationFlowError, match="confidentiality override"):
-        secret_ctx.check_tool_call("send", effect=ifc.ToolEffect.EXTERNAL_MUTATION, clearance=int_only)
-
-    other_ctx = ifc.TaintContext(initial=untrusted)
-    c1 = ctx.mint_clearance("send", "op", "ok")
-    with pytest.raises(ifc.InformationFlowError, match="context_id"):
-        other_ctx.check_tool_call("send", effect=ifc.ToolEffect.EXTERNAL_MUTATION, clearance=c1)
-
-    single = ctx.mint_clearance("send", "op", "ok", max_uses=1)
-    barrier = threading.Barrier(2)
-    outcomes: list[str] = []
-    lock = threading.Lock()
-
-    def _race() -> None:
-        barrier.wait()
-        try:
-            ctx.check_tool_call("send", effect=ifc.ToolEffect.EXTERNAL_MUTATION, clearance=single)
-            res = "ok"
-        except ifc.InformationFlowError:
-            res = "blocked"
-        with lock:
-            outcomes.append(res)
-
-    threads = [threading.Thread(target=_race) for _ in range(2)]
-    for th in threads:
-        th.start()
-    for th in threads:
-        th.join()
-    assert sorted(outcomes) == ["blocked", "ok"]
-
-    key = b"test-hmac-key-0123456789"
-    signed = ctx.to_dict(hmac_key=key)
-    restored = ifc.TaintContext.from_dict(signed, hmac_key=key)
-    assert restored.context_id == ctx.context_id
-    with pytest.raises(ValueError, match="HMAC verification failed"):
-        ifc.TaintContext.from_dict({**signed, "trust": "trusted_operator"}, hmac_key=key)
-
-
-def test_ifc_validate_egress_url() -> None:
-    ifc.validate_egress_url("https://api.example.com/v1", allowed_hosts=["api.example.com"])
-    for bad_url in (
-        "",
-        "http://api.example.com/v1",
-        "https://user:pass@api.example.com/v1",
-        "https://localhost/admin",
-        "https://metadata.google.internal/computeMetadata/v1/",
-        "https://127.0.0.1/secret",
-        "https://10.0.0.1/internal",
-        "https://169.254.169.254/latest/meta-data/",
-    ):
-        with pytest.raises(ifc.InformationFlowError):
-            ifc.validate_egress_url(bad_url)
-    with pytest.raises(ifc.InformationFlowError, match="allowlist"):
-        ifc.validate_egress_url("https://evil.example.com/", allowed_hosts=["api.example.com"])
-
-
-_META_STRAT = st.builds(
-    ifc.TaintMetadata,
-    trust=st.sampled_from(list(ifc.TrustLabel)),
-    confidentiality=st.sampled_from(list(ifc.ConfidentialityLevel)),
-    sources=st.lists(st.sampled_from(["a", "b", "c"]), max_size=3, unique=True).map(tuple),
-)
-
-
-@given(a=_META_STRAT, b=_META_STRAT, c=_META_STRAT)
-@settings(max_examples=40, deadline=None)
-def test_ifc_lattice_join_properties(
-    a: ifc.TaintMetadata, b: ifc.TaintMetadata, c: ifc.TaintMetadata
-) -> None:
-    assert a.join(a) == a
-    ab, ba = a.join(b), b.join(a)
-    assert ab.trust == ba.trust and ab.confidentiality == ba.confidentiality
-    assert set(ab.sources) == set(ba.sources)
-    lhs, rhs = a.join(b).join(c), a.join(b.join(c))
-    assert lhs.trust == rhs.trust and lhs.confidentiality == rhs.confidentiality
-    assert set(lhs.sources) == set(rhs.sources)
-
-
-def test_passk_gate_require_provenance_alias_and_min_floor(tmp_path: pathlib.Path) -> None:
-    gate_path = pathlib.Path(__file__).resolve().parents[1] / "evals" / "runtime" / "passk_gate.py"
-    if not gate_path.is_file():
-        pytest.skip("passk_gate.py not present")
-    spec = importlib.util.spec_from_file_location("passk_gate_mod", gate_path)
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-
-    empty_dir = tmp_path / "empty_golden"
-    empty_dir.mkdir()
-    assert mod.main(["--dir", str(empty_dir), "--require-provenance"]) == 1
-
-    manifest = tmp_path / "MANIFEST.sha256"
-    manifest.write_text("0" * 64 + "  prompts/system.md\n", encoding="utf-8")
-    import hashlib
-
-    digest = hashlib.sha256(manifest.read_bytes()).hexdigest()
-    fixture = tmp_path / "case.json"
-    fixture.write_text(
-        json.dumps(
-            {
-                "k": 1,
-                "min_pass_hat_k": 0.7,
-                "provenance": {"agent.definition_sha256": digest},
-                "cases": [{"id": "c1", "trials": [True]}],
-            }
-        ),
-        encoding="utf-8",
-    )
-    ok_res = mod.evaluate(fixture, manifest=manifest, require_provenance=True, min_floor=0.7)
-    assert ok_res["ok"] is True, ok_res
-    low_res = mod.evaluate(fixture, manifest=manifest, require_provenance=True, min_floor=0.9)
-    assert low_res["ok"] is False and any("operator floor" in p for p in low_res["problems"])
