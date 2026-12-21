@@ -396,7 +396,11 @@ def _uncommitted_risk_reason(payload: dict, conv_key: str) -> str | None:
     risky = sorted(s for s in surfaces if s in sr.HIGH_RISK_SURFACES)
     if not risky or not _record_stop_seen(f"{payload.get(conv_key) or cwd}:{digest}"):
         return None
-    skills = ["/adversarial-audit", *(["/state-machine-audit"] if "state_machine" in risky else [])]
+    skills = [
+        "/adversarial-audit",
+        "/open-code-review-delegate",
+        *(["/state-machine-audit"] if "state_machine" in risky else []),
+    ]
     return (
         f"Uncommitted high-risk surfaces ({', '.join(risky)}) in {', '.join(paths[:4])}. "
         f"Run `just preflight`, verify via {' and '.join(skills)}, and list Unknowns."

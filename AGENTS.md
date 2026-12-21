@@ -11,13 +11,13 @@ last_reviewed: 2026-12-07
 ## What this repo ships ([docs/explanation/design.md](docs/explanation/design.md))
 
 - **Guardrails & Ratchets (Buckets A/B):** `AGENTS.md` (<=120 lines, machine-verifiable `Rule-to-enforcer map`), `CONSTITUTION.md`, `OUTCOMES.md` + `customers.md` ratchets & `feat:` PR product-gate, ruff/mypy/import-linter (4 active day-0 contracts), `scripts/check_anti_slop.py` + `scripts/check_doc_truth.py` + `scripts/mutate_diff.py` + `scripts/check_formal_models.py` + `scripts/check_mcp_and_skills.py`, vendored SHA-256-pinned opengrep taint/hygiene rules, gitleaks, `zizmor` + `osv-scanner` + `harden-runner`, conventional commits, `CODEOWNERS`, Diátaxis docs, `just ci-arch` (`grimp`-checked), `.agents/hooks.json` + `.claude/settings.json` (`workflow_guard.py` + `surface_router.py`), `runtime-image.yaml` (Trivy + SLSA provenance), and per-harness config.
-- **On-demand & Eval Slots (Buckets C/D):** Cockpit (`codeburn`, `abtop`, `graphify`, `ctx`), default lean skills (`/adversarial-audit`, `/dev-coach`, `/research`, `/state-machine-audit`), `just ci-remote`, `evals/dev/` ablation gate, `adlc-gate.yaml`, and Copier opt-ins (`copier.yml`).
+- **On-demand & Eval Slots (Buckets C/D):** Cockpit (`codeburn`, `abtop`, `graphify`, `ctx`), default lean skills (`/adversarial-audit`, `/dev-coach`, `/open-code-review-delegate`, `/research`, `/state-machine-audit`), `just ci-remote`, `evals/dev/` ablation gate, `adlc-gate.yaml`, and Copier opt-ins (`copier.yml`).
 - **Structure:** `template/` (Copier Jinja2 source), `tests/checks/` (`just accept` acceptance suite), `docs/` (Diátaxis + ADRs), `evals/` (`governance-ab/` + cockpit evals), `scripts/` (`bootstrap-global-harness.sh`), and root `.devcontainer/` + `.claude/` + `.agents/`.
 
 ## Template symlinks vs standalone files
 
 Zero-project-content cockpit/config files at chassis root are symlinks into `template/` so bugfixes apply simultaneously to chassis and every future stamp:
-`.devcontainer/post-create.sh`, `.claude/settings.json`, `.claude/hooks/session-start-cockpit.sh`, `.claude/hooks/log-skill-run.sh`, `.agents/hooks.json`, `.agents/skills/dev-coach/{SKILL.md,scripts}`, `scripts/{workflow_guard,surface_router,check_anti_slop,check_doc_truth}.py`, `docs/decisions/adrs/adr-000-madr-template.md`, and `docs/explanation/harness-and-cockpit.md`.
+`.devcontainer/post-create.sh`, `.claude/settings.json`, `.claude/skills`, `.claude/hooks/session-start-cockpit.sh`, `.claude/hooks/log-skill-run.sh`, `.agents/hooks.json`, `.agents/skills/{adversarial-audit,open-code-review-delegate,research,state-machine-audit}`, `.agents/skills/dev-coach/{SKILL.md,scripts}`, `scripts/{workflow_guard,surface_router,check_anti_slop,check_doc_truth,check_mcp_and_skills}.py`, `docs/decisions/adrs/adr-000-madr-template.md`, and `docs/explanation/harness-and-cockpit.md`.
 `.devcontainer/{devcontainer.json,docker-compose.yml}` stay separate concrete instantiations (`..:/workspaces/<project>:cached`), and `.agents/memory/MEMORY.md` holds chassis's own accumulated memory.
 
 ## Hard rules

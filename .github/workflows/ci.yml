@@ -126,6 +126,26 @@ jobs:
           rm -rf "$tmp"
           lychee --version
 
+      - name: Install open-code-review (ocr)
+        env:
+          # manual-pin (update SHA256 below together with OCR_VERSION)
+          OCR_VERSION: "1.14.17"
+        run: |
+          arch="$(uname -m)"
+          case "$arch" in
+            x86_64) ocr_arch=amd64; sha="6004b50f365deda63ed80fd58989c1e903b8fd707b663673892d4c201754d23a" ;;
+            aarch64|arm64) ocr_arch=arm64; sha="bd8a0d82c20abfb1ef25ae76a79405dbcd597f04c33180902bce5dc70c5670b4" ;;
+            *) echo "unsupported arch: $arch"; exit 1 ;;
+          esac
+          tmp="$(mktemp -d)"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 5 --retry-all-errors \
+            "https://github.com/alibaba/open-code-review/releases/download/v${OCR_VERSION}/opencodereview-linux-${ocr_arch}" \
+            -o "$tmp/ocr"
+          echo "$sha  $tmp/ocr" | sha256sum -c -
+          sudo install -m 0755 "$tmp/ocr" /usr/local/bin/ocr
+          rm -rf "$tmp"
+          ocr --version
+
       - name: Install zizmor
         env:
           ZIZMOR_VERSION: "1.33.1"
@@ -274,6 +294,7 @@ jobs:
             --overwrite --quiet
           docker build -f "$dest/.devcontainer/Dockerfile" --target runtime -t local/chassis-runtime-smoke:scan "$dest"
           docker run --rm local/chassis-runtime-smoke:scan gitleaks version
+          docker run --rm local/chassis-runtime-smoke:scan ocr --version
           test "$(docker run --rm local/chassis-runtime-smoke:scan whoami)" = "appuser"
 
       - name: Scan stamped runtime image with Trivy (HIGH/CRITICAL fail)

@@ -378,7 +378,7 @@ ci-lint:
     uvx ruff==0.11.13 check scripts/ template/scripts/
     just _ci-agents-size
     just _ci-commits
-    sh_files="$(find scripts \( -type f -o -type l \) \( -name '*.sh' -o -name 'ci-remote' \) -o -path 'tests/checks/adlc-dispatch-opt-in.sh' -o -path 'tests/checks/harden-runner-trivy-slsa.sh' -o -path 'tests/checks/adlc-gate-mcp-poisoning-and-promptfoo.sh' -o -path 'tests/checks/codex-config-stamped.sh')"; if [ -n "$sh_files" ]; then printf '%s\n' "$sh_files" | xargs uvx --from shellcheck-py==0.10.0.1 shellcheck; fi
+    sh_files="$(find scripts \( -type f -o -type l \) \( -name '*.sh' -o -name 'ci-remote' \) -o -path 'tests/checks/adlc-dispatch-opt-in.sh' -o -path 'tests/checks/harden-runner-trivy-slsa.sh' -o -path 'tests/checks/adlc-gate-mcp-poisoning-and-promptfoo.sh' -o -path 'tests/checks/codex-config-stamped.sh' -o -path 'tests/checks/open-code-review-delegate.sh')"; if [ -n "$sh_files" ]; then printf '%s\n' "$sh_files" | xargs uvx --from shellcheck-py==0.10.0.1 shellcheck; fi
 
 [private]
 _ci-agents-size:
@@ -439,6 +439,11 @@ eval-cockpit-usage n="5":
     bash evals/chassis/run.sh {{n}}
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
+
+# Preview reviewable diff via Alibaba Open Code Review (delegation mode, LLM-free)
+review-preview base="main":
+    @command -v ocr >/dev/null || (echo "install ocr first: use the devcontainer or run scripts/bootstrap-global-harness.sh --with-cockpit" && exit 1)
+    ocr delegate preview --from {{base}} --format json
 
 # Install copier and dev tools
 sync:

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Empirical skill slimming + deterministic surface router & workflow_guard check:
-# - Default skills: adversarial-audit, dev-coach, research, state-machine-audit (each <= 100 lines)
+# - Default skills: adversarial-audit, dev-coach, open-code-review-delegate, research, state-machine-audit (each <= 100 lines)
 # - Retired bloat/overlapping skills are absent from stamped repos
 # - scripts/surface_router.py routes risky surfaces and ignores docs-only diffs
 # - scripts/workflow_guard.py runs under isolated HOME (zero real ~/.local/state pollution),
@@ -13,7 +13,7 @@ fake_home="$(mktemp -d)"
 trap 'rm -rf "$fake_home"' EXIT
 export HOME="$fake_home"
 
-for s in adversarial-audit dev-coach research state-machine-audit; do
+for s in adversarial-audit dev-coach open-code-review-delegate research state-machine-audit; do
   f="$tmpdir/.agents/skills/$s/SKILL.md"
   test -f "$f" || { echo "FAIL: default lean skill $s missing at $f"; exit 1; }
   test -e "$tmpdir/.claude/skills/$s/SKILL.md" || { echo "FAIL: $s not reachable via .claude/skills"; exit 1; }
@@ -262,7 +262,7 @@ import json, sys
 data = json.loads(sys.argv[1])
 assert "workflow_friction" in data, data
 skills = data["skills"]
-assert skills["dev_skill_count"] == 4 and skills["over_budget"] is False, skills
+assert skills["dev_skill_count"] == 5 and skills["over_budget"] is False, skills
 bad_signals = {"bloated_skill", "stale_review_90d", "zero_lift_token_tax"}
 assert all(not (bad_signals & set(s["prune_signals"])) for s in skills["skills"]), skills["skills"]
 PY

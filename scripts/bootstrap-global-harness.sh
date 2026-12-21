@@ -9,8 +9,8 @@ for arg in "$@"; do
     --with-cockpit) WITH_COCKPIT=1 ;;
     -h|--help)
       echo "Usage: $(basename "$0") [--with-cockpit]"
-      echo "  Syncs ~/.agents/AGENTS.md and the 4 lean chassis skills across Antigravity, Claude Code, and Codex."
-      echo "  --with-cockpit  Also idempotently install pinned graphify, ctx, abtop, and codeburn into ~/.local/bin."
+      echo "  Syncs ~/.agents/AGENTS.md and the 5 lean chassis skills across Antigravity, Claude Code, and Codex."
+      echo "  --with-cockpit  Also idempotently install pinned graphify, ctx, abtop, codeburn, and ocr into ~/.local/bin."
       exit 0
       ;;
     *)
@@ -37,11 +37,11 @@ Apply this lightweight default across repositories; repository `AGENTS.md` overr
 - **Verified facts only:** Never state file paths, symbols, behavior, or test passes without directly observing them in tool output after the final edit; separate verified facts from inferences and include `## Unknowns` when uncertainty remains.
 - **Primary-source research:** Cite primary docs, specs, locked versions, or papers; state `[Why: ...]` and `[Revisit if: ...]` on non-trivial choices.
 - **Adversarial self-review & minimal blast radius:** Check trust boundaries, silent error swallowing, concurrency races, and temp cleanup; keep diffs tight and run targeted fast checks (or `just ci-remote` when available).
-- **Global skills:** `/adversarial-audit`, `/research`, `/state-machine-audit`, and `/dev-coach` in `~/.agents/skills/`.
+- **Global skills:** `/adversarial-audit`, `/open-code-review-delegate`, `/research`, `/state-machine-audit`, and `/dev-coach` in `~/.agents/skills/`.
 EOF
 fi
 
-SKILLS=(adversarial-audit research state-machine-audit dev-coach)
+SKILLS=(adversarial-audit open-code-review-delegate research state-machine-audit dev-coach)
 for skill in "${SKILLS[@]}"; do
   src="${CHASSIS_ROOT}/template/.agents/skills/${skill}"
   dst="${SKILLS_HOME}/${skill}"
@@ -168,6 +168,32 @@ if [ "${WITH_COCKPIT}" -eq 1 ]; then
       echo "[warn] npm not found; skipping codeburn v${CODEBURN_VERSION}"
     fi
   fi
+
+  # manual-pin (update SHA256 below together with OCR_VERSION)
+  OCR_VERSION="1.14.17"
+  if ! command -v ocr >/dev/null 2>&1; then
+    echo "→ Installing ocr v${OCR_VERSION} …"
+    case "$(uname -s)-$(uname -m)" in
+      Linux-x86_64)              OCR_ASSET="opencodereview-linux-amd64";  OCR_SHA="6004b50f365deda63ed80fd58989c1e903b8fd707b663673892d4c201754d23a" ;;
+      Linux-aarch64|Linux-arm64) OCR_ASSET="opencodereview-linux-arm64";  OCR_SHA="bd8a0d82c20abfb1ef25ae76a79405dbcd597f04c33180902bce5dc70c5670b4" ;;
+      Darwin-arm64)              OCR_ASSET="opencodereview-darwin-arm64"; OCR_SHA="8bbb00436f6be9e8899d2b1588c2855217f28e71592fbdb917a1fc9e9ae32125" ;;
+      Darwin-x86_64)             OCR_ASSET="opencodereview-darwin-amd64"; OCR_SHA="ec227a1a2c2d2d78ef622f9066d95c45ab3e0057a3c70c211e6a34dec15740f2" ;;
+      *)                         OCR_ASSET=""; OCR_SHA="" ;;
+    esac
+    if [ -n "${OCR_ASSET}" ]; then
+      OCR_TMP="$(mktemp -d)"
+      OCR_URL="https://github.com/alibaba/open-code-review/releases/download/v${OCR_VERSION}/${OCR_ASSET}"
+      if curl --proto '=https' --tlsv1.2 -fsSL "${OCR_URL}" -o "${OCR_TMP}/ocr" \
+         && [ "${OCR_SHA}" = "$(sha256_file "${OCR_TMP}/ocr")" ]; then
+        chmod +x "${OCR_TMP}/ocr" && mv "${OCR_TMP}/ocr" "${HOME}/.local/bin/ocr"
+      else
+        echo "[warn] ocr download/checksum failed — install manually from https://github.com/alibaba/open-code-review/releases"
+      fi
+      rm -rf "${OCR_TMP}"
+    else
+      echo "[warn] no prebuilt ocr asset for $(uname -s)-$(uname -m)"
+    fi
+  fi
 fi
 
-echo "Global harness synced -> ${AGENTS_HOME}/AGENTS.md and ${SKILLS_HOME}/{adversarial-audit,research,state-machine-audit,dev-coach}"
+echo "Global harness synced -> ${AGENTS_HOME}/AGENTS.md and ${SKILLS_HOME}/{adversarial-audit,open-code-review-delegate,research,state-machine-audit,dev-coach}"

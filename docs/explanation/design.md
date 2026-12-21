@@ -139,7 +139,7 @@ flowchart BT
         Memory["<b>Memory</b> — bucket A (git-tracked)<br/>.agents/memory/ · curated, deliberate, durable"]
         Context["<b>Context Engineering</b> — bucket C (on-demand) · 12FA F3<br/>graphify · ctx · automatic, exhaustive"]
         Tools["<b>Tools/Skills</b> — bucket C (on-demand)<br/>.agents/skills/ · SKILL.md standard · canonical-then-adapt"]
-        Coaching["<b>Coaching</b> — bucket C (on-demand)<br/>dev-coach · adversarial-audit · research · state-machine-audit · codeburn · abtop"]
+        Coaching["<b>Coaching</b> — bucket C (on-demand)<br/>dev-coach · adversarial-audit · open-code-review-delegate · research · state-machine-audit · codeburn · abtop"]
         Memory --> Context --> Tools --> Coaching
     end
 
@@ -165,7 +165,7 @@ flowchart BT
 | **Memory** | What did we deliberately choose to remember forever? | — (adjacent to F3, but curated not automatic) | `.agents/memory/` — git-tracked, one file per insight, `MEMORY.md` index | A (git-tracked) |
 | **Context Engineering** | How does the agent spend fewer tokens re-discovering what's already known? | F3 — Own your Context Window | `graphify` (structure), `ctx` (session recall) | C |
 | **Tools/Skills** | How do new capabilities get provisioned, portably? | — | `.agents/skills/` (SKILL.md open standard) + `.claude/skills` symlink — canonical-then-adapt | C |
-| **Coaching** | How does friction turn into a durable rule? | — (meta: F2/F3 applied reflexively) | `/dev-coach`, `/adversarial-audit`, `/research`, `/state-machine-audit`, `codeburn`/`abtop` — consumes Memory + Context Engineering + Tools | C |
+| **Coaching** | How does friction turn into a durable rule? | — (meta: F2/F3 applied reflexively) | `/dev-coach`, `/adversarial-audit`, `/open-code-review-delegate`, `/research`, `/state-machine-audit`, `codeburn`/`abtop` — consumes Memory + Context Engineering + Tools | C |
 | **Readiness** | What's provisioned now so it's trivial to activate later? | — | `evals/dev/` (plus opt-in `evals/runtime/`), ADLC agent-change gate | D |
 
 ### Determinism is the point of the Foundation group
