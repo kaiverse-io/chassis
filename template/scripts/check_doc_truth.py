@@ -22,16 +22,17 @@ CHASSIS_META_DOCS = frozenset(["AGENTS.md", "CLAUDE.md", "README.md", "SECURITY.
 _LOC_SECS = ("hard rules", "hard rules & workflow", "workflow & memory")
 _CL = [("AGENTS.md", s) for s in _LOC_SECS] + [("CLAUDE.md", s) for s in _LOC_SECS]
 CHASSIS_LOCAL_SECTIONS = frozenset([*_CL, ("CONTRIBUTING.md", "working locally")])
+
+
 def _load_leak_re(root: pathlib.Path) -> re.Pattern[str]:
     terms = ["employ" + "ees/"]
     deny_file = root / ".oss-hygiene-deny.txt"
     if deny_file.is_file():
-        terms.extend(
-            ln.strip()
-            for ln in _read(deny_file).splitlines()
-            if ln.strip() and not ln.strip().startswith("#")
-        )
+        lines = [ln.strip() for ln in _read(deny_file).splitlines()]
+        terms.extend(ln for ln in lines if ln and not ln.startswith("#"))
     return re.compile(r"(?i)(?:" + "|".join(re.escape(t) for t in terms) + r")")
+
+
 _RECIPE_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*)(?:\s[^:]*)?:(?!=)")
 _JINJA_IF_RE = re.compile(r"\{[%]-?\s*if\s+[^%]+[%]\}([^{}%]+)\{[%]-?\s*endif\s*-?[%]\}")
 _SEE_SECT_RE = re.compile(r'(?:[Ss]ee\s+)`?([A-Za-z0-9_./-]+\.md)`?(?:\'s)?\s+"([^"]+)"')
@@ -466,21 +467,20 @@ def build_context(root: pathlib.Path) -> RepoContext:
     jf, tjf = root / "justfile", root / "template/justfile.jinja"
     rec, gs = parse_justfile(_read(jf)) if jf.is_file() else (frozenset(), frozenset())
     trec = parse_justfile(_read(tjf))[0] if tjf.is_file() else frozenset()
-    tgi = parse_gitignore(root / "template/.gitignore.jinja") if ic else frozenset()
-    gi = parse_gitignore(root / ".gitignore") | tgi
+    gi = parse_gitignore(root / ".gitignore")
+    gi |= parse_gitignore(root / "template/.gitignore.jinja") if ic else frozenset()
     hcli = ic or any((root / "src").glob("*/agent_cli/__init__.py"))
     tidx = build_template_index(root / "template") if ic else frozenset()
     cdefs = parse_copier_options(root / "copier.yml")
-    return RepoContext(
-        root, ic, hcli, rec, gs, trec, cdefs, gi, tidx,
-        discover_repo_jsonl_refs(root), discover_skills(root), discover_coach_steps(root),
-    )
+    refs = (discover_repo_jsonl_refs(root), discover_skills(root), discover_coach_steps(root))
+    return RepoContext(root, ic, hcli, rec, gs, trec, cdefs, gi, tidx, *refs)
 
 
 def audit_repository(root: pathlib.Path) -> list[str]:
     ctx = build_context(root)
     f1 = (*check_codeowners_and_gitignore(ctx), *check_adrs(ctx), *check_comments_and_leaks(ctx))
     return sorted(dict.fromkeys((*f1, *check_plugin_targets(ctx), *check_markdown_docs(ctx))))
+
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
@@ -494,6 +494,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     sys.stdout.write(f"Doc-truthfulness gate PASSED: 0 defects in {ms:.1f} ms ({root})\n")
     return 0
+
 
 if __name__ == "__main__":
     raise SystemExit(main())

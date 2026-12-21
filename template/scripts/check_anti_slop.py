@@ -347,10 +347,9 @@ def _detect_mock_isolation(tree: ast.AST, pkg: str) -> tuple[bool, bool]:
         elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
             if node.value.id == "mocker":
                 uses_mock |= node.attr in (*MOCK_SYMBOLS, "spy", "stub")
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and (
-            id(node) not in excluded
-        ):
-            touches_sut |= any(r in node.value for r in ("scripts/", "evals/", pkg or "__none__"))
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            s_ok = ("scripts/", "evals/", pkg or "__none__")
+            touches_sut |= id(node) not in excluded and any(r in node.value for r in s_ok)
     return uses_mock, touches_sut
 
 
