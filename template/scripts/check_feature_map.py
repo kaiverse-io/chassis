@@ -88,29 +88,33 @@ def _verify_pytest_node(file_path: Path, qualparts: list[str]) -> bool:
     return True
 
 
-def _extract_tokens_and_proofs(rows: list[list[str]]) -> tuple[list[str], list[str], list[str]]:
-    paths: list[str] = []
-    proof_targets: list[str] = []
-    errors: list[str] = []
+def _just_recipes(root: Path) -> set[str]:
+    jf = root / "justfile"
+    if not jf.is_file():
+        return set()
+    return {
+        m.group(1)
+        for ln in jf.read_text(encoding="utf-8", errors="replace").splitlines()
+        if not ln.startswith((" ", "\t", "#", "[")) and ":=" not in ln
+        and (m := re.match(r"^([A-Za-z_][A-Za-z0-9_-]*)(?:\s[^:]*)?:(?!=)", ln))
+    }
+
+def _extract_tokens_and_proofs(rows: list[list[str]], recipes: set[str]) -> tuple[list[str], list[str], list[str]]:
+    paths, proof_targets, errors = [], [], []
     for cells in rows:
         if _is_placeholder_row(cells):
             continue
         if len(cells) < 4:
             errors.append(f"feature row {cells[0]!r} must have 4 columns")
             continue
-        for cell in cells:
-            for m in _CODE_SPAN_RE.finditer(cell):
-                paths.extend(p for p in m.group(1).strip().split() if _is_repo_path(p))
+        paths.extend(p for c in cells for m in _CODE_SPAN_RE.finditer(c) for p in m.group(1).strip().split() if _is_repo_path(p))
         spans = [m.group(1).strip() for m in _CODE_SPAN_RE.finditer(cells[3])]
-        if not any(
-            s.startswith(("tests/", "evals/", "just ", "pytest ")) or "::" in s for s in spans
-        ):
-            errors.append(
-                f"feature {cells[0]!r} Tests column must cite an executable test/eval/command"
-            )
+        if not any(s.startswith(("tests/", "evals/")) or (s.startswith("pytest ") and any(t.startswith(("tests/", "evals/")) for t in s.split()[1:])) or (s.startswith("just ") and len(s.split()) >= 2 and (not recipes or s.split()[1] in recipes)) for s in spans):
+            errors.append(f"feature {cells[0]!r} Tests column must cite a valid tests/, evals/, pytest <path>, or just <recipe>")
         for s in spans:
-            tok = s.removeprefix("pytest ").strip()
-            if tok.startswith("tests/") and not any(ch in tok for ch in "*?<>"):
+            if s.startswith("just ") and len(s.split()) >= 2 and recipes and s.split()[1] not in recipes:
+                errors.append(f"feature {cells[0]!r} cites unknown just recipe {s.split()[1]!r}")
+            if (tok := s.removeprefix("pytest ").strip()).startswith("tests/") and not any(ch in tok for ch in "*?<>"):
                 proof_targets.append(tok)
     return sorted(set(paths)), sorted(set(proof_targets)), errors
 
@@ -165,11 +169,11 @@ def _check_cli_commands(root: Path, factory: str, real_rows: list[list[str]]) ->
         return [f"failed to load CLI parser {factory!r}: {exc}"]
     if not isinstance(parser, argparse.ArgumentParser):
         return [f"{factory} did not return an argparse.ArgumentParser"]
-    row_text = "\n".join(" | ".join(r) for r in real_rows)
+    entry_text = "\n".join(m.group(1) for r in real_rows if len(r) > 1 for m in _CODE_SPAN_RE.finditer(r[1]))
     return [
-        f"CLI leaf command {p[-1]!r} ({' '.join(p)}) missing from docs/feature-map.md"
+        f"CLI leaf command {p[-1]!r} ({' '.join(p)}) missing from Entry point column"
         for p in _walk_leaves(parser)
-        if not re.search(rf"(?<![A-Za-z0-9_-]){re.escape(' '.join(p))}(?![A-Za-z0-9_-])", row_text)
+        if not re.search(rf"(?<![A-Za-z0-9_-]){re.escape(' '.join(p))}(?![A-Za-z0-9_-])", entry_text)
     ]
 
 
@@ -208,7 +212,7 @@ def check(
     has_code = pkg_dir.is_dir() and any(
         p.name not in _CHASSIS_SUBPKGS and not p.name.startswith(".") for p in pkg_dir.iterdir()
     )
-    cited, proofs, errors = _extract_tokens_and_proofs(rows)
+    cited, proofs, errors = _extract_tokens_and_proofs(rows, _just_recipes(root))
     if has_code and not real_rows:
         errors.append(f"src/{pkg}/ has modules while docs/feature-map.md has only placeholders")
     errors.extend(_verify_cited_paths(root, cited))
@@ -235,14 +239,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--require-cli", action="store_true")
     ap.add_argument("--run-proofs", action="store_true")
     a = ap.parse_args(argv)
-    return check(
-        a.root.resolve(),
-        feature_map=a.feature_map,
-        cli_module=a.cli_module,
-        package=a.package,
-        require_cli=a.require_cli,
-        run_proofs=a.run_proofs,
-    )
+    return check(a.root.resolve(), feature_map=a.feature_map, cli_module=a.cli_module, package=a.package, require_cli=a.require_cli, run_proofs=a.run_proofs)
 
 
 if __name__ == "__main__":

@@ -115,6 +115,74 @@ if (cd "$slop" && python3 scripts/check_anti_slop.py >/dev/null 2>&1); then
   exit 1
 fi
 
+# 2c. Hardened bypass regressions (#93): custom fixture/parametrize/patch, sleep aliases,
+# core/adapters, foo_test.py, tautologies, single-digit citations, prose growth, BiDi U+202E.
+bypass=$(mktemp -d)
+trap 'rm -rf "$work" "$slop" "$bypass"' EXIT
+cp -a "$work/." "$bypass/"
+mkdir -p "$bypass/src/$pkg/core/adapters" "$bypass/tests"
+cat > "$bypass/src/$pkg/core/adapters/sleepy.py" <<'PY'
+from time import sleep
+
+
+def wait_a() -> None:
+    # Single-digit #1 should not count as a citation
+    sleep(0.01)
+
+
+def wait_b() -> None:
+    import time as t
+    t.sleep(0.01)
+PY
+cat > "$bypass/src/$pkg/bidi.py" <<'PY'
+def check() -> str:
+    return "ok"
+PY
+python3 - "$bypass/src/$pkg/bidi.py" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+p.write_text('def check() -> str:\n    # \u202e hidden bidi\n    return "ok"\n', encoding="utf-8")
+PY
+cat > "$bypass/tests/foo_test.py" <<'PY'
+from unittest.mock import patch
+
+
+def test_patch_only(custom_fixture: object) -> None:
+    with patch("pkg.fn") as m:
+        m.return_value = 1
+
+
+def test_const_tautology() -> None:
+    assert 1
+
+
+def test_const_cmp_tautology() -> None:
+    assert 1 != 2
+PY
+set +e
+bypass_out=$(cd "$bypass" && python3 scripts/check_anti_slop.py 2>&1)
+bypass_rc=$?
+set -e
+[ "$bypass_rc" -ne 0 ] || { echo "FAIL: check_anti_slop.py missed #93 bypass corpus"; exit 1; }
+for code in AST-SLOP-003 AST-SLOP-008 SEC-SLOP-010; do
+  grep -q "$code" <<<"$bypass_out" || {
+    echo "FAIL: check_anti_slop.py missed $code on #93 bypass corpus"
+    echo "$bypass_out"
+    exit 1
+  }
+done
+grep -q "foo_test.py" <<<"$bypass_out" || {
+  echo "FAIL: check_anti_slop.py did not scan tests/foo_test.py"
+  echo "$bypass_out"
+  exit 1
+}
+# TOK-SLOP-006 baseline growth must fail when prose comments increase beyond locked baseline.
+printf '# extra prose line 1\n# extra prose line 2\n' >> "$slop/src/$pkg/sloppy.py"
+if (cd "$slop" && python3 scripts/check_anti_slop.py >/dev/null 2>&1); then
+  echo "FAIL: TOK-SLOP-006 baseline ratchet missed prose comment growth"
+  exit 1
+fi
+
 # 3. _ci-rule-enforcers must reject a phantom enforcer ID in AGENTS.md.
 bad_enforcer=$(mktemp -d)
 trap 'rm -rf "$work" "$slop" "$bad_enforcer"' EXIT
@@ -211,6 +279,43 @@ git add "src/$pkg/pricing.py"
 git commit -q -m "refactor: touch covered pricing module"
 if python3 scripts/check_formal_models.py >/dev/null 2>&1; then
   echo "FAIL: check_formal_models.py missed sync_commit drift after covered src/ change"
+  exit 1
+fi
+
+# 7. Hardened mutate_diff.py & check_formal_models.py regressions (#93).
+if python3 scripts/mutate_diff.py --base nonexistent-ref-999999 >/dev/null 2>&1; then
+  echo "FAIL: mutate_diff.py exited 0 on invalid --base ref"
+  exit 1
+else
+  m_rc=$?
+  [ "$m_rc" -eq 2 ] || { echo "FAIL: mutate_diff.py invalid --base exited $m_rc (expected 2)"; exit 1; }
+fi
+cat > "src/$pkg/untracked_mod.py" <<'PY'
+def is_pos(x: int) -> bool:
+    return x > 0
+PY
+if uv run python scripts/mutate_diff.py --base "$base_sha" >/dev/null 2>&1; then
+  echo "FAIL: mutate_diff.py passed with untested untracked src/ module"
+  exit 1
+fi
+rm -f "src/$pkg/untracked_mod.py"
+
+bad_fsm=$(mktemp -d)
+trap 'rm -rf "$work" "$slop" "$bypass" "$bad_enforcer" "$bad_fsm"' EXIT
+cp -a "$work/." "$bad_fsm/"
+mkdir -p "$bad_fsm/docs/models"
+bad_sha=$(cd "$bad_fsm" && git rev-parse HEAD)
+cat > "$bad_fsm/docs/models/bad.fsm.json" <<JSON
+{
+  "covers": ["README.md"],
+  "sync_commit": "$bad_sha",
+  "initial": "A",
+  "terminal": ["B"],
+  "transitions": [{"from": "A", "to": "B", "action": "go", "guard": "ok"}]
+}
+JSON
+if (cd "$bad_fsm" && python3 scripts/check_formal_models.py >/dev/null 2>&1); then
+  echo "FAIL: check_formal_models.py accepted covers without any code path"
   exit 1
 fi
 

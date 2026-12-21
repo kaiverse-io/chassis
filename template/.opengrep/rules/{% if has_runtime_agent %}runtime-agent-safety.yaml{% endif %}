@@ -9,9 +9,28 @@ rules:
     pattern-either:
       - pattern: subprocess.$F(..., env=os.environ, ...)
       - pattern: subprocess.$F(..., env=os.environ.copy(), ...)
+      - pattern: subprocess.$F(..., env={**os.environ, ...}, ...)
+      - patterns:
+          - pattern: |
+              $E = os.environ.copy()
+              ...
+              subprocess.$F(..., env=$E, ...)
+      - patterns:
+          - pattern-either:
+              - pattern: subprocess.run(...)
+              - pattern: subprocess.Popen(...)
+              - pattern: subprocess.call(...)
+              - pattern: subprocess.check_call(...)
+              - pattern: subprocess.check_output(...)
+              - pattern: asyncio.create_subprocess_exec(...)
+          - pattern-not: subprocess.$F(..., env=$ENV, ...)
+          - pattern-not: asyncio.create_subprocess_exec(..., env=$ENV, ...)
+      - pattern: asyncio.create_subprocess_exec(..., env=os.environ, ...)
+      - pattern: asyncio.create_subprocess_exec(..., env=os.environ.copy(), ...)
     message: >
-      Passing raw `os.environ` into a subprocess leaks host API keys and cloud tokens.
-      Call `agent_contract.sandbox.run_sandboxed()` so only SAFE_ENV is inherited.
+      Passing raw `os.environ` or omitting `env=` (inheriting full `os.environ`) in a subprocess
+      leaks host API keys and cloud tokens. Call `agent_contract.sandbox.run_sandboxed()` or pass
+      an explicit scrubbed `env=`.
     severity: ERROR
     metadata:
       category: security

@@ -273,7 +273,9 @@ ci-lint:
         if mf.name not in index_txt:
             errors.append(f"{mf}: not indexed in .agents/memory/MEMORY.md")
         mtxt = mf.read_text(encoding="utf-8")
-        if mtxt.startswith("---\n"):
+        if not mtxt.startswith("---\n"):
+            errors.append(f"{mf}: missing YAML frontmatter (must start with ---)")
+        else:
             end = mtxt.find("\n---\n", 4)
             if end == -1:
                 errors.append(f"{mf}: unclosed YAML frontmatter (missing closing ---)")
@@ -371,8 +373,9 @@ ci-lint:
     PY
 
     python3 scripts/check_doc_truth.py
-    python3 template/scripts/check_mcp_and_skills.py
-    python3 template/scripts/check_anti_slop.py --root . AGENTS.md scripts/check_doc_truth.py
+    python3 scripts/check_mcp_and_skills.py
+    python3 template/scripts/check_anti_slop.py --root . AGENTS.md scripts/*.py template/scripts/*.py
+    uvx ruff==0.11.13 check scripts/ template/scripts/
     just _ci-agents-size
     just _ci-commits
     sh_files="$(find scripts \( -type f -o -type l \) \( -name '*.sh' -o -name 'ci-remote' \) -o -path 'tests/checks/adlc-dispatch-opt-in.sh' -o -path 'tests/checks/harden-runner-trivy-slsa.sh' -o -path 'tests/checks/adlc-gate-mcp-poisoning-and-promptfoo.sh' -o -path 'tests/checks/codex-config-stamped.sh')"; if [ -n "$sh_files" ]; then printf '%s\n' "$sh_files" | xargs uvx --from shellcheck-py==0.10.0.1 shellcheck; fi
