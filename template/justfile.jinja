@@ -28,6 +28,7 @@ preflight:
     @just _ci-skills
     @just _ci-outcomes
     @just _ci-chassis-parity
+    @just ci-dry
     @just _ci-commits
     @just _ci-memory
     @just _ci-rule-enforcers
@@ -53,6 +54,7 @@ ci-lint:
     @just _ci-skills
     @just _ci-outcomes
     @just _ci-chassis-parity
+    @just ci-dry
     @just _ci-commits
     @just _ci-memory
     @just _ci-rule-enforcers
@@ -61,7 +63,13 @@ ci-lint:
 {%- endif %}
 
 ci-test:
-    OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 uv run pytest --cov={{ python_package_name }} --cov-report=term-missing --cov-fail-under={{ coverage_fail_under }} ${TEST_ARGS:-}
+    OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 uv run pytest --cov={{ python_package_name }} --cov-report=term-missing --cov-report=json:coverage.json --cov-fail-under={{ coverage_fail_under }} ${TEST_ARGS:-}
+
+ci-crap:
+    python3 scripts/check_crap.py --coverage coverage.json --max-crap 10.0 src
+
+ci-dry:
+    python3 scripts/check_dry.py --threshold 0.8 src
 
 ci-wheel:
     rm -rf dist && uv build --wheel && uvx --with "$(ls -1 dist/*.whl | head -1)" python -c "import {{ python_package_name }}; print('wheel ok:', {{ python_package_name }}.__name__)"

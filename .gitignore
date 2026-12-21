@@ -23,6 +23,7 @@ graphify-out/
 # developer's prefs onto everyone.
 .devcontainer/claude-user-settings.json
 .devcontainer/devcontainer.local.json
+coverage.json
 
 # Optional local-only OSS hygiene deny list (never commit private repo/host strings)
 .oss-hygiene-deny.txt
