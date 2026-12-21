@@ -11,7 +11,7 @@ trap 'rm -rf "$work"' EXIT
 resolve_yaml_python() {
   local cand
   for cand in \
-    "${1:-}/nonexistent" \
+    "${1:+$1/.venv/bin/python}" \
     "$(dirname "$(realpath "$(command -v copier 2>/dev/null || echo /nonexistent)" 2>/dev/null || echo /nonexistent)")/python" \
     "$(head -n1 "$(command -v copier 2>/dev/null || echo /nonexistent)" 2>/dev/null | sed 's/^#!//' | awk '{print $1}')" \
     "python3"; do
@@ -167,6 +167,14 @@ required_wf = [
     "Acceptance Criteria",
     "closedByPullRequestsReferences",
     "ADLC_PROJECT_NUMBER",
+    "authorAssociation",
+    "ADLC_ALLOW_EXTERNAL_ISSUE_AUTHOR",
+    "pageInfo { hasNextPage }",
+    '"actor_association": actor_association',
+    '"issue_author_association": issue_author_association',
+    '"issue_updated_at":',
+    "cancel-in-progress: true",
+    're.sub(r"<!--.*?-->"',
     '"source": "adlc-dispatch"',
     '"repo": repo_full',
     '"title": issue.get("title"',
@@ -215,6 +223,8 @@ for needle in [
     "adlc-bot[bot]",
     "adlc-ingress",
     "ADLC_PROJECT_NUMBER",
+    "ADLC_ALLOW_EXTERNAL_ISSUE_AUTHOR",
+    "authorAssociation",
     "OWNER",
     "MEMBER",
     "blocked_by",

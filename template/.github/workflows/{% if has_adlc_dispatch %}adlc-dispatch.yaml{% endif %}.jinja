@@ -22,7 +22,7 @@ permissions:
 
 concurrency:
   group: adlc-dispatch-${% raw %}{{ github.event.issue.number || inputs.issue_number }}{% endraw %}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   dispatch:
@@ -55,6 +55,7 @@ jobs:
           ISSUE_NUMBER: ${% raw %}{{ github.event.issue.number || inputs.issue_number }}{% endraw %}
           ADLC_PROJECT_NUMBER: ${% raw %}{{ vars.ADLC_PROJECT_NUMBER }}{% endraw %}
           ADLC_REQUIRE_ISSUE_TYPE: ${% raw %}{{ vars.ADLC_REQUIRE_ISSUE_TYPE }}{% endraw %}
+          ADLC_ALLOW_EXTERNAL_ISSUE_AUTHOR: ${% raw %}{{ vars.ADLC_ALLOW_EXTERNAL_ISSUE_AUTHOR }}{% endraw %}
           ADLC_INGRESS_URL: ${% raw %}{{ vars.ADLC_INGRESS_URL }}{% endraw %}
           ADLC_WIF_PROVIDER: ${% raw %}{{ vars.ADLC_WIF_PROVIDER }}{% endraw %}
           ADLC_WIF_SERVICE_ACCOUNT: ${% raw %}{{ vars.ADLC_WIF_SERVICE_ACCOUNT }}{% endraw %}
@@ -223,7 +224,7 @@ jobs:
           if permission not in ALLOWED_COLLAB_PERMS:
               fail(f"Actor {actor!r} has insufficient repo permission {permission!r} (expected admin/maintain/write)")
 
-          author_association = ""
+          actor_association = ""
           if owner_type == "Organization":
               status_org, org_info = gh_request(
                   f"/orgs/{owner}/memberships/{actor}",
@@ -237,12 +238,12 @@ jobs:
                           f"Actor {actor!r} org membership is state={org_state!r}, role={org_role!r}; "
                           "expected active OWNER/MEMBER"
                       )
-                  author_association = "OWNER" if org_role == "admin" else "MEMBER"
-                  print(f"Verified org {author_association} + repo {permission!r} for actor {actor!r}.")
+                  actor_association = "OWNER" if org_role == "admin" else "MEMBER"
+                  print(f"Verified org {actor_association} + repo {permission!r} for actor {actor!r}.")
               elif status_org in (401, 403) and not explicit_project_token:
                   status_pub, _ = gh_request(f"/orgs/{owner}/members/{actor}", token=gh_token)
                   if status_pub == 204:
-                      author_association = "MEMBER"
+                      actor_association = "MEMBER"
                       print(f"Verified public org MEMBER + repo {permission!r} for actor {actor!r}.")
                   else:
                       fail(
@@ -259,7 +260,7 @@ jobs:
           elif owner_type == "User":
               if actor != owner:
                   fail(f"Actor {actor!r} is not repository owner {owner!r}; personal repo dispatch is restricted to OWNER")
-              author_association = "OWNER"
+              actor_association = "OWNER"
               print(f"Verified personal repo OWNER ({actor!r}) permission={permission!r}.")
           else:
               fail(f"Unsupported repository owner type {owner_type!r}")
@@ -273,13 +274,18 @@ jobs:
                 url
                 title
                 body
+                updatedAt
+                author { login }
+                authorAssociation
                 issueType { name }
-                labels(first: 50) { nodes { name } }
-                assignees(first: 20) { nodes { login } }
+                labels(first: 50) { pageInfo { hasNextPage } nodes { name } }
+                assignees(first: 20) { pageInfo { hasNextPage } nodes { login } }
                 closedByPullRequestsReferences(first: 20, includeClosedPrs: false) {
+                  pageInfo { hasNextPage }
                   nodes { number state url }
                 }
                 timelineItems(first: 50, itemTypes: [CONNECTED_EVENT]) {
+                  pageInfo { hasNextPage }
                   nodes {
                     ... on ConnectedEvent {
                       subject {
@@ -290,6 +296,7 @@ jobs:
                   }
                 }
                 projectItems(first: 20) {
+                  pageInfo { hasNextPage }
                   nodes {
                     id
                     project { id number title }
@@ -307,16 +314,30 @@ jobs:
           if not isinstance(issue, dict):
               fail(f"Issue #{issue_number} not found in {repo_full}")
 
+          for field_name in ("closedByPullRequestsReferences", "timelineItems", "projectItems"):
+              if ((issue.get(field_name) or {}).get("pageInfo") or {}).get("hasNextPage"):
+                  fail(f"Issue #{issue_number} GraphQL connection {field_name!r} truncated (hasNextPage=true); refusing fail-closed")
+
           if issue.get("state") != "OPEN":
               fail(f"Issue #{issue_number} is {issue.get('state')!r}, expected OPEN")
 
+          issue_author = ((issue.get("author") or {}).get("login") or "").strip()
+          issue_author_association = (issue.get("authorAssociation") or "").strip().upper()
+          allow_ext = os.environ.get("ADLC_ALLOW_EXTERNAL_ISSUE_AUTHOR", "").strip().lower() == "true"
+          if issue_author_association not in {"OWNER", "MEMBER"} and not allow_ext:
+              fail(
+                  f"Issue #{issue_number} author {issue_author!r} has authorAssociation={issue_author_association!r}; "
+                  "expected OWNER/MEMBER (set vars.ADLC_ALLOW_EXTERNAL_ISSUE_AUTHOR=true to allow triaged external issues)"
+              )
+          author_association = issue_author_association or "NONE"
+
           raw_body = issue.get("body") or ""
-          body = raw_body.strip()
+          body = re.sub(r"<!--.*?-->", "", raw_body, flags=re.DOTALL).strip()
           if not body:
               fail(f"Issue #{issue_number} has an empty body; Ready-gate requires Acceptance Criteria")
 
           ac_heading = re.search(
-              r"(?im)^(?:#{1,6}\s*|\*\*)Acceptance\s+Criteria(?:\*\*)?\s*:?\s*$",
+              r"(?im)^(?:#{1,6}\s*|\*\*)(?:Scope\s*&\s*)?Acceptance\s+Criteria(?:\*\*)?\s*:?\s*$",
               body,
           )
           if not ac_heading:
@@ -421,6 +442,10 @@ jobs:
               "labels": labels,
               "assignees": assignees,
               "actor": actor,
+              "actor_association": actor_association,
+              "issue_author": issue_author,
+              "issue_author_association": issue_author_association,
+              "issue_updated_at": issue.get("updatedAt", ""),
               "author_association": author_association,
               "project_number": project_number,
               "project_status": "Ready",

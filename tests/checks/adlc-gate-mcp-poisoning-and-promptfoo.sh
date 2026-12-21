@@ -16,7 +16,7 @@ scanner="$tmpdir/scripts/check_mcp_and_skills.py"
 test -f "$adlc" || { echo "FAIL: missing $adlc"; exit 1; }
 test -f "$scanner" || { echo "FAIL: missing $scanner"; exit 1; }
 
-for trigger in '".mcp.json"' '"mcp_config.json"' '".claude/**"' '".cursor/**"' '".agents/**"'; do
+for trigger in '".devcontainer/Dockerfile"' '".mcp.json"' '"mcp_config.json"' '".claude/**"' '".cursor/**"' '".agents/**"'; do
   grep -qF "$trigger" "$adlc" || { echo "FAIL: adlc-gate.yaml missing $trigger path trigger"; exit 1; }
 done
 grep -qF 'python3 scripts/check_mcp_and_skills.py' "$adlc" || {

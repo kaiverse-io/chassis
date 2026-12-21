@@ -25,3 +25,6 @@ graphify-out/
 # as `{}` by devcontainer.json's initializeCommand, not tracked — committing it would pin one
 # developer's prefs onto everyone.
 .devcontainer/claude-user-settings.json
+
+# Optional local-only OSS hygiene deny list (never commit private repo/host strings)
+.oss-hygiene-deny.txt

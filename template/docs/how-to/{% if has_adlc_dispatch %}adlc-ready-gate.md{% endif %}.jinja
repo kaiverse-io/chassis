@@ -17,10 +17,10 @@ Before applying the `adlc:auto` label, assigning a bot account, or manually runn
    - The actor (`github.actor`) must hold repository `admin`, `maintain`, or `write` permission via the GitHub collaborators API.
    - For organization-owned repositories, the actor must be verified as an active organization `OWNER` or `MEMBER` via `/orgs/{owner}/memberships/{actor}` (or public `/orgs/{owner}/members/{actor}` when `ADLC_PROJECT_TOKEN` is unset). Outside collaborators and unverifiable private memberships are rejected fail-closed; configure `secrets.ADLC_PROJECT_TOKEN` with `read:org` for private org memberships.
    - For user-owned repositories, only the repository `OWNER` (`actor == owner`) is permitted.
-2. **Issue State:** The issue must be `OPEN`.
+2. **Issue Author Trust & State:** The issue must be `OPEN`, and its `authorAssociation` must be `OWNER` or `MEMBER` unless `vars.ADLC_ALLOW_EXTERNAL_ISSUE_AUTHOR=true` is explicitly set (prevents elevating an external author's body to the labeler's association).
 3. **Spec Bar:**
-   - Non-empty issue body.
-   - An `Acceptance Criteria` section (e.g., `## Acceptance Criteria`) containing at least one Markdown checklist item (`- [ ] ...`).
+   - Non-empty issue body (HTML `<!-- ... -->` comments are stripped before checking so commented-out checklists cannot pass).
+   - An `Acceptance Criteria` (or `Scope & Acceptance Criteria`) section containing at least one Markdown checklist item (`- [ ] ...`).
    - Recommended: set the GitHub **Issue Type** (e.g. `Feature`, `Bug`, `Task`). Set repository variable `ADLC_REQUIRE_ISSUE_TYPE=true` to hard-enforce it.
 4. **No Open Blockers (`blocked_by == 0`):**
    - Queried via `GET /repos/{owner}/{repo}/issues/{issue_number}/dependencies/blocked_by`. Any open blocker rejects dispatch.
@@ -48,6 +48,7 @@ Before applying the `adlc:auto` label, assigning a bot account, or manually runn
 | Secret | `ADLC_PROJECT_TOKEN` | Optional | Token with `read:project` / `read:org` when `GITHUB_TOKEN` cannot read org-level Projects V2 or private org memberships. |
 | Variable | `ADLC_BOT_ASSIGNEES` | Optional | Comma-separated extra bot logins allowed on `issues.assigned` (in addition to `*[bot]`). |
 | Variable | `ADLC_REQUIRE_ISSUE_TYPE` | Optional | Set to `"true"` to require a GitHub Issue Type on every dispatched issue. |
+| Variable | `ADLC_ALLOW_EXTERNAL_ISSUE_AUTHOR` | Optional | Set to `"true"` to allow triaged issues whose `authorAssociation` is not `OWNER`/`MEMBER` (default fail-closed: only `OWNER`/`MEMBER` authored issues dispatch). |
 
 > [!IMPORTANT]
 > At least one authentication mechanism (**Mode A** OIDC/IAM via `ADLC_WIF_PROVIDER` + `ADLC_WIF_SERVICE_ACCOUNT`, or **Mode B** HMAC-SHA256 via `ADLC_WEBHOOK_SECRET`) must be configured. The workflow fails closed if neither is set.

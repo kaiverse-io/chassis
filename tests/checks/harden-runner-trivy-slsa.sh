@@ -86,21 +86,29 @@ pr_tpl = pathlib.Path(sys.argv[5]).read_text(encoding="utf-8")
 attest_pin = sys.argv[6]
 work_dir = pathlib.Path(sys.argv[7])
 
-# 1. runtime-image.yaml: single build-push-action, PR trigger, Trivy before docker push, lowercase GHCR owner.
+# 1. runtime-image.yaml: split PR scan (read-only) vs main publish (single load->Trivy->push->SLSA gated on public repo),
+#    lowercase GHCR owner, src/** & scripts/** triggers, and zero workflow_dispatch branch pushes.
 for label, text in [("default", rt_default), ("opt_in", rt_opt_in)]:
     bpa_count = text.count("docker/build-push-action@")
-    assert bpa_count == 1, f"{label} runtime-image.yaml expected 1 docker/build-push-action, found {bpa_count}"
+    assert bpa_count == 2, f"{label} runtime-image.yaml expected 2 docker/build-push-action (scan + publish), found {bpa_count}"
     assert "load: true" in text and "push: false" in text, f"{label} runtime-image.yaml missing load: true / push: false"
     assert "push: true" not in text, f"{label} runtime-image.yaml still rebuilds with push: true (TOCTOU)"
     assert re.search(r"^\s+pull_request:\s*$", text, re.MULTILINE), f"{label} runtime-image.yaml missing pull_request trigger"
+    assert '"src/**"' in text and '"scripts/**"' in text, f"{label} runtime-image.yaml missing src/** or scripts/** path trigger"
+    assert re.search(r"^\s+scan:\s*$", text, re.MULTILINE), f"{label} runtime-image.yaml missing read-only scan job"
+    scan_block = text.split("\n  publish:", 1)[0].split("\n  scan:", 1)[1]
+    assert "write" not in scan_block, f"{label} PR scan job must not request write permissions"
+    assert "if: github.event_name == 'pull_request'" in scan_block, f"{label} scan job must run only on pull_request"
+    pub_block = text.split("\n  publish:", 1)[1]
+    assert "github.ref == 'refs/heads/main'" in pub_block, f"{label} publish job must be restricted to refs/heads/main"
+    assert "if: github.event.repository.private == false" in pub_block, f"{label} SLSA attestation must be gated on public repos"
     trivy_cmd = "trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed"
-    assert trivy_cmd in text, f"{label} runtime-image.yaml missing trivy image gate"
-    assert "docker push " in text, f"{label} runtime-image.yaml missing docker push"
-    assert text.index(trivy_cmd) < text.index("docker push "), f"{label} trivy scan must run before docker push"
-    assert "github.event_name != 'pull_request'" in text, f"{label} push/attest steps not gated off pull_request"
-    assert attest_pin in text, f"{label} runtime-image.yaml missing {attest_pin}"
-    assert "steps.push-image.outputs.digest" in text, f"{label} runtime-image.yaml missing push-image digest output"
-    assert "id-token: write" in text and "attestations: write" in text, f"{label} missing OIDC/attestation permissions"
+    assert trivy_cmd in pub_block, f"{label} runtime-image.yaml publish job missing trivy image gate"
+    assert "docker push " in pub_block, f"{label} runtime-image.yaml publish job missing docker push"
+    assert pub_block.index(trivy_cmd) < pub_block.index("docker push "), f"{label} trivy scan must run before docker push"
+    assert attest_pin in pub_block, f"{label} runtime-image.yaml missing {attest_pin}"
+    assert "steps.push-image.outputs.digest" in pub_block, f"{label} runtime-image.yaml missing push-image digest output"
+    assert "id-token: write" in pub_block and "attestations: write" in pub_block, f"{label} missing OIDC/attestation permissions on publish"
 
 assert "ghcr.io/kaiverse-io/sec_img_project-runtime" in rt_opt_in, "opt_in GHCR image repo not lowercased"
 assert "ghcr.io/Kaiverse-IO" not in rt_opt_in, "opt_in GHCR reference leaked uppercase github_owner"
