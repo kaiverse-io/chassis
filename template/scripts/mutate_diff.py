@@ -13,8 +13,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 import time
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -75,6 +75,25 @@ def _load_min_score(root: Path) -> float:
     return float(cfg.get("min_diff_mutation_score", 0.75))
 
 
+def _add_untracked_src_lines(root: Path, git_exe: str, changed: dict[str, set[int]]) -> None:
+    untracked = subprocess.run(  # noqa: S603 -- git resolved via shutil.which
+        [git_exe, "-C", str(root), "ls-files", "--others", "--exclude-standard", "-z", "--", "src"],
+        capture_output=True,
+        check=False,
+    )
+    if untracked.returncode != 0:
+        return
+    for raw in untracked.stdout.split(b"\x00"):
+        if not raw:
+            continue
+        rel = raw.decode("utf-8", errors="replace")
+        fpath = root / rel
+        if rel.endswith(".py") and fpath.is_file():
+            nlines = len(fpath.read_text(encoding="utf-8", errors="replace").splitlines())
+            if nlines > 0:
+                changed.setdefault(rel, set()).update(range(1, nlines + 1))
+
+
 def changed_lines_by_file(root: Path, base_ref: str) -> dict[str, set[int]]:
     git_exe = _resolve_bin("git")
     res = subprocess.run(  # noqa: S603 -- git resolved via shutil.which
@@ -110,21 +129,7 @@ def changed_lines_by_file(root: Path, base_ref: str) -> dict[str, set[int]]:
             count = int(m.group(2)) if m.group(2) is not None else 1
             if count > 0:
                 changed.setdefault(current, set()).update(range(start, start + count))
-    untracked = subprocess.run(  # noqa: S603 -- git resolved via shutil.which
-        [git_exe, "-C", str(root), "ls-files", "--others", "--exclude-standard", "-z", "--", "src"],
-        capture_output=True,
-        check=False,
-    )
-    if untracked.returncode == 0:
-        for raw in untracked.stdout.split(b"\x00"):
-            if not raw:
-                continue
-            rel = raw.decode("utf-8", errors="replace")
-            fpath = root / rel
-            if rel.endswith(".py") and fpath.is_file():
-                nlines = len(fpath.read_text(encoding="utf-8", errors="replace").splitlines())
-                if nlines > 0:
-                    changed.setdefault(rel, set()).update(range(1, nlines + 1))
+    _add_untracked_src_lines(root, git_exe, changed)
     return changed
 
 
@@ -283,6 +288,29 @@ def _run_mutant(root: Path, mutant: Mutant, *, py_exe: str, timeout_s: float) ->
         return _check_pytest_rc(full.returncode, full.stderr)
 
 
+def _select_mutants(root: Path, changed: dict[str, set[int]], max_mutants: int) -> list[Mutant]:
+    per_file: list[list[Mutant]] = []
+    for rel, lines in sorted(changed.items()):
+        target = root / rel
+        if not target.is_file():
+            continue
+        src = target.read_text(encoding="utf-8", errors="replace")
+        if file_muts := generate_mutants(rel, src, lines, cap=max_mutants):
+            per_file.append(file_muts)
+    mutants: list[Mutant] = []
+    idx = 0
+    while len(mutants) < max_mutants:
+        added = False
+        for bucket in per_file:
+            if idx < len(bucket) and len(mutants) < max_mutants:
+                mutants.append(bucket[idx])
+                added = True
+        if not added:
+            break
+        idx += 1
+    return mutants
+
+
 def evaluate_diff(
     root: Path,
     *,
@@ -304,26 +332,7 @@ def evaluate_diff(
             "threshold": threshold,
             "error": str(exc),
         }
-    per_file: list[list[Mutant]] = []
-    for rel, lines in sorted(changed.items()):
-        target = root / rel
-        if not target.is_file():
-            continue
-        src = target.read_text(encoding="utf-8", errors="replace")
-        file_muts = generate_mutants(rel, src, lines, cap=max_mutants)
-        if file_muts:
-            per_file.append(file_muts)
-    mutants: list[Mutant] = []
-    idx = 0
-    while len(mutants) < max_mutants:
-        added = False
-        for bucket in per_file:
-            if idx < len(bucket) and len(mutants) < max_mutants:
-                mutants.append(bucket[idx])
-                added = True
-        if not added:
-            break
-        idx += 1
+    mutants = _select_mutants(root, changed, max_mutants)
 
     if not mutants:
         return 0, {"total": 0, "killed": 0, "survived": [], "score": 1.0, "threshold": threshold}

@@ -378,11 +378,11 @@ def _check_recipes_and_skills(ctx: RepoContext, rel: str, pl: ProseLine) -> list
 
 def _check_backtick_paths(ctx: RepoContext, rel: str, pl: ProseLine, prev_text: str) -> list[str]:
     low = pl.text.lower()
-    line_skip = ("not yet drafted", "quick answers & objection handling", "from a clean `chassis` checkout")
-    if any(h in low for h in line_skip) or "chassis's" in prev_text.lower():
+    skips = ("not yet drafted", "quick answers & objection handling", "from a clean `chassis`")
+    if any(h in low for h in skips) or "chassis's" in prev_text.lower():
         return []
-    errors: list[str] = []
-    is_meta = rel in CHASSIS_META_DOCS or rel.startswith(("docs/explanation/", ".agents/skills/"))
+    meta_pfx = ("docs/explanation/", ".agents/skills/")
+    errors, is_meta = [], rel in CHASSIS_META_DOCS or rel.startswith(meta_pfx)
     allow_tmpl = ctx.is_chassis and is_meta
     for m_bt in re.finditer(r"`([^`\n]+)`", pl.text):
         tok = m_bt.group(1).strip()
@@ -411,7 +411,7 @@ def _check_backtick_paths(ctx: RepoContext, rel: str, pl: ProseLine, prev_text: 
 
 
 def _check_track_copier(
-    ctx: RepoContext, rel: str, pl: ProseLine, prev_low: str, *, in_copier_tbl: bool = False
+    ctx: RepoContext, rel: str, pl: ProseLine, prev_low: str, in_ct: bool = False
 ) -> list[str]:
     errors, win = [], f"{prev_low} {pl.text.lower()}"
     if "git-tracked" in win and not any(n in win for n in ("not git-tracked", "never", "ignored")):
@@ -420,7 +420,7 @@ def _check_track_copier(
             if f"`{gi}`" in pl.text or (gb.endswith(".jsonl") and f"`{gb}`" in pl.text):
                 msg = f"DOC-TRACK-001 {rel}:{pl.lineno}: gitignored `{gi}` called git-tracked"
                 errors.append(msg)
-    if in_copier_tbl and ctx.copier_defs and pl.text.lstrip().startswith("|"):
+    if in_ct and ctx.copier_defs and pl.text.lstrip().startswith("|"):
         cols = [c.strip() for c in pl.text.strip().strip("|").split("|")]
         if len(cols) >= 2 and re.fullmatch(r"`[a-z][a-z0-9_]*`", cols[0]):
             opt, dcell = cols[0].strip("`"), cols[1].strip("`")
@@ -438,15 +438,18 @@ def check_markdown_docs(ctx: RepoContext) -> list[str]:
         rel = md.relative_to(ctx.root).as_posix()
         if any(s in md.as_posix() for s in skip_segs) or rel == "CHANGELOG.md":
             continue
-        if rel.startswith("docs/decisions/adrs/") or (ctx.is_chassis and rel.startswith(("template/", "evals/"))):
+        if rel.startswith("docs/decisions/adrs/") or (
+            ctx.is_chassis and rel.startswith(("template/", "evals/"))
+        ):
             continue
         prose, in_tbl, in_copier_tbl = iter_prose_lines(_read(md)), False, False
         for idx, pl in enumerate(prose):
-            prev = prose[idx - 1].text if (idx > 0 and prose[idx - 1].lineno == pl.lineno - 1) else ""
+            prev = prose[idx - 1].text if idx > 0 and prose[idx - 1].lineno == pl.lineno - 1 else ""
             s = pl.text.lstrip()
             if s.startswith("|"):
                 if not in_tbl:
-                    in_tbl, in_copier_tbl = True, any(k in s.lower() for k in ("option", "flag", "question", "copier"))
+                    hdr_keys = ("option", "flag", "question", "copier")
+                    in_tbl, in_copier_tbl = True, any(k in s.lower() for k in hdr_keys)
             else:
                 in_tbl = in_copier_tbl = False
             errors.extend(_check_links_and_wikilinks(md, rel, pl))
@@ -454,7 +457,7 @@ def check_markdown_docs(ctx: RepoContext) -> list[str]:
                 errors.extend(_check_headings(ctx, md, rel, pl))
                 errors.extend(_check_recipes_and_skills(ctx, rel, pl))
                 errors.extend(_check_backtick_paths(ctx, rel, pl, prev))
-                errors.extend(_check_track_copier(ctx, rel, pl, prev.lower(), in_copier_tbl=in_copier_tbl))
+                errors.extend(_check_track_copier(ctx, rel, pl, prev.lower(), in_ct=in_copier_tbl))
     return errors
 
 
@@ -468,9 +471,9 @@ def build_context(root: pathlib.Path) -> RepoContext:
     hcli = ic or any((root / "src").glob("*/agent_cli/__init__.py"))
     tidx = build_template_index(root / "template") if ic else frozenset()
     cdefs = parse_copier_options(root / "copier.yml")
-    args = (root, ic, hcli, rec, gs, trec, cdefs, gi, tidx)
     return RepoContext(
-        *args, discover_repo_jsonl_refs(root), discover_skills(root), discover_coach_steps(root)
+        root, ic, hcli, rec, gs, trec, cdefs, gi, tidx,
+        discover_repo_jsonl_refs(root), discover_skills(root), discover_coach_steps(root),
     )
 
 
@@ -479,20 +482,18 @@ def audit_repository(root: pathlib.Path) -> list[str]:
     f1 = (*check_codeowners_and_gitignore(ctx), *check_adrs(ctx), *check_comments_and_leaks(ctx))
     return sorted(dict.fromkeys((*f1, *check_plugin_targets(ctx), *check_markdown_docs(ctx))))
 
-
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--root", type=pathlib.Path, default=pathlib.Path("."))
     root, t0 = ap.parse_args(argv).root.resolve(), time.perf_counter()
     errors, ms = audit_repository(root), (time.perf_counter() - t0) * 1000.0
+    for err in errors:
+        sys.stderr.write(f"::error::{err}\n")
     if errors:
-        for err in errors:
-            sys.stderr.write(f"::error::{err}\n")
-        sys.stderr.write(f"Doc-truthfulness gate FAILED: {len(errors)} defect(s) in {ms:.1f} ms ({root})\n")
+        sys.stderr.write(f"Doc-truthfulness gate FAILED: {len(errors)} defect(s) in {ms:.1f} ms\n")
         return 1
     sys.stdout.write(f"Doc-truthfulness gate PASSED: 0 defects in {ms:.1f} ms ({root})\n")
     return 0
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

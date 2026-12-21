@@ -53,11 +53,8 @@ def _parse_table_rows(text: str) -> list[list[str]]:
 
 
 def _is_placeholder_row(cells: list[str]) -> bool:
-    first = cells[0].lower() if cells else ""
-    return (
-        first.startswith("_example") or "example — replace" in first or "example - replace" in first
-    )
-
+    f = cells[0].lower() if cells else ""
+    return f.startswith("_example") or "example — replace" in f or "example - replace" in f
 
 def _is_repo_path(token: str) -> bool:
     base = token.split("::", 1)[0]
@@ -65,58 +62,66 @@ def _is_repo_path(token: str) -> bool:
         return False
     return base.startswith(PATH_PREFIXES) or base in ROOT_FILENAMES
 
-
 def _verify_pytest_node(file_path: Path, qualparts: list[str]) -> bool:
     try:
         scope: ast.AST = ast.parse(file_path.read_text(encoding="utf-8", errors="replace"))
     except SyntaxError:
         return False
+    node_types = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
     for part in qualparts:
         clean = part.split("[", 1)[0]
-        nxt = next(
-            (
-                n
-                for n in getattr(scope, "body", [])
-                if isinstance(n, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
-                and n.name == clean
-            ),
-            None,
-        )
+        body = getattr(scope, "body", [])
+        nxt = next((n for n in body if isinstance(n, node_types) and n.name == clean), None)
         if nxt is None:
             return False
         scope = nxt
     return True
 
-
 def _just_recipes(root: Path) -> set[str]:
     jf = root / "justfile"
     if not jf.is_file():
         return set()
+    rx = r"^([A-Za-z_][A-Za-z0-9_-]*)(?:\s[^:]*)?:(?!=)"
+    lines = jf.read_text(encoding="utf-8", errors="replace").splitlines()
     return {
         m.group(1)
-        for ln in jf.read_text(encoding="utf-8", errors="replace").splitlines()
-        if not ln.startswith((" ", "\t", "#", "[")) and ":=" not in ln
-        and (m := re.match(r"^([A-Za-z_][A-Za-z0-9_-]*)(?:\s[^:]*)?:(?!=)", ln))
+        for ln in lines
+        if not ln.startswith((" ", "\t", "#", "[")) and ":=" not in ln and (m := re.match(rx, ln))
     }
 
-def _extract_tokens_and_proofs(rows: list[list[str]], recipes: set[str]) -> tuple[list[str], list[str], list[str]]:
-    paths, proof_targets, errors = [], [], []
+def _extract_tokens_and_proofs(
+    rows: list[list[str]], recipes: set[str]
+) -> tuple[list[str], list[str], list[str]]:
+    paths, proofs, errors, pfx = [], [], [], ("tests/", "evals/")
     for cells in rows:
         if _is_placeholder_row(cells):
             continue
         if len(cells) < 4:
             errors.append(f"feature row {cells[0]!r} must have 4 columns")
             continue
-        paths.extend(p for c in cells for m in _CODE_SPAN_RE.finditer(c) for p in m.group(1).strip().split() if _is_repo_path(p))
+        for c in cells:
+            for m in _CODE_SPAN_RE.finditer(c):
+                paths.extend(p for p in m.group(1).strip().split() if _is_repo_path(p))
         spans = [m.group(1).strip() for m in _CODE_SPAN_RE.finditer(cells[3])]
-        if not any(s.startswith(("tests/", "evals/")) or (s.startswith("pytest ") and any(t.startswith(("tests/", "evals/")) for t in s.split()[1:])) or (s.startswith("just ") and len(s.split()) >= 2 and (not recipes or s.split()[1] in recipes)) for s in spans):
-            errors.append(f"feature {cells[0]!r} Tests column must cite a valid tests/, evals/, pytest <path>, or just <recipe>")
+        if not any(_valid_test_span(s, pfx, recipes) for s in spans):
+            errors.append(f"feature {cells[0]!r} Tests must cite tests/, evals/, pytest, or just")
         for s in spans:
-            if s.startswith("just ") and len(s.split()) >= 2 and recipes and s.split()[1] not in recipes:
-                errors.append(f"feature {cells[0]!r} cites unknown just recipe {s.split()[1]!r}")
-            if (tok := s.removeprefix("pytest ").strip()).startswith("tests/") and not any(ch in tok for ch in "*?<>"):
-                proof_targets.append(tok)
-    return sorted(set(paths)), sorted(set(proof_targets)), errors
+            sp = s.split()
+            if s.startswith("just ") and len(sp) >= 2 and recipes and sp[1] not in recipes:
+                errors.append(f"feature {cells[0]!r} cites unknown just recipe {sp[1]!r}")
+            tok = s.removeprefix("pytest ").strip()
+            if tok.startswith("tests/") and not any(ch in tok for ch in "*?<>"):
+                proofs.append(tok)
+    return sorted(set(paths)), sorted(set(proofs)), errors
+
+
+def _valid_test_span(s: str, pfx: tuple[str, ...], recipes: set[str]) -> bool:
+    sp = s.split()
+    return (
+        s.startswith(pfx)
+        or (s.startswith("pytest ") and any(t.startswith(pfx) for t in sp[1:]))
+        or (s.startswith("just ") and len(sp) >= 2 and (not recipes or sp[1] in recipes))
+    )
 
 
 def _infer_package(root: Path, explicit: str) -> str:
@@ -169,11 +174,12 @@ def _check_cli_commands(root: Path, factory: str, real_rows: list[list[str]]) ->
         return [f"failed to load CLI parser {factory!r}: {exc}"]
     if not isinstance(parser, argparse.ArgumentParser):
         return [f"{factory} did not return an argparse.ArgumentParser"]
-    entry_text = "\n".join(m.group(1) for r in real_rows if len(r) > 1 for m in _CODE_SPAN_RE.finditer(r[1]))
+    ep = (m.group(1) for r in real_rows if len(r) > 1 for m in _CODE_SPAN_RE.finditer(r[1]))
+    entry_text = "\n".join(ep)
     return [
         f"CLI leaf command {p[-1]!r} ({' '.join(p)}) missing from Entry point column"
         for p in _walk_leaves(parser)
-        if not re.search(rf"(?<![A-Za-z0-9_-]){re.escape(' '.join(p))}(?![A-Za-z0-9_-])", entry_text)
+        if not re.search(rf"(?<![\w-]){re.escape(' '.join(p))}(?![\w-])", entry_text)
     ]
 
 
@@ -190,13 +196,8 @@ def _verify_cited_paths(root: Path, cited: list[str]) -> list[str]:
 
 
 def check(
-    root: Path,
-    *,
-    feature_map: Path,
-    cli_module: str = "",
-    package: str = "",
-    require_cli: bool = False,
-    run_proofs: bool = False,
+    root: Path, *, feature_map: Path, cli_module: str = "", package: str = "",
+    require_cli: bool = False, run_proofs: bool = False,
 ) -> int:
     target = feature_map if feature_map.is_absolute() else (root / feature_map)
     if not target.is_file():
@@ -239,8 +240,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--require-cli", action="store_true")
     ap.add_argument("--run-proofs", action="store_true")
     a = ap.parse_args(argv)
-    return check(a.root.resolve(), feature_map=a.feature_map, cli_module=a.cli_module, package=a.package, require_cli=a.require_cli, run_proofs=a.run_proofs)
-
+    kw = {k: getattr(a, k) for k in ("feature_map", "cli_module", "package", "require_cli")}
+    return check(a.root.resolve(), **kw, run_proofs=a.run_proofs)
 
 if __name__ == "__main__":
     sys.exit(main())

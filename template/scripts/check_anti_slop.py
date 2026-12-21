@@ -204,10 +204,10 @@ def _is_tautology(expr: ast.expr) -> bool:
         vals = [_is_tautology(v) for v in expr.values]
         return all(vals) if isinstance(expr.op, ast.And) else any(vals)
     if isinstance(expr, ast.Compare) and len(expr.ops) == 1 and len(expr.comparators) == 1:
-        if isinstance(expr.ops[0], (ast.Eq, ast.Is)) and ast.dump(expr.left) == ast.dump(expr.comparators[0]):
+        rhs = expr.comparators[0]
+        if isinstance(expr.ops[0], (ast.Eq, ast.Is)) and ast.dump(expr.left) == ast.dump(rhs):
             return True
-        if isinstance(expr.left, ast.Constant) and isinstance(expr.comparators[0], ast.Constant):
-            return True
+        return isinstance(expr.left, ast.Constant) and isinstance(rhs, ast.Constant)
     return False
 
 
@@ -280,7 +280,7 @@ def _check_src_sleep(rel: str, tree: ast.AST, pkg: str) -> list[str]:
     sleep_aliases: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            mod_aliases.update(a.asname or a.name for a in node.names if a.name in {"time", "asyncio"})
+            mod_aliases.update(a.asname or a.name for a in node.names if a.name in mod_aliases)
         elif isinstance(node, ast.ImportFrom) and node.module in {"time", "asyncio"}:
             sleep_aliases.update(a.asname or a.name for a in node.names if a.name == "sleep")
     errors: list[str] = []
@@ -325,7 +325,7 @@ def _patch_arg_str_ids(tree: ast.AST) -> set[int]:
             and (fn.attr == "patch" or (isinstance(fn.value, ast.Name) and fn.value.id == "patch"))
         )
         if is_patch:
-            ids.update(id(sub) for arg in node.args for sub in ast.walk(arg) if isinstance(sub, ast.Constant))
+            ids.update(id(s) for a in node.args for s in ast.walk(a) if isinstance(s, ast.Constant))
     return ids
 
 
@@ -341,11 +341,15 @@ def _detect_mock_isolation(tree: ast.AST, pkg: str) -> tuple[bool, bool]:
             mod = node.module or ""
             uses_mock |= mod in MOCK_MODULES or any(a.name in MOCK_SYMBOLS for a in node.names)
             touches_sut |= mod.split(".")[0] in sut_roots or node.level > 0
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
-            uses_mock |= "mocker" in {a.arg for a in (*node.args.args, *node.args.kwonlyargs)}
-        elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "mocker":
-            uses_mock |= node.attr in (*MOCK_SYMBOLS, "spy", "stub")
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in excluded:
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if node.name.startswith("test_"):
+                uses_mock |= "mocker" in {a.arg for a in (*node.args.args, *node.args.kwonlyargs)}
+        elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+            if node.value.id == "mocker":
+                uses_mock |= node.attr in (*MOCK_SYMBOLS, "spy", "stub")
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and (
+            id(node) not in excluded
+        ):
             touches_sut |= any(r in node.value for r in ("scripts/", "evals/", pkg or "__none__"))
     return uses_mock, touches_sut
 
@@ -354,9 +358,10 @@ def _check_ast(rel: str, src: str, *, pkg: str) -> list[str]:
     try:
         tree = ast.parse(src, filename=rel)
     except SyntaxError as exc:
-        return [f"::error file={rel},line={exc.lineno or 1}::AST-SLOP-000 invalid syntax: {exc.msg}"]
-    in_ad = rel.startswith(f"src/{pkg}/adapters/") if pkg else bool(re.match(r"^src/[^/]+/adapters/", rel))
-    errors = _check_src_sleep(rel, tree, pkg) if (rel.startswith("src/") and not in_ad) else []
+        return [f"::error file={rel},line={exc.lineno or 1}::AST-SLOP-000 syntax: {exc.msg}"]
+    ad_re = rf"^src/{re.escape(pkg)}/adapters/" if pkg else r"^src/[^/]+/adapters/"
+    in_src = rel.startswith("src/") and not re.match(ad_re, rel)
+    errors = _check_src_sleep(rel, tree, pkg) if in_src else []
     fname = Path(rel).name
     if not (rel.startswith("tests/") and (fname.startswith("test_") or fname.endswith("_test.py"))):
         return errors
@@ -371,11 +376,10 @@ def _check_ast(rel: str, src: str, *, pkg: str) -> list[str]:
         if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and not n.name.startswith("test_")
     }
     for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
-            if not _has_verification(node, helpers):
-                errors.append(
-                    f"::error file={rel},line={node.lineno}::AST-SLOP-001 `{node.name}` has no verification"
-                )
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if node.name.startswith("test_") and not _has_verification(node, helpers):
+                msg = f"AST-SLOP-001 `{node.name}` has no verification"
+                errors.append(f"::error file={rel},line={node.lineno}::{msg}")
         elif isinstance(node, ast.Assert) and _is_tautology(node.test):
             errors.append(
                 f"::error file={rel},line={node.lineno}::AST-SLOP-002 tautological assertion"
@@ -440,7 +444,7 @@ def _write_baseline(root: Path, errors: list[str]) -> int:
         return 0
     rows = [
         "# Anti-slop baseline ratchet — counts may only decrease, never increase.",
-        *[f"{rel}\t{code}\t{_group_metric(code, group)}" for (rel, code), group in sorted(grouped.items())],
+        *[f"{r}\t{c}\t{_group_metric(c, g)}" for (r, c), g in sorted(grouped.items())],
     ]
     bfile.write_text("\n".join(rows) + "\n", encoding="utf-8")
     return 0

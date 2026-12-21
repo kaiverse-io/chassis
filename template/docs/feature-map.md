@@ -14,4 +14,4 @@ last_reviewed: "2026-12-07"
 
 | Feature | Entry point | Code | Tests |
 |---|---|---|---|
-| _Example — replace:_ health check | `GET /healthz` | `src/<package>/api/health.py` | `tests/test_health.py` |
+| _Example — replace:_ health check | `GET /healthz` | `src/<package>/api/health.py` | `tests/test_<feature>.py` |
