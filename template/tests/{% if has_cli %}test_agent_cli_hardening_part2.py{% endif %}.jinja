@@ -103,11 +103,11 @@ def test_patch_and_case_folding_guards(tmp_path: pathlib.Path) -> None:
 def test_plugin_quoting_notebook_matcher_and_doctor_version(tmp_path: pathlib.Path) -> None:
     del tmp_path
     payload = plugin._harness_hooks_payload(
-        "claude", engine_name="mycli", cli_command="/Users/Alice Smith/bin/mycli"
+        "claude", engine_name="mycli", cli_command="/opt/Alice Smith/bin/mycli"
     )
     hook = payload["hooks"]["PreToolUse"][0]
     assert "NotebookEdit" in hook["matcher"]
-    assert "'/Users/Alice Smith/bin/mycli'" in hook["hooks"][0]["command"]
+    assert "'/opt/Alice Smith/bin/mycli'" in hook["hooks"][0]["command"]
 
     ok_inst, checks_inst = doctor.run_doctor(package_name="pytest", parser=_make_parser())
     assert ok_inst is True and all(c.ok for c in checks_inst)
