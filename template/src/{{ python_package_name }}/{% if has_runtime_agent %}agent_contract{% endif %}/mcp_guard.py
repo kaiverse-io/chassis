@@ -34,7 +34,7 @@ _ALLOWED_ASCII_CONTROLS: frozenset[str] = frozenset({"\t", "\n", "\r"})
 
 def _normalize_value(value: Any) -> Any:
     if isinstance(value, Mapping):
-        return {str(k): _normalize_value(v) for k, v in value.items() if v is not None}
+        return {str(k): _normalize_value(v) for k, v in value.items()}
     if isinstance(value, list | tuple):
         return [_normalize_value(v) for v in value]
     return value
@@ -101,6 +101,9 @@ def check_tools(tools: Sequence[Mapping[str, Any]], pins: Mapping[str, str]) -> 
     problems: list[str] = []
     seen: set[str] = set()
     for idx, tool in enumerate(tools):
+        if not isinstance(tool, Mapping):
+            problems.append(f"malformed tool at index {idx}: expected mapping")
+            continue
         raw_name = tool.get("name")
         if not isinstance(raw_name, str) or not raw_name.strip():
             problems.append(f"malformed tool at index {idx}: missing non-empty string 'name'")
@@ -112,8 +115,14 @@ def check_tools(tools: Sequence[Mapping[str, Any]], pins: Mapping[str, str]) -> 
             seen.add(name)
             if name not in pins:
                 problems.append(f"unpinned tool: {name}")
-            elif tool_digest(tool) != pins[name]:
-                problems.append(f"changed since review: {name}")
+            else:
+                try:
+                    digest = tool_digest(tool)
+                except (TypeError, ValueError) as exc:
+                    problems.append(f"invalid tool definition for {name}: {exc}")
+                else:
+                    if digest != pins[name]:
+                        problems.append(f"changed since review: {name}")
         hidden = hidden_characters("".join(_strings(tool)))
         if hidden:
             problems.append(f"hidden characters in {name}: {', '.join(hidden)}")

@@ -39,6 +39,7 @@ SURFACE_GLOBS: dict[str, tuple[str, ...]] = {
         "mcp_config.json",
         ".opengrep/**",
         "scripts/workflow_guard.py",
+        "scripts/workflow_guard_rules.py",
         "scripts/surface_router.py",
         "scripts/check_anti_slop.py",
         "scripts/check_mcp_and_skills.py",
