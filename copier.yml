@@ -42,11 +42,6 @@ coverage_fail_under:
   default: 0
   validator: "{% if coverage_fail_under < 0 or coverage_fail_under > 100 %}Must be an integer from 0 to 100{% endif %}"
 
-include_ts:
-  type: bool
-  help: "Add TypeScript-oriented dev tooling (pre-commit cache volume, VS Code extension)? Does not scaffold any TypeScript files or a package.json — bring your own TS module and this just wires the tooling around it."
-  default: false
-
 include_iac:
   type: bool
   help: "Add deterministic OpenTofu/Terraform IaC CI gates (`just ci-infra`: fmt, lockfile-pinned validate, `tofu test`, tflint, trivy config, conftest/OPA policy slot) and generic IaC safety rules? Off by default; enable for repos with `infra/`."
@@ -65,11 +60,6 @@ enable_agent_firewall:
 include_docs_drafter:
   type: bool
   help: "Add the opt-in /docs-drafter skill for verified-facts-only FAQ and customer-wiki drafting aligned to OUTCOMES.md / customers.md personas? Off by default; keeps just accept fast and recommends external static-site generators rather than bundling one."
-  default: false
-
-include_likec4:
-  type: bool
-  help: "Add an opt-in LikeC4 Architecture-as-Code slot (docs/architecture/model.c4 + just arch-validate / arch-build) for multi-service or infra repos? Off by default: single-package repos keep zero-dependency ASCII diagrams in ARCHITECTURE.md."
   default: false
 
 enable_release_automation:

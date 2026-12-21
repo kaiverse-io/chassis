@@ -17,7 +17,7 @@ if _SRC not in sys.path:
 from {{ python_package_name }}.agent_cli.playbooks import parse_markdown_frontmatter  # noqa: E402 -- src path added above
 
 DEFAULT_PROJECT = {{ project_name | tojson }}
-DEFAULT_DESCRIPTION = {{ description | tojson }}
+DEFAULT_DESCRIPTION = ""
 
 
 @dataclass(frozen=True)

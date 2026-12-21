@@ -10,6 +10,10 @@ last_reviewed: 2026-12-01
 - **Status:** Accepted (2026-12-01)
 - **Deciders:** Founder
 
+> **AMENDED 2026-12-21 (v0.29.0):** `evals/governance-ab/` (1,214L offline simulation harness with
+> zero CI/test callers) was pruned to reduce template bloat. The 12-line `CONSTITUTION.md` core and
+> `tests/checks/constitutional-invariants.sh` remain active under `CODEOWNERS`.
+
 ## Context
 
 Multi-agent coordination systems built on top of stamped repositories require enforceable governance across three failure modes:

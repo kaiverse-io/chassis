@@ -53,12 +53,10 @@ copier copy "$repo_root" "$all_on" --vcs-ref=HEAD --defaults --skip-tasks --trus
   --data "description=All 9 opt-in flags enabled simultaneously" \
   --data "python_version=3.13" \
   --data "coverage_fail_under=80" \
-  --data "include_ts=true" \
   --data "include_iac=true" \
   --data "enable_docker_outside_of_docker=true" \
   --data "enable_agent_firewall=true" \
   --data "include_docs_drafter=true" \
-  --data "include_likec4=true" \
   --data "enable_release_automation=true" \
   --data "has_runtime_agent=true" \
   --data "has_cli=true" \
@@ -146,16 +144,13 @@ il_txt = (root / ".importlinter").read_text(encoding="utf-8")
 assert "(agent_contract) : (agent_cli)" in il_txt, f"expected '(agent_contract) : (agent_cli)' in .importlinter:\n{il_txt}"
 assert "(agent_contract) | (agent_cli)" not in il_txt, ".importlinter still uses non-independent '|' sibling union"
 
-# devcontainer.json (JSONC) & docker-compose.yml: secret-free + TS + docker-socket-proxy + firewall
+# devcontainer.json (JSONC) & docker-compose.yml: secret-free + docker-socket-proxy + firewall
 dc_json = json.loads(strip_jsonc((root / ".devcontainer" / "devcontainer.json").read_text(encoding="utf-8")))
-exts = dc_json["customizations"]["vscode"]["extensions"]
-assert "dbaeumer.vscode-eslint" in exts and "esbenp.prettier-vscode" in exts, exts
 assert "mounts" not in dc_json, f"unexpected host mounts in devcontainer.json: {dc_json.get('mounts')}"
 assert "initializeCommand" not in dc_json, "POSIX initializeCommand must not be present"
 assert "postStartCommand" in dc_json and "init-firewall.sh" in dc_json["postStartCommand"], dc_json
 
 compose = yaml.safe_load((root / ".devcontainer" / "docker-compose.yml").read_text(encoding="utf-8"))
-assert "pnpm-cache" in (compose.get("volumes") or {}), compose
 assert "docker-proxy" in (compose.get("services") or {}), compose
 assert compose["services"]["docker-proxy"]["environment"]["POST"] == 0, compose["services"]["docker-proxy"]
 assert "NET_ADMIN" in (compose["services"]["app"].get("cap_add") or []), compose["services"]["app"]

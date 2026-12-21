@@ -431,6 +431,8 @@ def _apply_baseline(errors: list[str], baseline: dict[tuple[str, str], int]) -> 
                 f"::error file={key[0]}::{key[1]} count {count} exceeds "
                 f"{BASELINE_FILE} ratchet ceiling ({ceiling})"
             )
+        elif count < ceiling:
+            print(f"::notice file={key[0]}::{key[1]} dropped {ceiling}->{count}; tighten baseline")
     return kept
 
 

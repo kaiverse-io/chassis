@@ -6,9 +6,6 @@
 
   "features": {
     "ghcr.io/devcontainers/features/github-cli:1": {}
-    {%- if include_ts %},
-    "ghcr.io/devcontainers/features/node:1": { "version": "22", "installYarnUsingApt": false }
-    {%- endif %}
   },
 
   "postCreateCommand": "bash .devcontainer/post-create.sh",
@@ -30,10 +27,6 @@
         "ms-python.python",
         "charliermarsh.ruff",
         "ms-python.mypy-type-checker"
-        {%- if include_ts %},
-        "dbaeumer.vscode-eslint",
-        "esbenp.prettier-vscode"
-        {%- endif %}
       ],
       "settings": {
         "editor.formatOnSave": true,

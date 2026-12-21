@@ -27,6 +27,7 @@ preflight:
     @just _ci-agents-size
     @just _ci-skills
     @just _ci-outcomes
+    @just _ci-chassis-parity
     @just _ci-commits
     @just _ci-memory
     @just _ci-rule-enforcers
@@ -51,6 +52,7 @@ ci-lint:
     @just _ci-agents-size
     @just _ci-skills
     @just _ci-outcomes
+    @just _ci-chassis-parity
     @just _ci-commits
     @just _ci-memory
     @just _ci-rule-enforcers
@@ -59,7 +61,10 @@ ci-lint:
 {%- endif %}
 
 ci-test:
-    uv run pytest --cov={{ python_package_name }} --cov-report=term-missing --cov-fail-under={{ coverage_fail_under }} ${TEST_ARGS:-}
+    OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 uv run pytest --cov={{ python_package_name }} --cov-report=term-missing --cov-fail-under={{ coverage_fail_under }} ${TEST_ARGS:-}
+
+ci-wheel:
+    rm -rf dist && uv build --wheel && uvx --with "$(ls -1 dist/*.whl | head -1)" python -c "import {{ python_package_name }}; print('wheel ok:', {{ python_package_name }}.__name__)"
 
 # Diff-scoped AST mutation check to catch assertion-weak coverage theatre on changed src/ lines.
 ci-mutate-diff *ARGS="":
@@ -425,6 +430,10 @@ _ci-outcomes:
     python3 scripts/check_outcomes.py
 
 [private]
+_ci-chassis-parity:
+    python3 scripts/check_chassis_parity.py
+
+[private]
 _ci-commits:
     #!/usr/bin/env python3
     import os, pathlib, re, shutil, subprocess, sys
@@ -739,9 +748,6 @@ review-preview base="main":
     @command -v ocr >/dev/null || (echo "install ocr first: use the devcontainer or run scripts/bootstrap-global-harness.sh --with-cockpit" && exit 1)
     ocr delegate preview --from {% raw %}{{base}}{% endraw %} --format json
 
-eval-gate:
-    uv run python evals/dev/ablate_skill.py --gate
-
 {%- if has_runtime_agent %}
 
 eval-runtime:
@@ -750,14 +756,3 @@ eval-runtime:
 
 coach:
     @echo "Run '/dev-coach' in your agent harness, or see .agents/skills/dev-coach/SKILL.md"
-
-{%- if include_likec4 %}
-
-arch-validate:
-    @command -v npx >/dev/null || (echo "install Node.js / npx first to run likec4" && exit 1)
-    npx --yes likec4 validate docs/architecture
-
-arch-build:
-    @command -v npx >/dev/null || (echo "install Node.js / npx first to run likec4" && exit 1)
-    npx --yes likec4 build -o build/arch-site docs/architecture
-{%- endif %}

@@ -22,9 +22,6 @@ services:
       - ..:/workspaces/{{ python_package_name }}:cached
       - uv-cache:/home/vscode/.cache/uv
       - precommit-cache:/home/vscode/.cache/pre-commit
-{%- if include_ts %}
-      - pnpm-cache:/home/vscode/.local/share/pnpm/store
-{%- endif %}
     environment:
       UV_LINK_MODE: copy
 {%- if enable_docker_outside_of_docker %}
@@ -60,6 +57,3 @@ services:
 volumes:
   uv-cache:
   precommit-cache:
-{%- if include_ts %}
-  pnpm-cache:
-{%- endif %}

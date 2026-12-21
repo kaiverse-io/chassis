@@ -17,9 +17,6 @@ last_reviewed: "2026-12-07"
 {%- if has_adlc_dispatch %}
 - ADLC dispatch follows `docs/how-to/adlc-ready-gate.md`.
 {%- endif %}
-{%- if include_likec4 %}
-- Architecture model lives in `docs/architecture/` (`just arch-validate`).
-{%- endif %}
 {%- if has_runtime_agent %}
 - Runtime agents use `src/{{ python_package_name }}/agent_contract/` (`run_sandboxed` only, pinned MCP tools, intact manifest) and pass `just eval-runtime` ([contract](docs/explanation/runtime-agent-contract.md)).
 {%- endif %}
