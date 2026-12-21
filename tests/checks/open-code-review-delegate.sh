@@ -11,7 +11,7 @@ repo_root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 tmpdir="$1"
 skill_dir="$tmpdir/.agents/skills/open-code-review-delegate"
 
-for req in SKILL.md UPSTREAM.md SHA256SUMS; do
+for req in SKILL.md UPSTREAM.md LICENSE SHA256SUMS; do
   test -f "$skill_dir/$req" || { echo "FAIL: missing $skill_dir/$req"; exit 1; }
 done
 

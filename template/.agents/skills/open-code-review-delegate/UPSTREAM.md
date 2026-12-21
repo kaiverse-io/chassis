@@ -10,6 +10,6 @@
 ## Chassis Adaptations
 
 1. **Lean skill budget (`_ci-skills`):** Slimmed upstream `SKILL.md` (`223` lines) into `<= 100` lines while preserving the full delegation workflow (`preview`, `rule`, plain `git --no-pager diff`, `(path, status)` coverage accounting, behavior-impact reporting, and oversized `--background-file` recovery).
-2. **Binary pinning (`ADR-004`):** Removed unpinned `npm install -g @alibaba-group/open-code-review` instructions. `ocr` is installed with verified SHA-256 digests in `.devcontainer/Dockerfile`, `template/.devcontainer/Dockerfile.jinja`, CI, and `scripts/bootstrap-global-harness.sh --with-cockpit`.
+2. **Binary pinning (`ADR-004`):** Removed unpinned `npm install -g @alibaba-group/open-code-review` instructions. `ocr` is installed with verified SHA-256 digests in `.devcontainer/Dockerfile` (and the Copier template), CI, and `scripts/bootstrap-global-harness.sh --with-cockpit`.
 3. **Empirical verification (`T1` / Blind Witness):** Added an explicit requirement to verify every candidate finding against source, callers, or tests before reporting or modifying code, discarding false positives silently.
 4. **Frontmatter normalization:** Converted YAML description to a single-line double-quoted scalar and added chassis `audience` / `metadata` keys to satisfy `_ci-skills`.
