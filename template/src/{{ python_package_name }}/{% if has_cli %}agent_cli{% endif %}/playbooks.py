@@ -14,9 +14,10 @@ from typing import Any
 from .manifest import CommandSpec
 
 _KEY_RE = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*):(?:\s+(.*))?$")
-_SUBKEY_RE = re.compile(r"^  +([A-Za-z][A-Za-z0-9_-]*):(?:\s+(.*))?$")
+_SUBKEY_RE = re.compile(r"^ +([A-Za-z][A-Za-z0-9_-]*):(?:\s+(.*))?$")
 _PLAYBOOK_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _INLINE_COMMENT_RE = re.compile(r"\s+#(?:\s.*|$)")
+_BLOCK_SCALAR_RE = re.compile(r"^[>|][+-]?[1-9]?$")
 
 
 @dataclass(frozen=True)
@@ -30,9 +31,31 @@ class Playbook:
     body: str
 
 
+def _strip_unquoted_comment(val: str) -> str:
+    quote: str | None = None
+    idx = 0
+    while idx < len(val):
+        ch = val[idx]
+        if quote == '"' and ch == "\\":
+            idx += 2
+            continue
+        if quote is not None:
+            if ch == quote:
+                if quote == "'" and idx + 1 < len(val) and val[idx + 1] == "'":
+                    idx += 2
+                    continue
+                quote = None
+        elif ch in ('"', "'"):
+            quote = ch
+        elif ch == "#" and (idx == 0 or val[idx - 1].isspace()):
+            return val[:idx].strip()
+        idx += 1
+    return val.strip()
+
+
 def unquote_frontmatter_scalar(raw: str) -> str:
     """Unquote a single-line YAML frontmatter scalar value."""
-    val = raw.strip()
+    val = _strip_unquoted_comment(raw.strip())
     if len(val) >= 2 and val[0] == '"' and val[-1] == '"':
         try:
             decoded = json.loads(val)
@@ -41,7 +64,7 @@ def unquote_frontmatter_scalar(raw: str) -> str:
             return val[1:-1]
     if len(val) >= 2 and val[0] == "'" and val[-1] == "'":
         return val[1:-1].replace("''", "'")
-    return _INLINE_COMMENT_RE.split(val, maxsplit=1)[0].strip()
+    return val
 
 
 def _consume_indented_block(lines: list[str], idx: int, end: int) -> tuple[list[str], int]:
@@ -65,7 +88,7 @@ def _parse_metadata_subkeys(sublines: list[str], meta: dict[str, str]) -> None:
 
 def parse_markdown_frontmatter(text: str) -> tuple[dict[str, str], str]:
     """Parse YAML frontmatter (including nested `metadata.audience`) and body text."""
-    lines = text.splitlines()
+    lines = text.lstrip("\ufeff").splitlines()
     if not lines or lines[0].strip() != "---":
         return {}, text
     end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
@@ -79,9 +102,10 @@ def parse_markdown_frontmatter(text: str) -> tuple[dict[str, str], str]:
         if not match:
             continue
         key, raw = match.group(1), (match.group(2) or "").strip()
-        if raw in (">", "|", ">-", "|-"):
+        if _BLOCK_SCALAR_RE.match(raw):
             block, idx = _consume_indented_block(lines, idx, end)
-            meta[key] = " ".join(ln.strip() for ln in block)
+            sep = "\n" if raw.startswith("|") else " "
+            meta[key] = sep.join(ln.strip() for ln in block)
         elif not raw or raw.startswith("#"):
             sublines, idx = _consume_indented_block(lines, idx, end)
             if key == "metadata":
@@ -127,30 +151,39 @@ def _first_heading_or_line(body: str) -> str:
     return ""
 
 
+def _read_playbook_file(cand: Path, fallback: str) -> Playbook | None:
+    try:
+        return _parse_playbook(
+            cand.read_text(encoding="utf-8", errors="replace"),
+            fallback_name=fallback,
+            source=cand.as_posix(),
+        )
+    except (OSError, ValueError):
+        return None
+
+
 def _scan_filesystem(paths: Sequence[Path]) -> list[Playbook]:
     found: list[Playbook] = []
     for root in paths:
         if not root.exists():
             continue
+        base = root.resolve()
         if root.is_file() and root.suffix == ".md":
-            item = _parse_playbook(
-                root.read_text(encoding="utf-8", errors="replace"),
-                fallback_name=root.stem,
-                source=root.as_posix(),
-            )
-            if item is not None:
+            if not root.is_symlink() and (item := _read_playbook_file(root, root.stem)):
                 found.append(item)
             continue
         for cand in sorted(root.rglob("*.md")):
-            if cand.parent.name in ("references", "templates"):
+            try:
+                rel_parts = cand.relative_to(root).parts
+                resolved = cand.resolve()
+            except (OSError, ValueError):
+                continue
+            if cand.is_symlink() or not resolved.is_relative_to(base):
+                continue
+            if any(part in ("references", "templates") for part in rel_parts[:-1]):
                 continue
             fallback = cand.parent.name if cand.name == "SKILL.md" else cand.stem
-            item = _parse_playbook(
-                cand.read_text(encoding="utf-8", errors="replace"),
-                fallback_name=fallback,
-                source=cand.as_posix(),
-            )
-            if item is not None:
+            if item := _read_playbook_file(resolved, fallback):
                 found.append(item)
     return found
 
@@ -224,7 +257,8 @@ def render_guide(
                 path = str(entry.get("path", ""))
                 effect_val = str(entry.get("effect", ""))
                 summary = str(entry.get("summary", ""))
-            lines.append(f"| `{path}` | `{effect_val}` | {summary} |")
+            safe_sum = summary.replace("\r", " ").replace("\n", " ").replace("|", "\\|")
+            lines.append(f"| `{path}` | `{effect_val}` | {safe_sum} |")
     lines.extend(["", "## Playbooks", ""])
     if not playbooks:
         lines.append("(no operator playbooks found)")

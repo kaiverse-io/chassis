@@ -62,6 +62,8 @@ for p in \
   src/cli_project/agent_cli/schemas.py \
   src/cli_project/agent_cli/manifest.py \
   src/cli_project/agent_cli/guard.py \
+  src/cli_project/agent_cli/_guard_shell.py \
+  src/cli_project/agent_cli/_guard_writes.py \
   src/cli_project/agent_cli/playbooks.py \
   src/cli_project/agent_cli/doctor.py \
   src/cli_project/agent_cli/mcp.py \
@@ -75,7 +77,8 @@ for p in \
   docs/explanation/agent-friendly-cli.md \
   docs/tutorials/give-your-agent-cli_project.md \
   tests/test_agent_cli_contract.py \
-  tests/test_agent_cli_hardening.py; do
+  tests/test_agent_cli_hardening.py \
+  tests/test_agent_cli_hardening_part2.py; do
   test -f "$p" || { echo "FAIL: has_cli=true did not stamp $p"; exit 1; }
 done
 

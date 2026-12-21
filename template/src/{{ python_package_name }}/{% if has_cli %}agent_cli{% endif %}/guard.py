@@ -33,7 +33,8 @@ _PATH_KEYS = (
 )
 _PATCH_TEXT_KEYS = ("input", "patch", "diff", "raw_input")
 _APPLY_PATCH_LINE_RE = re.compile(
-    r"^(?:\*\*\*\s+(?:Update|Delete|Add)\s+File:\s+|\*\*\*\s+Move to:\s+|\+\+\+\s+b/|---\s+a/)(.+)$"
+    r"^(?:\*\*\*\s+(?:Update|Delete|Add)\s+File:\s+|\*\*\*\s+Move to:\s+|"
+    r"\+\+\+\s+|---\s+|rename\s+(?:from|to)\s+|copy\s+to\s+)(.+)$"
 )
 _PWD_PREFIX_RE = re.compile(r"^(?:\$\{PWD\}|\$PWD)(?=/|$)")
 
@@ -133,9 +134,10 @@ def _matches_protected(target: str, protected: Sequence[str], repo_root: Path) -
     rel = _normalize_rel(target, repo_root)
     if not rel:
         return None
+    rel_low = rel.lower()
     for entry in protected:
-        norm = posixpath.normpath(entry.strip().replace("\\", "/").lstrip("./").rstrip("/"))
-        if norm and (rel == norm or rel.startswith(f"{norm}/")):
+        norm = posixpath.normpath(entry.strip().replace("\\", "/").lstrip("./").rstrip("/")).lower()
+        if norm and (rel_low == norm or rel_low.startswith(f"{norm}/")):
             return entry
     return None
 
@@ -155,7 +157,11 @@ def _extract_patch_paths(text: str) -> list[str]:
     paths: list[str] = []
     for line in text.splitlines():
         if match := _APPLY_PATCH_LINE_RE.match(line.strip()):
-            target = match.group(1).strip()
+            target = match.group(1).split("\t", 1)[0].strip()
+            if len(target) >= 2 and target[0] == '"' and target[-1] == '"':
+                target = target[1:-1]
+            if target.startswith(("a/", "b/")):
+                target = target[2:]
             if target and target != "/dev/null":
                 paths.append(target)
     return paths
@@ -261,12 +267,15 @@ def _build_command_index(
     known_by_prefix: dict[tuple[str, ...], set[str]] = {}
     person_specs: list[tuple[CommandSpec, list[str]]] = []
     for spec in manifest:
-        raw_parts = spec.path.split()
-        parts = raw_parts[1:] if (len(raw_parts) > 1 and raw_parts[0] in cli_names) else raw_parts
-        for i, part in enumerate(parts):
-            known_by_prefix.setdefault(tuple(parts[:i]), set()).add(part)
-        if spec.effect == "person":
-            person_specs.append((spec, parts))
+        for path_str in (spec.path, *spec.alias_paths):
+            raw_parts = path_str.split()
+            parts = (
+                raw_parts[1:] if (len(raw_parts) > 1 and raw_parts[0] in cli_names) else raw_parts
+            )
+            for i, part in enumerate(parts):
+                known_by_prefix.setdefault(tuple(parts[:i]), set()).add(part)
+            if spec.effect == "person":
+                person_specs.append((spec, parts))
     return person_specs, known_by_prefix
 
 

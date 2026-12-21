@@ -125,8 +125,12 @@ def _handle_guard(
     root: Path,
 ) -> int:
     harness = str(getattr(args, "harness", "cli") or "cli")
+    max_bytes = 1 * 1024 * 1024
+    raw_in = sys.stdin.read(max_bytes + 1)
+    if len(raw_in.encode("utf-8", errors="replace")) > max_bytes:
+        raw_in = ""
     code, payload = run_guard_cli(
-        sys.stdin.read(),
+        raw_in,
         manifest=collect_manifest(root_parser),
         pyproject_path=pyproject_path,
         cli_names=(engine_name, package_name),
