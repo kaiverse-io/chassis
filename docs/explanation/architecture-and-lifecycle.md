@@ -1,0 +1,101 @@
+---
+kind: explanation
+status: active
+audience: developer
+last_reviewed: "2026-12-21"
+---
+
+# Architecture, Change Lifecycle & Proof of Value
+
+This document gives the complete defense-ready view of how `chassis` enforces security, quality, and review discipline on **both** `chassis` itself and every stamped project: **what runs, when it runs, why it exists, and the verified `T1` proof behind it.**
+
+## 1. Defense-in-Depth Architecture
+
+```mermaid
+flowchart TD
+    subgraph Inner["1. Inner Loop (Local / Worker)"]
+        W["Agent edits files / runs shell"] --> G["PreToolUse: workflow_guard.py<br/>(blocks destructive cmds, creds, main push)"]
+        G --> P["just preflight (&lt;1s)<br/>doc-truth, mcp/skills, anti-slop,<br/>file-size, agents-size, skills, docs-arch, commits"]
+        P --> S["Stop Hook: surface_router.py<br/>(routes high-risk diffs to fresh review)"]
+    end
+
+    subgraph Review["2. Fresh-Context Review (Delegation Mode)"]
+        S --> OCR["/open-code-review-delegate<br/>ocr delegate preview + rule (LLM-free)"]
+        OCR --> AA["/adversarial-audit &amp; /state-machine-audit<br/>(T1 disprove-before-report)"]
+    end
+
+    subgraph PR["3. Pull Request Cloud Gates"]
+        AA --> CI["ci.yml / ci.yaml<br/>ruff (full stamped rules + format), gitleaks,<br/>opengrep, lychee, zizmor, shellcheck, accept"]
+        AA --> ADLC["adlc-gate.yaml<br/>MCP03/MCP09, ocr preview + rule summary,<br/>Blind-Witness surface_router audit"]
+        AA --> PG["product-gate.yaml (stamped)<br/>OUTCOMES.md &amp; customers.md checks"]
+    end
+
+    subgraph Release["4. Main &amp; Supply Chain"]
+        CI --> RI["runtime-image.yaml / Trivy smoke<br/>Layer 1 runtime (appuser, 0 fixable CVEs)<br/>+ SLSA build provenance"]
+        ADLC --> RI
+        PG --> RI
+        RI --> RP["release-please.yaml<br/>SemVer tags &amp; CHANGELOG"]
+    end
+```
+
+## 2. End-to-End Change Lifecycle (What Happens When)
+
+```mermaid
+sequenceDiagram
+    actor Dev as Human / Agent
+    participant Guard as workflow_guard.py
+    participant OCR as ocr CLI (v1.14.17)
+    participant CI as GitHub Actions CI
+    participant ADLC as adlc-gate.yaml
+    participant Trivy as Trivy Runtime Smoke
+
+    Dev->>Guard: Edit code / run shell command
+    Guard-->>Dev: Allow, ask, or hard-deny (credentials, --no-verify, main push)
+    Dev->>Dev: Run just preflight (<1s static + doc + ADR + skill gates)
+    Dev->>Guard: Attempt to finish turn (Stop hook)
+    Guard-->>Dev: Block once on high-risk diffs; route to /adversarial-audit + /open-code-review-delegate
+    Dev->>OCR: ocr delegate preview + rule (LLM-free, JSON)
+    OCR-->>Dev: Reviewable files, exclusions & grouped rules
+    Dev->>Dev: Fresh-context review; T1-verify every finding before editing
+    Dev->>CI: Open PR (never direct push to main)
+    par Parallel PR Gates
+        CI->>CI: gitleaks, opengrep, ruff, lychee, zizmor, shellcheck, just accept
+        ADLC->>OCR: delegate preview + rule -> $GITHUB_STEP_SUMMARY
+        ADLC->>ADLC: check_mcp_and_skills.py + surface_router.py audit
+        Trivy->>Trivy: Build Layer 1 runtime, verify ocr/gitleaks, scan HIGH/CRITICAL
+    end
+    CI-->>Dev: Green checks -> human review & merge
+```
+
+## 3. What Happens, When, Why & Proof of Value
+
+| Stage | Trigger | Enforcer | Why It Exists | Verified `T1` Proof |
+|---|---|---|---|---|
+| **Pre-tool guard** | Every shell/file tool call | `scripts/workflow_guard.py` (`.agents/hooks.json`, `.claude/settings.json`) | Blocks credential-store reads, `--no-verify`, destructive `rm`/`git`, and direct `main` pushes before execution | `tests/checks/lean-skills-and-surface-router.sh` (16 shell evasions + cred-read denies) |
+| **Fast local preflight** | Before push (`just preflight`) | `check_doc_truth.py`, `check_mcp_and_skills.py`, `check_anti_slop.py`, `_ci-file-size`, `_ci-agents-size`, `_ci-skills`, `_ci-docs-arch`, `_ci-commits` | Fails in `<1s` with `0%` sustained CPU on broken doc paths, unindexed memory, missing ADR/diagram, slop, or bad commits | Root `just preflight` exits `0` (`66 ms` doc-truth scan) |
+| **Stop-hook routing** | Agent attempts to finish turn | `surface_router.py` (`HIGH_RISK_SURFACES`) | Forces fresh-context review on `auth_security`, `prompts_agents`, `infra_ci`, `core`, `state_machine` diffs | Dotfile bug `.lstrip("./")` caught on run `50818002497`, fixed & regression-tested |
+| **Delegated OCR review** | Local/worker review & PR `adlc-gate.yaml` | `ocr v1.14.17` (`delegate preview` + `rule`), `open-code-review-delegate` skill (`50` lines) | Zero-API-key, harness-neutral file selection & rule grouping; agent performs review with mandatory `T1` verification | `50` lines vs `223` upstream (`-77.6%`); `0` fixable Trivy CVEs on run `50818001930` |
+| **Root & stamped CI lint** | Every PR (`ci.yml` / `ci.yaml`) | Exact stamped `ruff` rules + format check, `gitleaks`, `opengrep`, `lychee`, `zizmor`, `shellcheck` | Prevents root-vs-template drift and enforces deterministic security/quality floor across all harnesses | Caught `29` `E501`/`I001`/`C901` + `3` format diffs in PR `#105` before `#106` added root parity |
+| **Acceptance matrix** | Every PR (`just accept`) | `tests/checks/*.sh` against fresh `copier copy --vcs-ref=HEAD` stamps | Proves the template renders cleanly across default, `has_cli`, `has_runtime_agent`, `include_iac`, and combined flags | All `tests/checks/*.sh` pass in cloud CI run `50818001930` |
+| **Runtime supply chain** | Every PR & `main` (`runtime-image.yaml` / Trivy smoke) | `Dockerfile.jinja` Layer 1 (`appuser`), `gitleaks-build` (Go `1.27.5`), Trivy `--ignore-unfixed`, SLSA attestation | Ensures headless CI/ADLC sandbox images ship zero fixable `HIGH`/`CRITICAL` CVEs and non-root execution | `gitleaks`: `14` → `0` fixable HIGH CVEs (PR `#104`); `ocr v1.14.17`: `0` fixable CVEs (PR `#106`) |
+
+## 4. Self-Dogfooding Parity (`chassis` Root vs Stamped Projects)
+
+| Control | Stamped Project | `chassis` Root | Notes |
+|---|---|---|---|
+| `AGENTS.md`, `CLAUDE.md`, `CONSTITUTION.md`, `.codex/` | Stamped | Symlinked to `template/` | Protected by root `CODEOWNERS` |
+| 5 lean skills + `.claude/skills` | Stamped | Symlinked to `template/.agents/skills/` | `dev_skill_count == 5 <= 6` |
+| `workflow_guard.py`, `surface_router.py`, `check_anti_slop.py`, `check_doc_truth.py`, `check_mcp_and_skills.py`, `ci-remote`, `check-no-push-main.sh` | Stamped | Symlinked to `template/scripts/` | Single source of truth |
+| Full `ruff` rules + `ruff format --check` + `lychee` + `_ci-file-size` + `_ci-skills` + `_ci-commits` + `shellcheck` | `just ci` | Root `just ci` & `just preflight` | Exact ruleset parity |
+| `adlc-gate.yaml` (`check_mcp_and_skills.py`, `ocr delegate preview`/`rule`, `$GITHUB_STEP_SUMMARY`, `surface_router.py`) | Stamped | Root `.github/workflows/adlc-gate.yaml` | 100% LLM-free on CI side |
+| ADR & Mermaid architecture enforcement | `check_doc_truth.py` | Root `just _ci-docs-arch` + `check_doc_truth.py` | Fails if diagram or ADR metadata missing |
+| `mypy src/`, `import-linter`, `pytest --cov`, `mutate_diff.py` | `just ci` | Executed inside `just accept` | `chassis` has no root `src/` package |
+| `ocr v1.14.17` pinned binary | Layer 1 `runtime` + Layer 2 `devcontainer` | Root `.devcontainer/Dockerfile` + CI | SHA-256 verified |
+
+## Related Records
+
+- [Design: planes, buckets, layers & Inverse Trust Pyramid](design.md)
+- [Harness configuration & AI-usage cockpit](harness-and-cockpit.md)
+- [ADR-016 — Delegated Code Review (OCR) and Root Self-Dogfooding Parity](../decisions/adrs/adr-016-delegated-code-review-and-self-dogfooding.md)
+- [ADR-006 — Harness-neutral governance adapters](../decisions/adrs/adr-006-harness-neutral-governance-adapters.md)
+- [ADR-015 — Opt-in Agent-CLI Contract](../decisions/adrs/adr-015-agent-cli-contract.md)

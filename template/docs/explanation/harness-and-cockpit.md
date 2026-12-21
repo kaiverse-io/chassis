@@ -65,6 +65,7 @@ silent read-path rewriter/interceptor ([ADR-004](https://github.com/kaiverse-io/
   raw stdout JSON every 60s polluted CLI/TUI pipes; `codeburn` and `abtop` read session logs
   directly with no OTEL required. Add an OTLP collector endpoint in `.claude/settings.json` only
   when operating a multi-user telemetry backend.
+- **`ocr` (`just review-preview` / `/open-code-review-delegate`)** — SHA-256-pinned `alibaba/open-code-review` (`v1.14.17`, `Apache-2.0`) run in **delegation mode** (100% LLM-free on the OCR side) so `ocr` selects reviewable files and groups review rules while the active agent session performs semantic review with `T1` verification. Preinstalled in Layer 1 `runtime`, Layer 2 `devcontainer`, CI, and `scripts/bootstrap-global-harness.sh --with-cockpit`; see [ADR-016](https://github.com/kaiverse-io/chassis/blob/main/docs/decisions/adrs/adr-016-delegated-code-review-and-self-dogfooding.md).
 - **`/dev-coach`** (`.agents/skills/dev-coach/SKILL.md`) — deterministic coaching loop running
   `collect_signals.py` over `codeburn`, machine-local `~/.local/state/workflow-guard/friction.jsonl`
   (written by `scripts/workflow_guard.py`), gitignored `.agents/memory/skill-runs.jsonl` (written
@@ -78,7 +79,7 @@ silent read-path rewriter/interceptor ([ADR-004](https://github.com/kaiverse-io/
 Stamped repositories split `.devcontainer/Dockerfile` into two stages:
 
 1. **Layer 1 (`runtime`):** headless `python:<version>-slim-bookworm` + pinned `uv`, `just`,
-   `gitleaks`, `opengrep`, `lychee`, and pre-baked `/opt/venv` (`uv sync --locked --no-install-project`).
+   `gitleaks`, `opengrep`, `lychee`, `ocr`, and pre-baked `/opt/venv` (`uv sync --locked --no-install-project`).
    No host mounts, no IDE cockpit. Built, scanned with Trivy (`HIGH,CRITICAL`, `exit-code: 1`),
    attested with SLSA build provenance (`actions/attest-build-provenance`), and published from `main` by
    `.github/workflows/runtime-image.yaml` (`ghcr.io/<owner>/<package>-runtime:latest` and

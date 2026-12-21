@@ -127,7 +127,10 @@ _CLOSE_OR_MERGE_RE = re.compile(r"\bgh\s+(?:issue\s+close|pr\s+merge)\b")
 
 
 def _norm_path(path: str) -> str:
-    return path.strip().replace("\\", "/").lstrip("./")
+    cleaned = path.strip().replace("\\", "/")
+    while cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    return cleaned.lstrip("/")
 
 
 def _matches_any(path: str, globs: tuple[str, ...]) -> bool:

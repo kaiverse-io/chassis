@@ -819,6 +819,10 @@ monitor:
     @command -v abtop >/dev/null || (echo "install abtop first: run .devcontainer/post-create.sh (or scripts/bootstrap-global-harness.sh --with-cockpit / https://github.com/graykode/abtop/releases)" && exit 1)
     abtop
 
+review-preview base="main":
+    @command -v ocr >/dev/null || (echo "install ocr first: use the devcontainer or run scripts/bootstrap-global-harness.sh --with-cockpit" && exit 1)
+    ocr delegate preview --from {% raw %}{{base}}{% endraw %} --format json
+
 eval-gate:
     uv run python evals/dev/ablate_skill.py --gate
 

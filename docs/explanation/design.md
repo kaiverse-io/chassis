@@ -139,7 +139,7 @@ flowchart BT
         Memory["<b>Memory</b> — bucket A (git-tracked)<br/>.agents/memory/ · curated, deliberate, durable"]
         Context["<b>Context Engineering</b> — bucket C (on-demand) · 12FA F3<br/>graphify · ctx · automatic, exhaustive"]
         Tools["<b>Tools/Skills</b> — bucket C (on-demand)<br/>.agents/skills/ · SKILL.md standard · canonical-then-adapt"]
-        Coaching["<b>Coaching</b> — bucket C (on-demand)<br/>dev-coach · adversarial-audit · research · state-machine-audit · codeburn · abtop"]
+        Coaching["<b>Coaching</b> — bucket C (on-demand)<br/>dev-coach · adversarial-audit · open-code-review-delegate · research · state-machine-audit · codeburn · abtop"]
         Memory --> Context --> Tools --> Coaching
     end
 
@@ -165,7 +165,7 @@ flowchart BT
 | **Memory** | What did we deliberately choose to remember forever? | — (adjacent to F3, but curated not automatic) | `.agents/memory/` — git-tracked, one file per insight, `MEMORY.md` index | A (git-tracked) |
 | **Context Engineering** | How does the agent spend fewer tokens re-discovering what's already known? | F3 — Own your Context Window | `graphify` (structure), `ctx` (session recall) | C |
 | **Tools/Skills** | How do new capabilities get provisioned, portably? | — | `.agents/skills/` (SKILL.md open standard) + `.claude/skills` symlink — canonical-then-adapt | C |
-| **Coaching** | How does friction turn into a durable rule? | — (meta: F2/F3 applied reflexively) | `/dev-coach`, `/adversarial-audit`, `/research`, `/state-machine-audit`, `codeburn`/`abtop` — consumes Memory + Context Engineering + Tools | C |
+| **Coaching** | How does friction turn into a durable rule? | — (meta: F2/F3 applied reflexively) | `/dev-coach`, `/adversarial-audit`, `/open-code-review-delegate`, `/research`, `/state-machine-audit`, `codeburn`/`abtop` — consumes Memory + Context Engineering + Tools | C |
 | **Readiness** | What's provisioned now so it's trivial to activate later? | — | `evals/dev/` (plus opt-in `evals/runtime/`), ADLC agent-change gate | D |
 
 ### Determinism is the point of the Foundation group
@@ -321,6 +321,8 @@ function: `just accept` stamps a throwaway project and checks its `just ci` pass
 
 ## How this relates to the other explanation docs
 
+- [Architecture, lifecycle & proof of value](architecture-and-lifecycle.md) — Mermaid architecture &
+  sequence diagrams, what happens when and why, verified `T1` evidence, and root self-dogfooding parity.
 - [Harness & cockpit](harness-and-cockpit.md) — per-harness governance adapters, Context
   Engineering and Coaching cockpit tools (`codeburn`, `abtop`, `graphify`, `ctx`), and `/dev-coach`.
 - [Skill lifecycle principles](skill-lifecycle-principles.md) — skill promotion, ablation, and pruning rules.
@@ -328,4 +330,5 @@ function: `just accept` stamps a throwaway project and checks its `just ci` pass
 - [Meta-KPIs](meta-kpis.md) — how chassis measures itself against the four persona KPIs.
 - [Devcontainer persistence](devcontainer-persistence.md) — the Substrate layer, expanded: what
   survives a rebuild and what doesn't.
-- [ADR log](../decisions/adrs/) — the decision records behind the lines drawn here.
+- [ADR log](../decisions/adrs/) — the decision records behind the lines drawn here, including
+  [ADR-016](../decisions/adrs/adr-016-delegated-code-review-and-self-dogfooding.md).

@@ -39,12 +39,15 @@ ARG OPENGREP_ARM64_SHA256=3042a3b1aa98fa93407b9d66a45ab1f179b5b367e76965f56afdbd
 ARG LYCHEE_VERSION=0.24.2
 ARG LYCHEE_X86_SHA256=1f4e0ef7f6554a6ed33dd7ac144fb2e1bbed98598e7af973042fc5cd43951c9a
 ARG LYCHEE_ARM64_SHA256=91a7bd65685da41b90ccb9bc867a3d649a7818042dae04ff405e55a25bddee4c
+ARG OCR_VERSION=1.14.17
+ARG OCR_X86_SHA256=6004b50f365deda63ed80fd58989c1e903b8fd707b663673892d4c201754d23a
+ARG OCR_ARM64_SHA256=bd8a0d82c20abfb1ef25ae76a79405dbcd597f04c33180902bce5dc70c5670b4
 
 RUN set -eux; \
     arch="$(uname -m)"; \
     case "$arch" in \
-      x86_64) jsha="${JUST_X86_SHA256}"; oa=opengrep_manylinux_x86; osha="${OPENGREP_X86_SHA256}"; la=x86_64; lsha="${LYCHEE_X86_SHA256}"; ja=x86_64 ;; \
-      aarch64|arm64) jsha="${JUST_ARM64_SHA256}"; oa=opengrep_manylinux_aarch64; osha="${OPENGREP_ARM64_SHA256}"; la=aarch64; lsha="${LYCHEE_ARM64_SHA256}"; ja=aarch64 ;; \
+      x86_64) jsha="${JUST_X86_SHA256}"; oa=opengrep_manylinux_x86; osha="${OPENGREP_X86_SHA256}"; la=x86_64; lsha="${LYCHEE_X86_SHA256}"; ja=x86_64; ocr_arch=amd64; ocr_sha="${OCR_X86_SHA256}" ;; \
+      aarch64|arm64) jsha="${JUST_ARM64_SHA256}"; oa=opengrep_manylinux_aarch64; osha="${OPENGREP_ARM64_SHA256}"; la=aarch64; lsha="${LYCHEE_ARM64_SHA256}"; ja=aarch64; ocr_arch=arm64; ocr_sha="${OCR_ARM64_SHA256}" ;; \
       *) echo "unsupported arch: $arch" >&2; exit 1 ;; \
     esac; \
     tmp="$(mktemp -d)"; \
@@ -63,6 +66,10 @@ RUN set -eux; \
     echo "${lsha}  $tmp/lychee.tar.gz" | sha256sum -c -; \
     tar -xzf "$tmp/lychee.tar.gz" -C "$tmp"; \
     install -m 0755 "$(find "$tmp" -type f -name lychee | head -1)" /usr/local/bin/lychee; \
+    curl --proto '=https' --tlsv1.2 -fsSL --retry 5 --retry-all-errors \
+      "https://github.com/alibaba/open-code-review/releases/download/v${OCR_VERSION}/opencodereview-linux-${ocr_arch}" -o "$tmp/ocr"; \
+    echo "${ocr_sha}  $tmp/ocr" | sha256sum -c -; \
+    install -m 0755 "$tmp/ocr" /usr/local/bin/ocr; \
     rm -rf "$tmp"
 
 WORKDIR /app
@@ -79,4 +86,4 @@ FROM mcr.microsoft.com/devcontainers/python:1-{{ python_version }}-bookworm AS d
 
 RUN rm -f /etc/apt/sources.list.d/yarn.list
 
-COPY --from=runtime /usr/local/bin/uv /usr/local/bin/uvx /usr/local/bin/just /usr/local/bin/gitleaks /usr/local/bin/opengrep /usr/local/bin/lychee /usr/local/bin/
+COPY --from=runtime /usr/local/bin/uv /usr/local/bin/uvx /usr/local/bin/just /usr/local/bin/gitleaks /usr/local/bin/opengrep /usr/local/bin/lychee /usr/local/bin/ocr /usr/local/bin/
