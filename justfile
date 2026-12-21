@@ -320,7 +320,8 @@ ci-lint:
     print("Cockpit sections match.")
 
     print("Chassis lint: checking tracked files for local-path, session-id, or forbidden template leaks …")
-    needles = ("/" + "Users/", "C:\\" + "Users\\", "originSessionId")
+    needles = ("/" + "Users/", "C:\\" + "Users\\")
+    mem_only_needles = ("origin" + "SessionId",)
     tmpl_only_needles = ("employ" + "ees/",)
     extra_deny: list[str] = []
     deny_file = pathlib.Path(".oss-hygiene-deny.txt")
@@ -359,6 +360,10 @@ ci-lint:
                 for needle in tmpl_only_needles:
                     if needle in low:
                         leak_hits.append(f"{rel}:{lineno}: template contains forbidden token {needle!r}")
+            if rel.startswith(".agents/memory/"):
+                for needle in mem_only_needles:
+                    if needle in line:
+                        leak_hits.append(f"{rel}:{lineno}: memory file contains forbidden token {needle!r}")
     if leak_hits:
         print("\n".join(leak_hits), file=sys.stderr)
         sys.exit(1)

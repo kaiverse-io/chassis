@@ -68,6 +68,7 @@ RUN set -eux; \
 WORKDIR /app
 COPY pyproject.toml uv.lock* ./
 RUN if [ -f uv.lock ]; then uv sync --locked --no-install-project; fi \
+    && mkdir -p /opt/venv \
     && useradd --uid 10001 --create-home --shell /usr/sbin/nologin appuser \
     && chown -R appuser:appuser /app /opt/venv
 
