@@ -65,6 +65,31 @@ if (cd "$fm" && just _ci-feature-map >/dev/null 2>&1); then
   exit 1
 fi
 
+# Hardened negative checks (#93): bare foo::bar, nonexistent just recipe, CLI leaf only in prose.
+sed "s/__PKG__/$pkg/g" <<'MD' > "$fm/docs/feature-map.md"
+# Feature map
+
+| Feature | Entry point | Code | Tests |
+|---|---|---|---|
+| bare | `OUTCOMES.md` | `src/__PKG__/__init__.py` | `foo::bar` |
+MD
+if (cd "$fm" && just _ci-feature-map >/dev/null 2>&1); then
+  echo "FAIL: _ci-feature-map accepted bare foo::bar test ref"
+  exit 1
+fi
+
+sed "s/__PKG__/$pkg/g" <<'MD' > "$fm/docs/feature-map.md"
+# Feature map
+
+| Feature | Entry point | Code | Tests |
+|---|---|---|---|
+| bad-recipe | `OUTCOMES.md` | `src/__PKG__/__init__.py` | `just nonexistent_recipe_999` |
+MD
+if (cd "$fm" && just _ci-feature-map >/dev/null 2>&1); then
+  echo "FAIL: _ci-feature-map accepted unknown just recipe"
+  exit 1
+fi
+
 # Valid paths + globs + root filenames must pass
 sed "s/__PKG__/$pkg/g" <<'MD' > "$fm/docs/feature-map.md"
 # Feature map
@@ -117,6 +142,19 @@ if (cd "$cli_dir" && just _ci-feature-map >/dev/null 2>&1); then
 fi
 if (cd "$cli_dir" && python3 scripts/check_feature_map.py --cli-module cli_project.cli:build_parser >/dev/null 2>&1); then
   echo "FAIL: --cli-module passed when CLI subcommands were missing from docs/feature-map.md"
+  exit 1
+fi
+
+cat > "$cli_dir/docs/feature-map.md" <<'MD'
+# Feature map
+
+| Feature | Entry point | Code | Tests |
+|---|---|---|---|
+| status | cli-project status (prose only) | `src/cli_project/cli.py` | `tests/test_smoke.py` |
+| run jobs | `cli-project jobs run` | `src/cli_project/cli.py` | `tests/test_smoke.py` |
+MD
+if (cd "$cli_dir" && just _ci-feature-map >/dev/null 2>&1); then
+  echo "FAIL: _ci-feature-map accepted CLI leaf mentioned only in prose without backticks"
   exit 1
 fi
 

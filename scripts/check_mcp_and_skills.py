@@ -1,0 +1,1 @@
+../template/scripts/check_mcp_and_skills.py

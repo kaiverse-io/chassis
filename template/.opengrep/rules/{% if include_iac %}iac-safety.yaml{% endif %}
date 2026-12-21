@@ -4,6 +4,8 @@ rules:
     paths:
       include:
         - "infra/**/*.tf"
+        - "infra/**/*.tofu"
+        - "infra/**/*.tfvars"
     pattern-regex: "\"(allUsers|allAuthenticatedUsers)\""
     message: >
       Security: never grant public access (allUsers or allAuthenticatedUsers)
@@ -18,6 +20,8 @@ rules:
     paths:
       include:
         - "infra/**/*.tf"
+        - "infra/**/*.tofu"
+        - "infra/**/*.tfvars"
     pattern-regex: "\"roles/(owner|editor)\""
     message: >
       Security: avoid primitive roles (roles/owner, roles/editor);

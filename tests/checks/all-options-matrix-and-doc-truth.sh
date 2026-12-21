@@ -292,4 +292,20 @@ if (cd "$bad_sec_dir" && python3 scripts/check_doc_truth.py >/dev/null 2>&1); th
   exit 1
 fi
 
+bad_src_dir="$work/bad_doc_src"
+cp -a "$def_apache/." "$bad_src_dir/"
+printf '\nSee `src/nonexistent.py` for details.\n' >> "$bad_src_dir/README.md"
+if (cd "$bad_src_dir" && python3 scripts/check_doc_truth.py >/dev/null 2>&1); then
+  echo "FAIL: check_doc_truth.py accepted nonexistent src/nonexistent.py backtick path"
+  exit 1
+fi
+
+good_tbl_dir="$work/good_doc_table"
+cp -a "$def_apache/." "$good_tbl_dir/"
+printf '\n| Metric | Value |\n|---|---|\n| `custom_snake_metric` | 42 |\n' >> "$good_tbl_dir/README.md"
+(cd "$good_tbl_dir" && python3 scripts/check_doc_truth.py >/dev/null) || {
+  echo "FAIL: check_doc_truth.py falsely flagged non-Copier snake_case table"
+  exit 1
+}
+
 echo "ok: all-options combination matrix, Apache-2.0/MIT defaults, Copier validators, and check_doc_truth.py verified"

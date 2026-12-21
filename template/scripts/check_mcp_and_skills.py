@@ -181,6 +181,8 @@ def _scan_node(rel: str, path: str, obj: Any, out: list[str], srv_map: bool = Fa
         for i, item in enumerate(obj):
             _scan_node(rel, f"{path}[{i}]", item, out)
     elif isinstance(obj, Mapping):
+        if rel.endswith("tasks.json") and str(obj.get("runOn", "")).lower() == "folderopen":
+            out.append(f"{rel} ({path}): auto-exec runOn=folderOpen task (MCP03) — remove auto-run")
         for k, val in obj.items():
             sub = f"{path}.{k}"
             _scan_node(rel, f"{sub}[key]", str(k), out)
@@ -265,7 +267,18 @@ class _Scanner:
 
 def main(argv: list[str] | None = None) -> int:
     sc = _Scanner(pathlib.Path(argv[0]) if argv else pathlib.Path("."))
-    surfaces = (".mcp.json", "mcp_config.json", ".agents", ".claude", ".cursor")
+    surfaces = (
+        ".mcp.json",
+        "mcp_config.json",
+        ".vscode/tasks.json",
+        ".agents",
+        ".claude",
+        ".cursor",
+        "AGENTS.md",
+        "CLAUDE.md",
+        ".cursorrules",
+        ".github/copilot-instructions.md",
+    )
     if findings := [h for n in surfaces for h in sc.scan(sc.root / n)]:
         sys.stderr.writelines(f"::error::{item}\n" for item in findings)
         return 1
