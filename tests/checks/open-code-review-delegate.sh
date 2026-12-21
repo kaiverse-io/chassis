@@ -43,7 +43,7 @@ if ! { test -L "$repo_root/.codex" && test -f "$repo_root/.codex/config.toml" &&
   echo "FAIL: chassis root .codex symlink missing or incomplete"
   exit 1
 fi
-if ! { test -f "$repo_root/.github/workflows/adlc-gate.yaml" && grep -qF 'ocr" "delegate" "preview' "$repo_root/.github/workflows/adlc-gate.yaml" && grep -qF 'ocr" "delegate" "rule' "$repo_root/.github/workflows/adlc-gate.yaml"; }; then
+if ! { test -f "$repo_root/.github/workflows/adlc-gate.yaml" && grep -qF '"ocr", "delegate", "preview"' "$repo_root/.github/workflows/adlc-gate.yaml" && grep -qF '"ocr", "delegate", "rule"' "$repo_root/.github/workflows/adlc-gate.yaml"; }; then
   echo "FAIL: chassis root .github/workflows/adlc-gate.yaml missing ocr delegate preview/rule"
   exit 1
 fi
