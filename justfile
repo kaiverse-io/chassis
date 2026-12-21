@@ -319,19 +319,17 @@ ci-lint:
         sys.exit(1)
     print("Cockpit sections match.")
 
-    print("Chassis lint: checking tracked files for local-path, machine-name, or downstream-project leaks …")
-    needles = ("/" + "Users/", "coastal" + "-burner")
-    ci_needles = (
-        "mac" + "book",
-        "work" + "force",
-        "kalai" + "nova",
-        "kbm" + "-desk",
-        "ag" + "nova",
-        "qor" + "tia",
-        "mar" + "qe",
-        "ai" + "ther",
-    )
+    print("Chassis lint: checking tracked files for local-path, session-id, or forbidden template leaks …")
+    needles = ("/" + "Users/", "C:\\" + "Users\\", "originSessionId")
     tmpl_only_needles = ("employ" + "ees/",)
+    extra_deny: list[str] = []
+    deny_file = pathlib.Path(".oss-hygiene-deny.txt")
+    if deny_file.is_file():
+        extra_deny = [
+            ln.strip().lower()
+            for ln in deny_file.read_text(encoding="utf-8").splitlines()
+            if ln.strip() and not ln.strip().startswith("#")
+        ]
     leak_hits: list[str] = []
     tracked = subprocess.check_output(["git", "ls-files", "-z"]).split(b"\x00")
     for raw in tracked:
@@ -354,9 +352,9 @@ ci-lint:
                 if needle in line:
                     leak_hits.append(f"{rel}:{lineno}: contains forbidden token {needle!r}")
             low = line.lower()
-            for needle in ci_needles:
+            for needle in extra_deny:
                 if needle in low:
-                    leak_hits.append(f"{rel}:{lineno}: contains forbidden token {needle!r}")
+                    leak_hits.append(f"{rel}:{lineno}: contains local-deny token")
             if is_tmpl:
                 for needle in tmpl_only_needles:
                     if needle in low:
@@ -364,12 +362,66 @@ ci-lint:
     if leak_hits:
         print("\n".join(leak_hits), file=sys.stderr)
         sys.exit(1)
-    print("OSS hygiene check passed (zero local-path, machine-name, or downstream-project leaks).")
+    print("OSS hygiene check passed (zero local-path, session-id, or forbidden template leaks).")
     PY
 
     python3 scripts/check_doc_truth.py
     python3 template/scripts/check_mcp_and_skills.py
     python3 template/scripts/check_anti_slop.py --root . AGENTS.md scripts/check_doc_truth.py
+    @just _ci-agents-size
+    @just _ci-commits
+    @sh_files="$(find scripts \( -type f -o -type l \) \( -name '*.sh' -o -name 'ci-remote' \) -o -path 'tests/checks/adlc-dispatch-opt-in.sh' -o -path 'tests/checks/harden-runner-trivy-slsa.sh' -o -path 'tests/checks/adlc-gate-mcp-poisoning-and-promptfoo.sh' -o -path 'tests/checks/codex-config-stamped.sh')"; if [ -n "$sh_files" ]; then printf '%s\n' "$sh_files" | xargs uvx --from shellcheck-py==0.10.0.1 shellcheck; fi
+
+[private]
+_ci-agents-size:
+    #!/usr/bin/env python3
+    import pathlib, sys
+    limit = 120
+    n = len(pathlib.Path("AGENTS.md").read_text(encoding="utf-8").splitlines())
+    if n > limit:
+        print(f"::error file=AGENTS.md::AGENTS.md has {n} lines (limit {limit}) — move detail into docs/ and link it", file=sys.stderr)
+        sys.exit(1)
+
+[private]
+_ci-commits:
+    #!/usr/bin/env python3
+    import os, pathlib, re, shutil, subprocess, sys
+    git_exe = shutil.which("git")
+    if not git_exe or not pathlib.Path(".git").exists():
+        sys.exit(0)
+    rev_check = subprocess.run([git_exe, "rev-parse", "--verify", "HEAD"], capture_output=True, check=False)
+    if rev_check.returncode != 0:
+        sys.exit(0)
+    base = os.environ.get("GITHUB_BASE_REF", "").strip()
+    before = os.environ.get("GITHUB_EVENT_BEFORE", "").strip()
+    if base:
+        rev_spec = f"origin/{base}..HEAD"
+    elif before and set(before) != {"0"}:
+        rev_spec = f"{before}..HEAD"
+    else:
+        rev_spec = "-n 1 HEAD"
+    cmd = [git_exe, "log", "--format=%H%x1f%s%x1f%b%x1e", *rev_spec.split()]
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        res = subprocess.run([git_exe, "log", "-n", "1", "--format=%H%x1f%s%x1f%b%x1e", "HEAD"], capture_output=True, text=True, check=False)
+    conv_re = re.compile(r"^(?:Merge |Revert |(feat|fix|docs|chore|refactor|test|perf|build|ci|revert|style)(\([^)]+\))?!?: \S)")
+    errors = []
+    for rec in res.stdout.split("\x1e"):
+        rec = rec.strip()
+        if not rec:
+            continue
+        parts = rec.split("\x1f")
+        if len(parts) < 2:
+            continue
+        sha, subj = parts[0][:8], parts[1].strip()
+        body = parts[2] if len(parts) > 2 else ""
+        if re.search(r"(?im)^Co-authored-by:", subj + "\n" + body):
+            errors.append(f"::error::commit {sha} contains forbidden Co-authored-by trailer")
+        if subj != "Initial commit" and not conv_re.match(subj):
+            errors.append(f"::error::commit {sha} subject {subj!r} does not follow Conventional Commits")
+    if errors:
+        print("\n".join(errors), file=sys.stderr)
+        sys.exit(1)
 
 # ── Evals (chassis testing itself — bucket C, not a gate) ────────────────────
 

@@ -1,0 +1,1 @@
+../template/scripts/check-no-push-main.sh

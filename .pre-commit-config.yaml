@@ -1,0 +1,24 @@
+repos:
+  - repo: local
+    hooks:
+      - id: no-push-main
+        name: Block direct pushes to main
+        entry: bash scripts/check-no-push-main.sh
+        language: system
+        stages: [pre-push]
+        pass_filenames: false
+      - id: commit-msg-hygiene
+        name: Enforce Conventional Commits and forbid Co-authored-by trailers
+        entry: >-
+          python3 -c 'import pathlib,re,sys;
+          msg=pathlib.Path(sys.argv[1]).read_text(encoding="utf-8");
+          lines=[l for l in msg.splitlines() if not l.startswith("#")];
+          subj=lines[0].strip() if lines else "";
+          ok=bool(re.match(r"^(?:Merge |Revert |(feat|fix|docs|chore|refactor|test|perf|build|ci|revert|style)(\([^)]+\))?!?: \S)", subj));
+          bad=bool(re.search(r"(?im)^Co-authored-by:", "\n".join(lines)));
+          sys.stderr.write("commit must follow Conventional Commits\n") if not ok else None;
+          sys.stderr.write("Co-authored-by trailers are forbidden\n") if bad else None;
+          sys.exit(0 if (ok and not bad) else 1)'
+        language: system
+        stages: [commit-msg]
+        pass_filenames: true

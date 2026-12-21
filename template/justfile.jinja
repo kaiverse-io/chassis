@@ -42,7 +42,7 @@ ci-lint:
     @python3 scripts/check_anti_slop.py
     @if [ -f scripts/check_mcp_and_skills.py ]; then python3 scripts/check_mcp_and_skills.py; fi
     @if [ -f scripts/check_doc_truth.py ]; then python3 scripts/check_doc_truth.py; fi
-    @if [ -f .opengrep/rules/vendor/SHA256SUMS ]; then (cd .opengrep/rules/vendor && (sha256sum -c SHA256SUMS >/dev/null 2>&1 || shasum -a 256 -c SHA256SUMS >/dev/null)); fi
+    @if [ -d .opengrep/rules/vendor ] && find .opengrep/rules/vendor -maxdepth 1 \( -name '*.yaml' -o -name '*.yml' \) | grep -q .; then test -f .opengrep/rules/vendor/SHA256SUMS || { echo "::error::.opengrep/rules/vendor/SHA256SUMS is missing" >&2; exit 1; }; (cd .opengrep/rules/vendor && (sha256sum -c SHA256SUMS >/dev/null 2>&1 || shasum -a 256 -c SHA256SUMS >/dev/null)); fi
     gitleaks detect --source . --redact --verbose
     opengrep scan --config .opengrep/rules/ . --error --severity ERROR
     @sh_files="$(find . \( -name '*.sh' -o -path './scripts/ci-remote' \) -not -path './.venv/*' -not -path './.cache/*' -not -path './node_modules/*')"; if [ -n "$sh_files" ]; then printf '%s\n' "$sh_files" | xargs uvx --from shellcheck-py==0.10.0.1 shellcheck; fi
@@ -519,7 +519,13 @@ _ci-commits:
     if rev_check.returncode != 0:
         sys.exit(0)
     base = os.environ.get("GITHUB_BASE_REF", "").strip()
-    rev_spec = f"origin/{base}..HEAD" if base else "-n 1 HEAD"
+    before = os.environ.get("GITHUB_EVENT_BEFORE", "").strip()
+    if base:
+        rev_spec = f"origin/{base}..HEAD"
+    elif before and set(before) != {"0"}:
+        rev_spec = f"{before}..HEAD"
+    else:
+        rev_spec = "-n 1 HEAD"
     cmd = [git_exe, "log", "--format=%H%x1f%s%x1f%b%x1e", *rev_spec.split()]
     res = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if res.returncode != 0:
@@ -696,6 +702,12 @@ _ci-gate-integrity:
         sys.exit(1)
     wanted = m_ci.group(1).split()
     workflow = pathlib.Path(".github/workflows/ci.yaml").read_text(encoding="utf-8")
+    if re.search(r"^\s*if:\s*false\s*$", workflow, re.MULTILINE):
+        print("::error::.github/workflows/ci.yaml disables a job or step with `if: false`", file=sys.stderr)
+        sys.exit(1)
+    if re.search(r"^\s*continue-on-error:\s*(?:true|yes)\s*$", workflow, re.MULTILINE | re.IGNORECASE):
+        print("::error::.github/workflows/ci.yaml swallows failures with `continue-on-error: true`", file=sys.stderr)
+        sys.exit(1)
     ran = re.findall(r"^\s*(?:-\s*)?run:\s*just\s+(\S+)\s*$", workflow, re.MULTILINE)
     if ran != wanted:
         print(f"::error::ci.yaml runs {ran} but `just ci` is {wanted} — keep them identical", file=sys.stderr)
