@@ -33,6 +33,7 @@ for p in \
   evals/runtime \
   tests/test_agent_contract.py \
   tests/test_agent_contract_hardening.py \
+  tests/test_agent_contract_ifc_and_passk.py \
   .opengrep/rules/runtime-agent-safety.yaml \
   docs/explanation/runtime-agent-contract.md; do
   compgen -G "$tmpdir/$p" >/dev/null && { echo "FAIL: default stamp contains $p (zero overhead when false)"; exit 1; }
@@ -54,12 +55,14 @@ for p in \
   src/runtime_agent/agent_contract/sandbox.py \
   src/runtime_agent/agent_contract/mcp_guard.py \
   src/runtime_agent/agent_contract/ifc.py \
+  src/runtime_agent/agent_contract/ifc_types.py \
   src/runtime_agent/agent_contract/telemetry.py \
   .opengrep/rules/runtime-agent-safety.yaml \
   evals/runtime/passk_gate.py \
   evals/runtime/README.md \
   tests/test_agent_contract.py \
   tests/test_agent_contract_hardening.py \
+  tests/test_agent_contract_ifc_and_passk.py \
   docs/explanation/runtime-agent-contract.md; do
   test -f "$p" || { echo "FAIL: has_runtime_agent=true did not stamp $p"; exit 1; }
 done
@@ -82,7 +85,7 @@ just eval-runtime 2>&1 | grep -q 'no-op' || { echo "FAIL: empty runtime evals ar
 if [ -x "$tmpdir/.venv/bin/python" ]; then
   PYTHONPATH="$work/s/src:$work/s" "$tmpdir/.venv/bin/python" -m ruff check . \
     && PYTHONPATH="$work/s/src:$work/s" "$tmpdir/.venv/bin/python" -m ruff format --check . \
-    && PYTHONPATH="$work/s/src:$work/s" "$tmpdir/.venv/bin/python" -m pytest -q --no-cov -o addopts= tests/test_agent_contract.py tests/test_agent_contract_hardening.py \
+    && PYTHONPATH="$work/s/src:$work/s" "$tmpdir/.venv/bin/python" -m pytest -q --no-cov -o addopts= tests/test_agent_contract.py tests/test_agent_contract_hardening.py tests/test_agent_contract_ifc_and_passk.py \
     || { echo "FAIL: stamped agent contract + hardening lint/tests failed"; exit 1; }
 fi
 

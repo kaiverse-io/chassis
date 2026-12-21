@@ -54,7 +54,7 @@ def _drain_bounded(stream: IO[bytes] | None, cap: int, sink: list[bytes]) -> Non
 def _kill_process_group(proc: subprocess.Popen[bytes]) -> None:
     if hasattr(os, "killpg"):
         try:
-            os.killpg(proc.pid, signal.SIGKILL)
+            os.killpg(proc.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
             return
         except ProcessLookupError:
             return
@@ -117,8 +117,8 @@ def run_sandboxed(
     t_err.start()
     try:
         rc = proc.wait(timeout=max(0.0, deadline - time.monotonic()))
-        t_out.join(timeout=max(0.0, deadline - time.monotonic()))
-        t_err.join(timeout=max(0.0, deadline - time.monotonic()))
+        t_out.join(timeout=max(0.05, deadline - time.monotonic()))
+        t_err.join(timeout=max(0.05, deadline - time.monotonic()))
         if t_out.is_alive() or t_err.is_alive():
             raise subprocess.TimeoutExpired(cmd, timeout)
     except subprocess.TimeoutExpired:

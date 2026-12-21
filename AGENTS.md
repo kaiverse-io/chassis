@@ -17,7 +17,7 @@ last_reviewed: 2026-12-07
 ## Template symlinks vs standalone files
 
 Zero-project-content cockpit/config files at chassis root are symlinks into `template/` so bugfixes apply simultaneously to chassis and every future stamp:
-`.devcontainer/post-create.sh`, `.claude/settings.json`, `.claude/skills`, `.claude/hooks/session-start-cockpit.sh`, `.claude/hooks/log-skill-run.sh`, `.codex`, `CONSTITUTION.md`, `.agents/hooks.json`, `.agents/skills/{adversarial-audit,open-code-review-delegate,research,state-machine-audit}`, `.agents/skills/dev-coach/{SKILL.md,scripts}`, `scripts/{workflow_guard,surface_router,check_anti_slop,check_doc_truth,check_mcp_and_skills}.py`, `docs/decisions/adrs/adr-000-madr-template.md`, and `docs/explanation/harness-and-cockpit.md`.
+`.devcontainer/post-create.sh`, `.claude/settings.json`, `.claude/skills`, `.claude/hooks/session-start-cockpit.sh`, `.claude/hooks/log-skill-run.sh`, `.codex`, `CONSTITUTION.md`, `.agents/hooks.json`, `.agents/skills/{adversarial-audit,open-code-review-delegate,research,state-machine-audit}`, `.agents/skills/dev-coach/{SKILL.md,scripts}`, `scripts/{workflow_guard,workflow_guard_rules,surface_router,check_anti_slop,check_doc_truth,check_mcp_and_skills}.py`, `docs/decisions/adrs/adr-000-madr-template.md`, and `docs/explanation/harness-and-cockpit.md`.
 `.devcontainer/{devcontainer.json,docker-compose.yml}` stay separate concrete instantiations (`..:/workspaces/<project>:cached`), and `.agents/memory/MEMORY.md` holds chassis's own accumulated memory.
 
 ## Hard rules

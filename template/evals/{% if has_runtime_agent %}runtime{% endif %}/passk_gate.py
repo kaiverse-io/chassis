@@ -38,12 +38,23 @@ def _format_score(value: float, threshold: float) -> str:
     return f"{rounded:.3f}".rstrip("0").rstrip(".")
 
 
+def _normalize_provenance(raw_prov: Any) -> Any:
+    if (
+        isinstance(raw_prov, dict)
+        and "definition_sha256" not in raw_prov
+        and "agent.definition_sha256" in raw_prov
+    ):
+        return {**raw_prov, "definition_sha256": raw_prov["agent.definition_sha256"]}
+    return raw_prov
+
+
 def evaluate(
     path: pathlib.Path,
     *,
     manifest: pathlib.Path | None = None,
     allow_stale: bool = False,
     require_provenance: bool = False,
+    min_floor: float | None = None,
 ) -> dict[str, Any]:
     data = json.loads(path.read_text(encoding="utf-8"))
     cases = data.get("cases")
@@ -72,14 +83,17 @@ def evaluate(
         cost += sum(arm["cost_usd"] or [])
     mean_hat = sum(hat) / len(hat)
     problems: list[str] = []
+    if min_floor is not None and floor < min_floor:
+        problems.append(f"min_pass_hat_k {floor} is below operator floor {min_floor}")
     if mean_hat < floor:
         problems.append(f"pass^{k} {_format_score(mean_hat, float(floor))} below {floor}")
     expected_hashes: dict[str, str] = {}
     if manifest is not None and manifest.is_file():
         expected_hashes["definition_sha256"] = metrics.sha256_file(manifest)
+    norm_prov = _normalize_provenance(data.get("provenance"))
     problems.extend(
         metrics.check_provenance(
-            data.get("provenance"),
+            norm_prov,
             expected_hashes=expected_hashes,
             allow_stale=allow_stale,
             require_provenance=require_provenance,
@@ -114,15 +128,27 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--require-provenance",
         action="store_true",
-        help="fail when provenance or definition_sha256 is absent",
+        help="fail when provenance, definition_sha256, or golden fixtures are absent",
+    )
+    parser.add_argument(
+        "--min-floor",
+        type=float,
+        default=None,
+        help="operator floor: reject fixtures whose min_pass_hat_k is lower than this value",
     )
     args = parser.parse_args(argv)
+    if args.min_floor is not None and not 0 < args.min_floor <= 1:
+        print("::error::--min-floor must be in (0, 1]", file=sys.stderr)
+        return 2
     files = (
         sorted(p for p in args.dir.glob("*.json") if not p.name.endswith(".example.json"))
         if args.dir.is_dir()
         else []
     )
     if not files:
+        if args.require_provenance:
+            print(f"::error::no runtime fixtures in {args.dir} (fail closed)", file=sys.stderr)
+            return 1
         print(f"::notice::no runtime fixtures in {args.dir}: no-op")
         return 0
     results = [
@@ -131,6 +157,7 @@ def main(argv: list[str] | None = None) -> int:
             manifest=args.manifest,
             allow_stale=args.allow_stale,
             require_provenance=args.require_provenance,
+            min_floor=args.min_floor,
         )
         for p in files
     ]

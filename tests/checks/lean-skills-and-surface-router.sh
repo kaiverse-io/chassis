@@ -205,10 +205,61 @@ evasions = [
     "rm -r -f /etc",
     "rm -rf /tmp/../etc",
     "/bin/rm -rf /etc",
+    "echo $(echo $(cat .env))",
+    "cat <(cat .env)",
+    "HUSKY=0 git commit -m x",
+    "PRE_COMMIT_ALLOW_NO_CONFIG=1 pre-commit run",
+    "SKIP=gitleaks pre-commit run",
 ]
 for ev in evasions:
     res = call_guard("antigravity-pre-tool", {"toolCall": {"args": {"CommandLine": ev}}})
     assert res["decision"] in {"deny", "ask"}, f"evasion allowed: {ev!r} -> {res}"
+
+# Self-modification of hook / auto-exec configs must ask for approval.
+for cfg_path in (".claude/settings.json", ".agents/hooks.json", ".vscode/tasks.json", ".git/hooks/pre-commit"):
+    sm = call_guard("antigravity-pre-tool", {"toolCall": {"name": "edit_file", "args": {"Path": cfg_path}}})
+    assert sm["decision"] == "ask", f"self-mod allowed: {cfg_path!r} -> {sm}"
+
+# Friction log rows emitted by PreToolUse blocks must include non-empty cwd and rule_id.
+blocked_rows = [
+    json.loads(ln)
+    for ln in friction_file.read_text(encoding="utf-8").splitlines()
+    if json.loads(ln).get("phase") == "pre_tool_blocked"
+]
+assert blocked_rows and all(r.get("cwd") and r.get("rule_id") for r in blocked_rows), blocked_rows
+
+# Symlink escapes pointing to credential files must hard-deny.
+with tempfile.TemporaryDirectory() as sym_td:
+    ssh_dir = pathlib.Path(sym_td, ".ssh")
+    ssh_dir.mkdir()
+    real_key = ssh_dir / "id_ed25519"
+    real_key.write_text("fake\n", encoding="utf-8")
+    link_key = pathlib.Path(sym_td, "innocent.txt")
+    link_key.symlink_to(real_key)
+    sym_res = call_guard(
+        "antigravity-pre-tool",
+        {"cwd": sym_td, "toolCall": {"name": "read_file", "args": {"Path": "innocent.txt"}}},
+    )
+    assert sym_res["decision"] == "deny", f"symlink cred escape allowed: {sym_res}"
+
+    real_env = pathlib.Path(sym_td, ".env")
+    real_env.write_text("K=V\n", encoding="utf-8")
+    link_env = pathlib.Path(sym_td, "notes.txt")
+    link_env.symlink_to(real_env)
+    sym_env = call_guard(
+        "antigravity-pre-tool",
+        {"cwd": sym_td, "toolCall": {"name": "run_command", "args": {"CommandLine": "cat notes.txt"}}},
+    )
+    assert sym_env["decision"] == "deny", f"symlink .env escape allowed: {sym_env}"
+
+# Bare `git push` on main branch must ask for confirmation.
+with tempfile.TemporaryDirectory() as main_td:
+    subprocess.run(["git", "init", "-q", "-b", "main", main_td], check=True)
+    bp = call_guard(
+        "antigravity-pre-tool",
+        {"cwd": main_td, "toolCall": {"name": "run_command", "args": {"CommandLine": "git push"}}},
+    )
+    assert bp["decision"] == "ask", f"bare git push on main allowed: {bp}"
 
 assert call_guard("antigravity-stop", {"continuationActive": True, "cwd": "/tmp"}) == {"decision": "allow"}
 assert call_guard("claude-stop", {"stop_hook_active": True, "cwd": "/tmp"}) == {}

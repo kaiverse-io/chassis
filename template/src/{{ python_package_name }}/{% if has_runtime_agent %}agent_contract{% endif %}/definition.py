@@ -54,6 +54,7 @@ def _walk_tree(
     rel_prefix: Path,
     resolved_root: Path,
     ancestors: set[str],
+    visited_dirs: set[str],
     found: dict[str, str],
     problems: list[str],
 ) -> None:
@@ -74,11 +75,16 @@ def _walk_tree(
             if real_key in ancestors:
                 problems.append(f"symlink cycle: {rel_str}")
                 continue
+            if real_key in visited_dirs:
+                problems.append(f"duplicate symlinked directory: {rel_str}")
+                continue
+            visited_dirs.add(real_key)
             _walk_tree(
                 child,
                 rel_path,
                 resolved_root,
                 ancestors | {real_key},
+                visited_dirs,
                 found,
                 problems,
             )
@@ -123,11 +129,13 @@ def _collect_files(root: Path, paths: Iterable[str]) -> tuple[dict[str, str], li
         if resolved is None:
             continue
         if resolved.is_dir():
+            ancs = _ancestor_realpaths(resolved, resolved_root)
             _walk_tree(
                 target,
                 rel_path,
                 resolved_root,
-                _ancestor_realpaths(resolved, resolved_root),
+                ancs,
+                set(ancs),
                 found,
                 problems,
             )
@@ -179,3 +187,31 @@ def require_intact(root: Path, paths: Iterable[str], manifest: Path) -> None:
     problems = verify(root, paths, manifest)
     if problems:
         raise DefinitionTampered("; ".join(problems))
+
+
+def read_verified_bytes(root: Path, rel_path: str, manifest: Path) -> bytes:
+    """Read a single file once and verify its SHA-256 matches ``manifest`` (no TOCTOU)."""
+    if not manifest.is_file():
+        raise DefinitionTampered(f"missing manifest: {manifest}")
+    expected: dict[str, str] = {}
+    for line in manifest.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        digest, sep, rel = line.partition("  ")
+        if sep and _HEX64_RE.match(digest) and rel:
+            expected[rel] = digest
+    resolved_root = root.resolve()
+    norm_rel = _relative_entry_path(root, resolved_root, rel_path).as_posix()
+    if norm_rel not in expected:
+        raise DefinitionTampered(f"unlisted: {norm_rel}")
+    problems: list[str] = []
+    resolved = _resolve_checked(root / norm_rel, norm_rel, resolved_root, problems)
+    if resolved is None or problems:
+        raise DefinitionTampered("; ".join(problems) or f"unreadable: {norm_rel}")
+    if not resolved.is_file():
+        raise DefinitionTampered(f"non-regular file: {norm_rel}")
+    data = resolved.read_bytes()
+    actual = hashlib.sha256(data).hexdigest()
+    if actual != expected[norm_rel]:
+        raise DefinitionTampered(f"changed: {norm_rel}")
+    return data

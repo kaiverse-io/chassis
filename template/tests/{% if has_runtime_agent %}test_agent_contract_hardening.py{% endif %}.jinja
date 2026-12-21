@@ -189,8 +189,16 @@ def test_sandbox_kills_grandchild_process_group_fast_parent_and_validates_timeou
         )
     assert (time.monotonic() - t0) < 1.5
     fast_gpid = int(fast_pid_file.read_text(encoding="utf-8").strip())
-    with pytest.raises(ProcessLookupError):
-        os.kill(fast_gpid, 0)
+    fast_deadline = time.monotonic() + 1.0
+    fast_alive = True
+    while time.monotonic() < fast_deadline:
+        try:
+            os.kill(fast_gpid, 0)
+            time.sleep(0.05)
+        except ProcessLookupError:
+            fast_alive = False
+            break
+    assert fast_alive is False, f"fast-parent grandchild {fast_gpid} survived timeout"
 
     res = sandbox.run_sandboxed(
         [sys.executable, "-c", "import sys; sys.stdout.write('A' * 16384)"],
@@ -262,6 +270,7 @@ class PolicyStateMachine(RuleBasedStateMachine):
             max_consecutive_errors=3,
         )
         self.eng = policy.PolicyEngine(self.pol)
+        self.tripped = False
         self.prev_turns = 0
         self.prev_tokens = 0
 
@@ -272,13 +281,15 @@ class PolicyStateMachine(RuleBasedStateMachine):
     )
     def step_turn(self, in_tok: int, out_tok: int, reas_tok: int) -> None:
         must_block_begin = (
-            self.eng.turns >= self.pol.max_turns
+            self.tripped
+            or self.eng.turns >= self.pol.max_turns
             or self.eng.total_tokens >= self.pol.max_total_tokens
             or self.eng.reasoning_tokens >= self.pol.max_reasoning_tokens
             or Decimal(str(self.eng.cost_usd)) >= Decimal(str(self.pol.max_cost_usd))
             or self.eng.consecutive_errors >= self.pol.max_consecutive_errors
         )
         if must_block_begin:
+            self.tripped = True
             with pytest.raises(policy.PolicyViolation):
                 self.eng.begin_turn()
             return
@@ -291,6 +302,7 @@ class PolicyStateMachine(RuleBasedStateMachine):
             or next_cost >= Decimal(str(self.pol.max_cost_usd))
         )
         if will_exceed:
+            self.tripped = True
             with pytest.raises(policy.PolicyViolation):
                 self.eng.record_turn(
                     input_tokens=in_tok,
@@ -308,7 +320,8 @@ class PolicyStateMachine(RuleBasedStateMachine):
 
     @rule()
     def step_tool_error(self) -> None:
-        if self.eng.consecutive_errors + 1 >= self.pol.max_consecutive_errors:
+        if self.tripped or self.eng.consecutive_errors + 1 >= self.pol.max_consecutive_errors:
+            self.tripped = True
             with pytest.raises(policy.PolicyViolation):
                 self.eng.record_tool_error()
         else:
@@ -321,16 +334,85 @@ class PolicyStateMachine(RuleBasedStateMachine):
     @rule()
     def step_checkpoint_roundtrip(self) -> None:
         snap = self.eng.to_dict()
-        self.eng = policy.PolicyEngine.from_dict(snap, policy=self.pol)
+        if self.tripped:
+            with pytest.raises(policy.PolicyViolation):
+                policy.PolicyEngine.from_dict(snap, policy=self.pol)
+        else:
+            self.eng = policy.PolicyEngine.from_dict(snap, policy=self.pol)
 
     @invariant()
     def counters_stay_monotonic_and_turns_within_cap(self) -> None:
         assert self.eng.turns >= self.prev_turns
         assert self.eng.total_tokens >= self.prev_tokens
         assert self.eng.turns <= self.pol.max_turns
+        assert self.eng.tripped == self.tripped
         self.prev_turns = self.eng.turns
         self.prev_tokens = self.eng.total_tokens
 
 
 TestPolicyStateMachine = PolicyStateMachine.TestCase
 TestPolicyStateMachine.settings = settings(max_examples=40, stateful_step_count=20, deadline=None)
+
+
+def test_mcp_guard_none_preservation_non_mapping_and_nan() -> None:
+    t_empty = {"name": "calc", "inputSchema": {}}
+    t_none = {"name": "calc", "inputSchema": {"default": None}}
+    assert mcp_guard.tool_digest(t_empty) != mcp_guard.tool_digest(t_none)
+
+    pins = mcp_guard.pin_tools([t_empty])
+    bad_entries = mcp_guard.check_tools(["not-a-mapping"], pins)  # type: ignore[list-item]
+    assert any("expected mapping" in p for p in bad_entries)
+
+    nan_tool = {"name": "calc", "inputSchema": {"default": float("nan")}}
+    nan_problems = mcp_guard.check_tools([nan_tool], pins)
+    assert any("invalid tool definition" in p for p in nan_problems)
+
+
+def test_policy_breaker_latch_persists_and_from_dict_enforces() -> None:
+    pol = policy.Policy(max_turns=5, max_consecutive_errors=2)
+    eng = policy.PolicyEngine(pol)
+    eng.record_tool_error()
+    with pytest.raises(policy.PolicyViolation, match="max_consecutive_errors"):
+        eng.record_tool_error()
+    assert eng.tripped is True
+    eng.record_tool_success()
+    assert eng.tripped is True
+    assert eng.consecutive_errors == 2
+    with pytest.raises(policy.PolicyViolation, match="circuit_breaker_tripped"):
+        eng.begin_turn()
+    with pytest.raises(policy.PolicyViolation):
+        policy.PolicyEngine.from_dict(eng.to_dict(), policy=pol)
+    with pytest.raises(policy.PolicyViolation, match="circuit_breaker_tripped"):
+        policy.PolicyEngine.from_dict(
+            {
+                "turns": 0,
+                "total_tokens": 0,
+                "reasoning_tokens": 0,
+                "cost_usd": 0.0,
+                "consecutive_errors": 0,
+                "tripped": True,
+            },
+            policy=pol,
+        )
+
+
+def test_definition_rejects_diamond_symlink_dag_and_reads_verified_bytes(
+    tmp_path: pathlib.Path,
+) -> None:
+    prompts = tmp_path / "prompts"
+    shared = tmp_path / "shared"
+    prompts.mkdir()
+    shared.mkdir()
+    (shared / "rule.md").write_text("base\n", encoding="utf-8")
+    (prompts / "system.md").write_text("hello\n", encoding="utf-8")
+    manifest = tmp_path / "agent.sha256"
+    manifest.write_text(definition.render_manifest(tmp_path, ["prompts"]), encoding="utf-8")
+    assert definition.read_verified_bytes(tmp_path, "prompts/system.md", manifest) == b"hello\n"
+    (prompts / "system.md").write_text("tampered\n", encoding="utf-8")
+    with pytest.raises(definition.DefinitionTampered, match=r"changed: prompts/system\.md"):
+        definition.read_verified_bytes(tmp_path, "prompts/system.md", manifest)
+
+    (prompts / "a").symlink_to(shared)
+    (prompts / "b").symlink_to(shared)
+    with pytest.raises(definition.DefinitionTampered, match="duplicate symlinked directory"):
+        definition.render_manifest(tmp_path, ["prompts"])

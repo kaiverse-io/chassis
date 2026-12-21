@@ -18,6 +18,7 @@ rules:
         - ".claude/settings.json"
         - "**/.codex/rules/**"
         - "**/workflow_guard.py"
+        - "**/workflow_guard_rules.py"
         - "tests/checks/**"
     metadata:
       category: security
@@ -104,6 +105,7 @@ rules:
         - "template/.opengrep/**"
         - "**/.codex/rules/**"
         - "**/workflow_guard.py"
+        - "**/workflow_guard_rules.py"
         - "tests/checks/**"
     metadata:
       category: security
