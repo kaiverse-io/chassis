@@ -61,7 +61,7 @@ The cockpit closes the loop: session history (`ctx`), hook friction logs (`workf
 
 ## Working on chassis itself
 
-Chassis has a standalone devcontainer — clone this repo alone and reopen in container. `post-create.sh`, Claude Code settings/hooks, `.agents/hooks.json`, `dev-coach`, `scripts/{workflow_guard,surface_router,check_anti_slop,check_doc_truth}.py`, `adr-000-madr-template.md`, and `harness-and-cockpit.md` are **symlinks into `template/`**, so chassis dogfoods the identical cockpit and guards it ships. `just ci` lints the chassis; `just accept` stamps throwaway projects and runs all `tests/checks/*.sh` plus their `just ci` gates (~2 minutes ceiling — if slower, the chassis is too heavy).
+Chassis has a standalone devcontainer — clone this repo alone and reopen in container. `post-create.sh`, Claude Code settings/hooks, `.claude/skills`, `.agents/hooks.json`, all 5 lean skills (`adversarial-audit`, `dev-coach`, `open-code-review-delegate`, `research`, `state-machine-audit`), `CONSTITUTION.md`, `.codex`, `scripts/{workflow_guard,surface_router,check_anti_slop,check_doc_truth,check_mcp_and_skills}.py`, `scripts/{ci-remote,check-no-push-main.sh}`, `adr-000-madr-template.md`, and `harness-and-cockpit.md` are **symlinks into `template/`**, so chassis dogfoods the identical cockpit, governance, and guards it ships. Use `just preflight` (`<1s` local gate) and `just review-preview` (Alibaba OCR delegation mode); `just ci` lints chassis with the exact stamped `ruff` ruleset/format, `lychee`, `_ci-file-size`, `_ci-skills`, and `_ci-docs-arch`, `.github/workflows/adlc-gate.yaml` runs MCP/skill scans + live `ocr` preview/rules + Blind-Witness routing on PRs, and `just accept` stamps throwaway projects and runs all `tests/checks/*.sh` plus their `just ci` gates (~2 minutes ceiling — if slower, the chassis is too heavy).
 
 ## Versioning
 
@@ -70,6 +70,7 @@ SemVer tags + [`CHANGELOG.md`](CHANGELOG.md). Consumers resolve the **latest tag
 ## Documentation
 
 - [Design](docs/explanation/design.md) — principles, two-plane model, A/B/C/D buckets, thin-chassis discipline
+- [Architecture, lifecycle & proof of value](docs/explanation/architecture-and-lifecycle.md) — Mermaid diagrams, what happens when and why, verified `T1` evidence, and root self-dogfooding parity
 - [Meta-KPIs](docs/explanation/meta-kpis.md) — how chassis measures itself
 - [Customers & ICP](docs/explanation/customers.md) — personas, evidence-tagged assumptions, and evolution log
 - [Harness & cockpit](docs/explanation/harness-and-cockpit.md) — per-harness governance adapters, signal capture, and the `/dev-coach` feedback loop

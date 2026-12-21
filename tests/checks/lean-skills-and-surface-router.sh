@@ -45,6 +45,12 @@ assert mod.classify_paths(docs_paths) == {"docs_only": docs_paths}
 sec = mod.classify_paths(["src/app/auth/session.py"])
 assert "auth_security" in sec, sec
 
+assert mod._norm_path("./.devcontainer/Dockerfile") == ".devcontainer/Dockerfile"
+assert mod._norm_path(".agents/hooks.json") == ".agents/hooks.json"
+dot_cls = mod.classify_paths([".devcontainer/Dockerfile", ".agents/hooks.json"])
+assert dot_cls["infra_ci"] == [".devcontainer/Dockerfile"], dot_cls
+assert dot_cls["prompts_agents"] == [".agents/hooks.json"], dot_cls
+
 gate = mod.evaluate_pre_tool_use(
     "run_command",
     {"CommandLine": "gh issue close 42 --comment done"},

@@ -321,6 +321,8 @@ function: `just accept` stamps a throwaway project and checks its `just ci` pass
 
 ## How this relates to the other explanation docs
 
+- [Architecture, lifecycle & proof of value](architecture-and-lifecycle.md) — Mermaid architecture &
+  sequence diagrams, what happens when and why, verified `T1` evidence, and root self-dogfooding parity.
 - [Harness & cockpit](harness-and-cockpit.md) — per-harness governance adapters, Context
   Engineering and Coaching cockpit tools (`codeburn`, `abtop`, `graphify`, `ctx`), and `/dev-coach`.
 - [Skill lifecycle principles](skill-lifecycle-principles.md) — skill promotion, ablation, and pruning rules.
@@ -328,4 +330,5 @@ function: `just accept` stamps a throwaway project and checks its `just ci` pass
 - [Meta-KPIs](meta-kpis.md) — how chassis measures itself against the four persona KPIs.
 - [Devcontainer persistence](devcontainer-persistence.md) — the Substrate layer, expanded: what
   survives a rebuild and what doesn't.
-- [ADR log](../decisions/adrs/) — the decision records behind the lines drawn here.
+- [ADR log](../decisions/adrs/) — the decision records behind the lines drawn here, including
+  [ADR-016](../decisions/adrs/adr-016-delegated-code-review-and-self-dogfooding.md).

@@ -23,6 +23,12 @@ grep -qF 'python3 scripts/check_mcp_and_skills.py' "$adlc" || {
   echo "FAIL: adlc-gate.yaml missing check_mcp_and_skills.py step"
   exit 1
 }
+for ocr_tok in 'ocr" "delegate" "preview' 'ocr" "delegate" "rule' 'GITHUB_STEP_SUMMARY'; do
+  grep -qF "$ocr_tok" "$adlc" || {
+    echo "FAIL: adlc-gate.yaml missing OCR token: $ocr_tok"
+    exit 1
+  }
+done
 
 # Clean default stamped repo (including .claude/skills -> ../.agents/skills symlink & hooks) must pass
 python3 "$scanner" "$tmpdir" >/dev/null || {

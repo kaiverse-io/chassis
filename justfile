@@ -206,6 +206,7 @@ preflight:
     @just _ci-file-size
     @just _ci-agents-size
     @just _ci-skills
+    @just _ci-docs-arch
     @just _ci-commits
 
 ci-secrets:
@@ -392,6 +393,7 @@ ci-lint:
     just _ci-file-size
     just _ci-agents-size
     just _ci-skills
+    just _ci-docs-arch
     just _ci-commits
     sh_files="$(find scripts \( -type f -o -type l \) \( -name '*.sh' -o -name 'ci-remote' \) -o -path 'tests/checks/adlc-dispatch-opt-in.sh' -o -path 'tests/checks/harden-runner-trivy-slsa.sh' -o -path 'tests/checks/adlc-gate-mcp-poisoning-and-promptfoo.sh' -o -path 'tests/checks/codex-config-stamped.sh' -o -path 'tests/checks/open-code-review-delegate.sh')"; if [ -n "$sh_files" ]; then printf '%s\n' "$sh_files" | xargs uvx --from shellcheck-py==0.10.0.1 shellcheck; fi
     uvx --from shellcheck-py==0.10.0.1 shellcheck -S error tests/checks/*.sh
@@ -467,6 +469,34 @@ _ci-skills:
         print("\n".join(errors), file=sys.stderr)
         sys.exit(1)
     print(f"{len(entries)} root skills checked.")
+
+[private]
+_ci-docs-arch:
+    #!/usr/bin/env python3
+    import pathlib, re, sys
+    errors = []
+    arch = pathlib.Path("docs/explanation/architecture-and-lifecycle.md")
+    if not arch.is_file():
+        errors.append(f"::error file={arch}::missing architecture & lifecycle doc")
+    elif "```mermaid" not in arch.read_text(encoding="utf-8"):
+        errors.append(f"::error file={arch}::missing Mermaid architecture diagram")
+    for adr in sorted(pathlib.Path("docs/decisions/adrs").glob("adr-[0-9]*.md")):
+        if adr.name.startswith("adr-000-"):
+            continue
+        txt = adr.read_text(encoding="utf-8")
+        fm = re.match(r"^---\n(.*?)\n---\n", txt, re.DOTALL)
+        if not fm:
+            errors.append(f"::error file={adr}::missing YAML frontmatter")
+            continue
+        for key in ("kind:", "status:", "last_reviewed:"):
+            if key not in fm.group(1):
+                errors.append(f"::error file={adr}::frontmatter missing {key}")
+        if not re.search(r"^##\s+Decision\b", txt, re.MULTILINE):
+            errors.append(f"::error file={adr}::missing ## Decision section")
+    if errors:
+        print("\n".join(errors), file=sys.stderr)
+        sys.exit(1)
+    print("Architecture diagram and ADR frontmatter/structure verified.")
 
 [private]
 _ci-agents-size:
