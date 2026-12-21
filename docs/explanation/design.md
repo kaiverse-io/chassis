@@ -92,10 +92,10 @@ domain-agnostic Plane-2 contracts (`has_runtime_agent`, `has_cli`, or `has_adlc_
 (`agent_contract/` and `evals/runtime/`, `agent_cli/`, or `.github/workflows/adlc-dispatch.yaml`)
 while leaving all product logic in the repository's own slots.
 
-Likewise, `evals/` is split along this boundary: `evals/dev/` (default) validates Plane-1
-dev-process skills via golden ablation fixtures (`just eval-gate`), while `evals/runtime/` (opt-in
-via `has_runtime_agent`) provides the Plane-2 `pass^k` and red-team slot (`just eval-runtime`). Both
-enforce provenance envelopes so dirty working trees and stale artifact hashes fail the gate.
+For runtime agents (opt-in via `has_runtime_agent`), `evals/runtime/` provides the Plane-2
+`pass^k` and red-team slot (`just eval-runtime`) with strict provenance envelopes so dirty
+working trees and stale artifact hashes fail closed. (Empty-fixture skill ablation stubs were
+pruned in `v0.29.0` until replaced by a fixture-backed harness.)
 
 ## The bucket axis: how strict is it
 
@@ -109,8 +109,7 @@ Every tool is wired in from day one. What varies is *how it behaves*:
   ([ADR-005](../decisions/adrs/adr-005-coverage-fail-under-stamp.md)).
 - **C (On-demand):** installed, never blocks. Run when useful. The AI-usage cockpit lives here.
 - **D (Wired-but-waiting):** the job/slot exists in CI and config from day one, but it's a no-op
-  until its input exists. `evals/dev/` (`just eval-gate`) validates dev skills once golden
-  ablation fixtures exist, `evals/runtime/` (`just eval-runtime`, opt-in via `has_runtime_agent`)
+  until its input exists. `evals/runtime/` (`just eval-runtime`, opt-in via `has_runtime_agent`)
   waits for runtime-agent suites, and the ADLC agent-change gate waits for agent-affecting paths
   to actually change. The slot means the gate is trivially activatable — no retrofit. (The former
   arch-drift slot needed an architecture model to check against — a per-component `ARCHITECTURE.md`
@@ -126,7 +125,7 @@ it." Every piece of chassis has one answer to each question.
 flowchart BT
     subgraph Foundation["Foundation — day 0, always active"]
         direction BT
-        Substrate["<b>Substrate</b><br/>devcontainer: image → tools → cache volumes → host mounts"]
+        Substrate["<b>Substrate</b><br/>devcontainer: image → tools → cache volumes → capability drop"]
         Governance["<b>Governance</b> — bucket A (blocking)<br/>per-harness config (Antigravity/Claude/Codex/goose) · workflow_guard · Hard Rules"]
         Guardrails["<b>Guardrails</b> — bucket A (blocking)<br/>ruff · mypy · import-linter · anti-slop · opengrep · gitleaks · zizmor · osv-scanner · ci-arch"]
         Prompts["<b>Prompts</b> — bucket A (blocking) · 12FA F2<br/>prompts/ convention, no-inline-literal rule"]
@@ -139,7 +138,7 @@ flowchart BT
         Memory["<b>Memory</b> — bucket A (git-tracked)<br/>.agents/memory/ · curated, deliberate, durable"]
         Context["<b>Context Engineering</b> — bucket C (on-demand) · 12FA F3<br/>graphify · ctx · automatic, exhaustive"]
         Tools["<b>Tools/Skills</b> — bucket C (on-demand)<br/>.agents/skills/ · SKILL.md standard · canonical-then-adapt"]
-        Coaching["<b>Coaching</b> — bucket C (on-demand)<br/>dev-coach · adversarial-audit · open-code-review-delegate · research · state-machine-audit · codeburn · abtop"]
+        Coaching["<b>Coaching</b> — bucket C (on-demand)<br/>dev-coach · adversarial-audit · open-code-review-delegate · research · state-machine-audit · ub-mode · codeburn · abtop"]
         Memory --> Context --> Tools --> Coaching
     end
 
@@ -157,7 +156,7 @@ flowchart BT
 
 | Layer | Answers | 12FA anchor | Mechanism | Bucket |
 |---|---|---|---|---|
-| **Substrate** | What does this even run on? | — | Devcontainer's 4-sub-layer model: image → toolchain → cache volumes → host mounts | — |
+| **Substrate** | What does this even run on? | — | Secret-free, capability-dropped two-stage devcontainer (optional `init-firewall.sh` & `docker-socket-proxy`, [ADR-017](../decisions/adrs/adr-017-secret-free-hardened-devcontainer.md)) | — |
 | **Governance** | Is the *agent* allowed to take this action? | — | Per-harness config — `.agents/hooks.json` (Antigravity) + `.claude/settings.json` (Claude Code) invoking `scripts/workflow_guard.py`, `.codex/config.toml` + `.codex/rules/` (Codex CLI), `GOOSE_MODE` (goose) — plus `AGENTS.md` Hard rules & invariants; see [Harness neutrality](#harness-neutrality-whats-guaranteed-vs-whats-harness-specific) for what each actually guarantees | A |
 | **Guardrails** | Does the *code* meet the bar? | — | ruff, mypy, import-linter, `check_anti_slop.py`, `check_doc_truth.py`, `check_mcp_and_skills.py`, vendored SHA-256 opengrep taint + self-weakening rules, gitleaks, zizmor, osv-scanner, `ARCHITECTURE.md` coverage (`just ci-arch`) | A |
 | **Prompts** | Where do prompts live, how are they versioned? | F2 — Own your Prompts | `prompts/` convention; no inline literal over 200 chars | A |
@@ -166,7 +165,7 @@ flowchart BT
 | **Context Engineering** | How does the agent spend fewer tokens re-discovering what's already known? | F3 — Own your Context Window | `graphify` (structure), `ctx` (session recall) | C |
 | **Tools/Skills** | How do new capabilities get provisioned, portably? | — | `.agents/skills/` (SKILL.md open standard) + `.claude/skills` symlink — canonical-then-adapt | C |
 | **Coaching** | How does friction turn into a durable rule? | — (meta: F2/F3 applied reflexively) | `/dev-coach`, `/adversarial-audit`, `/open-code-review-delegate`, `/research`, `/state-machine-audit`, `codeburn`/`abtop` — consumes Memory + Context Engineering + Tools | C |
-| **Readiness** | What's provisioned now so it's trivial to activate later? | — | `evals/dev/` (plus opt-in `evals/runtime/`), ADLC agent-change gate | D |
+| **Readiness** | What's provisioned now so it's trivial to activate later? | — | Opt-in `evals/runtime/`, ADLC agent-change gate (`ocr` preview/rules & MCP scan) | D |
 
 ### Determinism is the point of the Foundation group
 
@@ -257,11 +256,11 @@ floor; nothing below it is a substitute.
 
 **Harness-specific, with real caveats — not yet universal:** Governance now
 has an adapter for four harnesses — `.agents/hooks.json` (Antigravity
-`SessionStart`/`PreInvocation`/`PreToolUse`/`PostToolUse`/`Stop` hooks invoking
-`.claude/hooks/session-start-cockpit.sh`, `.claude/hooks/log-skill-run.sh`, and
+`SessionStart`/`PreToolUse`/`PostToolUse`/`Stop` hooks invoking
+`.claude/hooks/session-start-cockpit.sh` and
 `scripts/workflow_guard.py`, which imports `surface_router.classify_paths`),
 `.claude/settings.json` (`permissions.allow`/`deny`
-+ lifecycle hooks invoking `session-start-cockpit.sh`, `log-skill-run.sh`, and
++ lifecycle hooks invoking `session-start-cockpit.sh` and
 `scripts/workflow_guard.py`, Claude Code),
 `.codex/config.toml` + `.codex/rules/` (`approval_policy`, `sandbox_mode`, and
 a best-effort `--no-verify` denial, Codex CLI), and `GOOSE_MODE` via the
@@ -284,8 +283,7 @@ the way Guardrails/Ratchet are:
   comment for exactly what it does and doesn't catch.
 
 Friction telemetry (`scripts/workflow_guard.py` writing machine-local
-`~/.local/state/workflow-guard/friction.jsonl`), skill-run logging
-(`.claude/hooks/log-skill-run.sh` writing gitignored `.agents/memory/skill-runs.jsonl`),
+`~/.local/state/workflow-guard/friction.jsonl`)
 and the `SessionStart` cockpit reminder (`.claude/hooks/session-start-cockpit.sh`)
 work across both Antigravity and Claude Code, while Claude Code's personal
 `~/.claude/projects/<slug>/memory` auto-memory path remains Claude-Code-specific
@@ -325,10 +323,11 @@ function: `just accept` stamps a throwaway project and checks its `just ci` pass
   sequence diagrams, what happens when and why, verified `T1` evidence, and root self-dogfooding parity.
 - [Harness & cockpit](harness-and-cockpit.md) — per-harness governance adapters, Context
   Engineering and Coaching cockpit tools (`codeburn`, `abtop`, `graphify`, `ctx`), and `/dev-coach`.
-- [Skill lifecycle principles](skill-lifecycle-principles.md) — skill promotion, ablation, and pruning rules.
+- [Outcomes](../../OUTCOMES.md) — chassis's own enforced North Star, KPIs, and guardrails.
 - [Customers & ICP](customers.md) — who chassis serves and the evidence-tagged assumption log.
-- [Meta-KPIs](meta-kpis.md) — how chassis measures itself against the four persona KPIs.
-- [Devcontainer persistence](devcontainer-persistence.md) — the Substrate layer, expanded: what
-  survives a rebuild and what doesn't.
-- [ADR log](../decisions/adrs/) — the decision records behind the lines drawn here, including
-  [ADR-016](../decisions/adrs/adr-016-delegated-code-review-and-self-dogfooding.md).
+- [Devcontainer persistence](devcontainer-persistence.md) — secret-free, capability-dropped
+  devcontainers, credential forwarding, and opt-in egress firewall ([ADR-017](../decisions/adrs/adr-017-secret-free-hardened-devcontainer.md)).
+- [ADR log](../decisions/adrs/) — including
+  [ADR-008](../decisions/adrs/adr-008-ub-mode-and-pinned-quality-tools.md),
+  [ADR-016](../decisions/adrs/adr-016-delegated-code-review-and-self-dogfooding.md), and
+  [ADR-017](../decisions/adrs/adr-017-secret-free-hardened-devcontainer.md).

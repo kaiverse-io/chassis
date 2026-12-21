@@ -36,8 +36,8 @@ copier update --trust    # pulls the latest *tag*, not main HEAD
 |---|---|---|
 | **A — Guardrails** | Blocks commit / CI when wrong is always wrong | `AGENTS.md` (`<=120` lines, machine-checked `Rule-to-enforcer map`), `CONSTITUTION.md`, `OUTCOMES.md` + `customers.md` `CODEOWNERS` & `feat:` PR product-gate, `docs/feature-map.md` proof gate (`check_feature_map.py`), `scripts/check_doc_truth.py` (deterministic doc-to-code path, link, `CODEOWNERS`, recipe, skill, Copier default, and heading gate), ruff + strict mypy, 4 day-0 `.importlinter` contracts (incl. vendor-free `core/`), `scripts/check_anti_slop.py` (AST assertion-theatre/mock gate, `<=8%` non-citation comment ceiling, rationale-required suppressions, `.md` sprawl gate), `scripts/mutate_diff.py` (`just ci-mutate-diff`), `scripts/check_formal_models.py`, `scripts/check_mcp_and_skills.py` (MCP03/MCP09 poisoning scan), vendored SHA-256-pinned Opengrep taint + self-weakening + prompts-as-code rules, `gitleaks`, `zizmor` + `osv-scanner` + `step-security/harden-runner`, Conventional Commits & zero `Co-authored-by` gate, root & path `CODEOWNERS` (`codeowners_handle`), Diátaxis docs, `ARCHITECTURE.md` `grimp` coverage (`just ci-arch`), sub-second `just preflight` / `just test-fast` / `just verify` / `just ci-remote`, Layer-1 `runtime-image.yaml` (Trivy `HIGH,CRITICAL` gate + SLSA build provenance), 4-layer devcontainer, per-harness Governance (`.agents/hooks.json`, `.claude/settings.json`, `.codex/config.toml` + rules, `GOOSE_MODE`, `scripts/workflow_guard.py`) |
 | **B — Ratcheting** | Present from day one; thresholds only rise | Coverage floor (`coverage_fail_under`, default `0`), complexity & comment-density ceilings, optional `.anti-slop-baseline.txt` brownfield diff-ratchet, active `OUTCOMES.md` + `customers.md` assumption/KPI ratchets |
-| **C — On-demand** | Installed, never blocking | [Harness & AI-usage cockpit](docs/explanation/harness-and-cockpit.md): `codeburn`, `abtop`, `graphify`, `ctx`; default lean skills `/adversarial-audit`, `/dev-coach`, `/research`, `/state-machine-audit`; deterministic router `scripts/surface_router.py`; machine-global bootstrap `scripts/bootstrap-global-harness.sh` (`~/.agents/`, plus `--with-cockpit` for bare hosts); plus opt-in features via the Copier flags below |
-| **D — Wired-but-waiting** | Slot exists; no-op until input exists | `evals/dev/` skill ablation gate (`just eval-gate`, with provenance checks), diff-aware `adlc-gate.yaml` (MCP/skill scan & Blind-Witness check), plus opt-in `evals/runtime/` `pass^k` & Promptfoo `owasp:agentic` red-team gates (`has_runtime_agent`) |
+| **C — On-demand** | Installed, never blocking | [Harness & AI-usage cockpit](docs/explanation/harness-and-cockpit.md): `codeburn`, `abtop`, `graphify`, `ctx`; 6 default lean skills `/adversarial-audit`, `/dev-coach`, `/open-code-review-delegate`, `/research`, `/state-machine-audit`, `/ub-mode`; deterministic router `scripts/surface_router.py`; machine-global bootstrap `scripts/bootstrap-global-harness.sh` (`~/.agents/`, plus `--with-cockpit` for bare hosts); plus opt-in features via the Copier flags below |
+| **D — Wired-but-waiting** | Slot exists; no-op until input exists | Diff-aware `adlc-gate.yaml` (MCP/skill scan, `ocr` preview/rules & Blind-Witness check), plus opt-in `evals/runtime/` `pass^k` & Promptfoo `owasp:agentic` red-team gates (`has_runtime_agent`) |
 
 ### Copier options & opt-in flags
 
@@ -47,21 +47,20 @@ All heavy or opinionated capabilities default to **`false`** (`default` stamps k
 |---|---|---|
 | `coverage_fail_under` | `0` | Initial `pytest-cov` floor (`0`–`100`) stamped into `pyproject.toml` and `justfile` ([ADR-005](docs/decisions/adrs/adr-005-coverage-fail-under-stamp.md)) |
 | `codeowners_handle` | `github_owner` | GitHub user or `org/team` handle (without `@`) written to `CODEOWNERS` |
-| `include_ts` | `false` | TypeScript devcontainer cache & VS Code tooling (scaffolds no TS files) |
 | `include_iac` | `false` | Deterministic OpenTofu/Terraform `just ci-infra` gates + IaC OPA/Opengrep rules |
-| `enable_docker_outside_of_docker` | `false` | Forwards host `docker.sock` inside the devcontainer |
+| `enable_docker_outside_of_docker` | `false` | Filtered read-only `docker-socket-proxy` sidecar (`POST=0`) + static Docker CLI binary |
+| `enable_agent_firewall` | `false` | Opt-in default-deny `iptables`/`ipset` egress firewall (`init-firewall.sh`, [ADR-017](docs/decisions/adrs/adr-017-secret-free-hardened-devcontainer.md)) |
 | `include_docs_drafter` | `false` | `/docs-drafter` verified-facts FAQ and customer-wiki drafting skill |
-| `include_likec4` | `false` | LikeC4 Architecture-as-Code slot (`docs/architecture/model.c4` + `just arch-validate`) |
 | `enable_release_automation` | `false` | Automated release PRs, `CHANGELOG.md`, and SemVer tags via `release-please` |
 | `has_runtime_agent` | `false` | Plane-2 runtime-agent contract (`agent_contract/` caps, circuit breakers, resumable `to_dict`/`from_dict`, CaMeL/FIDES `ifc.py` taint lattice, MCP tool pinning, OTel provenance, `evals/runtime/` `pass^k` + Promptfoo `owasp:agentic` slot) |
 | `has_cli` | `false` | Agent-friendly CLI contract (`agent_cli/`, NDJSON, schemas, `mcp`, `guard`, plugin export, `llms.txt`, hardening tests, [ADR-015](docs/decisions/adrs/adr-015-agent-cli-contract.md)) |
 | `has_adlc_dispatch` | `false` | Opt-in Ready-for-Agent issue gate + GitHub ADLC dispatch workflow |
 
-The cockpit closes the loop: session history (`ctx`), hook friction logs (`workflow_guard.py`) and skill-run logs (`log-skill-run.sh`), cost/context (`codeburn` / `abtop`), codebase graph (`graphify`), and `/dev-coach` turning recurring friction into deterministic checks first and `AGENTS.md` rules last — asked-for, never silent.
+The cockpit closes the loop: session history (`ctx`), hook friction logs (`workflow_guard.py`), cost/context (`codeburn` / `abtop`), codebase graph (`graphify`), and `/dev-coach` turning recurring friction into deterministic checks first and `AGENTS.md` rules last — asked-for, never silent.
 
 ## Working on chassis itself
 
-Chassis has a standalone devcontainer — clone this repo alone and reopen in container. `post-create.sh`, Claude Code settings/hooks, `.claude/skills`, `.agents/hooks.json`, all 5 lean skills (`adversarial-audit`, `dev-coach`, `open-code-review-delegate`, `research`, `state-machine-audit`), `CONSTITUTION.md`, `.codex`, `scripts/{workflow_guard,surface_router,check_anti_slop,check_doc_truth,check_mcp_and_skills}.py`, `scripts/{ci-remote,check-no-push-main.sh}`, `adr-000-madr-template.md`, and `harness-and-cockpit.md` are **symlinks into `template/`**, so chassis dogfoods the identical cockpit, governance, and guards it ships. Use `just preflight` (`<1s` local gate) and `just review-preview` (Alibaba OCR delegation mode); `just ci` lints chassis with the exact stamped `ruff` ruleset/format, `lychee`, `_ci-file-size`, `_ci-skills`, and `_ci-docs-arch`, `.github/workflows/adlc-gate.yaml` runs MCP/skill scans + live `ocr` preview/rules + Blind-Witness routing on PRs, and `just accept` stamps throwaway projects and runs all `tests/checks/*.sh` plus their `just ci` gates (~2 minutes ceiling — if slower, the chassis is too heavy).
+Chassis has a standalone secret-free, capability-dropped devcontainer — clone this repo alone and reopen in container. `post-create.sh`, Claude Code settings/hooks, `.claude/skills`, `.agents/hooks.json`, all 6 lean skills (`adversarial-audit`, `dev-coach`, `open-code-review-delegate`, `research`, `state-machine-audit`, `ub-mode`), `CONSTITUTION.md`, `.codex`, `scripts/{workflow_guard,workflow_guard_rules,surface_router,check_anti_slop,check_doc_truth,check_outcomes,check_chassis_parity,check_crap,check_dry,check_mcp_and_skills}.py`, `scripts/{ci-remote,check-no-push-main.sh}`, `adr-000-madr-template.md`, and `harness-and-cockpit.md` are **symlinks into `template/`**, so chassis dogfoods the identical cockpit, governance, and guards it ships. Use `just preflight` (`<1s` local gate) and `just review-preview` (Alibaba OCR delegation mode); `just ci` enforces full stamped `ruff`, `lychee`, `_ci-outcomes`, `_ci-dry`, `_ci-file-size`, `_ci-skills`, `_ci-docs-arch`, `_ci-rule-enforcers`, `_ci-gate-integrity`, and `_ci-commits`, `.github/workflows/adlc-gate.yaml` runs MCP/skill scans + live `ocr` preview/rules + Blind-Witness routing on PRs, `.github/workflows/product-gate.yaml` enforces `OUTCOMES.md` + `customers.md` on `feat:` PRs, and `just accept` stamps throwaway projects and runs all `tests/checks/*.sh` plus their `just ci` gates (~2 minutes ceiling).
 
 ## Versioning
 
@@ -71,11 +70,10 @@ SemVer tags + [`CHANGELOG.md`](CHANGELOG.md). Consumers resolve the **latest tag
 
 - [Design](docs/explanation/design.md) — principles, two-plane model, A/B/C/D buckets, thin-chassis discipline
 - [Architecture, lifecycle & proof of value](docs/explanation/architecture-and-lifecycle.md) — Mermaid diagrams, what happens when and why, verified `T1` evidence, and root self-dogfooding parity
-- [Meta-KPIs](docs/explanation/meta-kpis.md) — how chassis measures itself
+- [Outcomes](OUTCOMES.md) — chassis's own enforced North Star, KPIs, guardrails, and discovery log
 - [Customers & ICP](docs/explanation/customers.md) — personas, evidence-tagged assumptions, and evolution log
 - [Harness & cockpit](docs/explanation/harness-and-cockpit.md) — per-harness governance adapters, signal capture, and the `/dev-coach` feedback loop
-- [Skill lifecycle principles](docs/explanation/skill-lifecycle-principles.md) — skill promotion, ablation (`evals/dev/`), and pruning
-- [Devcontainer persistence](docs/explanation/devcontainer-persistence.md) — Substrate caches and rebuild behavior
+- [Devcontainer persistence](docs/explanation/devcontainer-persistence.md) — secret-free, capability-dropped devcontainers, credential forwarding, and opt-in egress firewall
 - [ADR log](docs/decisions/adrs/)
 
 ## Contributing

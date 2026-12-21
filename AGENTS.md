@@ -1,7 +1,7 @@
 ---
 kind: agent-context
 status: active
-last_reviewed: 2026-12-07
+last_reviewed: 2026-12-21
 ---
 
 # Chassis — Agent Context
@@ -10,15 +10,28 @@ last_reviewed: 2026-12-07
 
 ## What this repo ships ([docs/explanation/design.md](docs/explanation/design.md))
 
-- **Guardrails & Ratchets (Buckets A/B):** `AGENTS.md` (<=120 lines, machine-verifiable `Rule-to-enforcer map`), `CONSTITUTION.md`, `OUTCOMES.md` + `customers.md` ratchets & `feat:` PR product-gate, ruff/mypy/import-linter (4 active day-0 contracts), `scripts/check_anti_slop.py` + `scripts/check_doc_truth.py` + `scripts/mutate_diff.py` + `scripts/check_formal_models.py` + `scripts/check_mcp_and_skills.py`, vendored SHA-256-pinned opengrep taint/hygiene rules, gitleaks, `zizmor` + `osv-scanner` + `harden-runner`, conventional commits, `CODEOWNERS`, Diátaxis docs, `just ci-arch` (`grimp`-checked), `.agents/hooks.json` + `.claude/settings.json` (`workflow_guard.py` + `surface_router.py`), `runtime-image.yaml` (Trivy + SLSA provenance), and per-harness config.
-- **On-demand & Eval Slots (Buckets C/D):** Cockpit (`codeburn`, `abtop`, `graphify`, `ctx`), default lean skills (`/adversarial-audit`, `/dev-coach`, `/open-code-review-delegate`, `/research`, `/state-machine-audit`), `just ci-remote`, `evals/dev/` ablation gate, `adlc-gate.yaml`, and Copier opt-ins (`copier.yml`).
-- **Structure:** `template/` (Copier Jinja2 source), `tests/checks/` (`just accept` acceptance suite), `docs/` (Diátaxis + ADRs), `evals/` (`governance-ab/` + cockpit evals), `scripts/` (`bootstrap-global-harness.sh`), and root `.devcontainer/` + `.claude/` + `.agents/`.
+- **Guardrails & Ratchets (Buckets A/B):** `AGENTS.md` (<=120 lines, machine-verifiable `Rule-to-enforcer map`), `CONSTITUTION.md`, `OUTCOMES.md` + `customers.md` (`scripts/check_outcomes.py` & `product-gate.yaml`), ruff/mypy/import-linter (4 active day-0 contracts), `scripts/check_anti_slop.py` + `scripts/check_doc_truth.py` + `scripts/check_chassis_parity.py` + `scripts/check_crap.py` + `scripts/check_dry.py` + `scripts/mutate_diff.py` + `scripts/check_formal_models.py` + `scripts/check_mcp_and_skills.py`, vendored SHA-256-pinned opengrep rules, gitleaks, `zizmor` + `osv-scanner` + `harden-runner`, conventional commits, `CODEOWNERS`, Diátaxis docs, `just ci-arch`, `.agents/hooks.json` + `.claude/settings.json` (`workflow_guard.py` + `workflow_guard_rules.py` + `surface_router.py`), secret-free capability-dropped `.devcontainer/` + opt-in `init-firewall.sh` (`ADR-017`), and `runtime-image.yaml` (Trivy + SLSA).
+- **On-demand & Eval Slots (Buckets C/D):** Cockpit (`codeburn`, `abtop`, `graphify`, `ctx`), 6 default lean skills (`/adversarial-audit`, `/dev-coach`, `/open-code-review-delegate`, `/research`, `/state-machine-audit`, `/ub-mode`), `just ci-remote`, `adlc-gate.yaml`, and Copier opt-ins (`copier.yml`).
+- **Structure:** `template/` (Copier Jinja2 source), `tests/checks/` (`just accept` acceptance suite), `docs/` (Diátaxis + ADRs), `scripts/` (`bootstrap-global-harness.sh` + root symlinks), and root `.devcontainer/` + `.claude/` + `.agents/`.
 
 ## Template symlinks vs standalone files
 
 Zero-project-content cockpit/config files at chassis root are symlinks into `template/` so bugfixes apply simultaneously to chassis and every future stamp:
-`.devcontainer/post-create.sh`, `.claude/settings.json`, `.claude/skills`, `.claude/hooks/session-start-cockpit.sh`, `.claude/hooks/log-skill-run.sh`, `.codex`, `CONSTITUTION.md`, `.agents/hooks.json`, `.agents/skills/{adversarial-audit,open-code-review-delegate,research,state-machine-audit}`, `.agents/skills/dev-coach/{SKILL.md,scripts}`, `scripts/{workflow_guard,workflow_guard_rules,surface_router,check_anti_slop,check_doc_truth,check_mcp_and_skills}.py`, `docs/decisions/adrs/adr-000-madr-template.md`, and `docs/explanation/harness-and-cockpit.md`.
-`.devcontainer/{devcontainer.json,docker-compose.yml}` stay separate concrete instantiations (`..:/workspaces/<project>:cached`), and `.agents/memory/MEMORY.md` holds chassis's own accumulated memory.
+`.devcontainer/post-create.sh`, `.claude/settings.json`, `.claude/skills`, `.claude/hooks/session-start-cockpit.sh`, `.codex`, `CONSTITUTION.md`, `.agents/hooks.json`, `.agents/skills/{adversarial-audit,open-code-review-delegate,research,state-machine-audit,ub-mode}`, `.agents/skills/dev-coach/{SKILL.md,scripts}`, `scripts/{workflow_guard,workflow_guard_rules,surface_router,check_anti_slop,check_doc_truth,check_outcomes,check_chassis_parity,check_crap,check_dry,check_mcp_and_skills}.py`, `docs/decisions/adrs/adr-000-madr-template.md`, and `docs/explanation/harness-and-cockpit.md`.
+`.devcontainer/{Dockerfile,devcontainer.json,docker-compose.yml}` stay concrete root mirrors matching `template/.devcontainer/` (verified in CI), and `.agents/memory/MEMORY.md` holds chassis's own accumulated memory.
+
+## Rule-to-enforcer map
+
+| Rule | Enforced by |
+|---|---|
+| Generic only / zero downstream names, local paths, or session IDs | `just:ci-lint`, `script:scripts/check_doc_truth.py` |
+| Anti-slop: `<=8%` comments, rationale on suppressions, BiDi scan, `.md` hygiene | `script:scripts/check_anti_slop.py`, `opengrep:agent-no-bare-noqa`, `opengrep:agent-no-bare-type-ignore` |
+| Active `OUTCOMES.md` + `docs/explanation/customers.md` & `feat:` PR Persona/KPI gate | `just:_ci-outcomes`, `script:scripts/check_outcomes.py` |
+| Zero structural AST duplication (`DRY < 0.8`) across Python scripts | `just:_ci-dry`, `script:scripts/check_dry.py` |
+| Conventional Commits, zero `Co-authored-by`, no direct `main` push, no `--no-verify` | `just:_ci-commits`, `script:scripts/check-no-push-main.sh`, `script:scripts/workflow_guard.py`, `opengrep:agent-no-skip-verify` |
+| MCP/skill poisoning scan (`MCP03`/`MCP09`) & delegated `ocr` preview | `script:scripts/check_mcp_and_skills.py`, `just:_ci-skills` |
+| Workflow integrity & ruff ruleset parity with `template/pyproject.toml.jinja` | `just:_ci-gate-integrity`, `just:_ci-rule-enforcers` |
+| Significant architectural trade-offs recorded in `docs/decisions/adrs/` before code | `just:_ci-docs-arch` |
 
 ## Hard rules
 
@@ -27,7 +40,7 @@ Zero-project-content cockpit/config files at chassis root are symlinks into `tem
 
 ## Workflow & memory
 
-- **Thin & self-dogfooding:** Use `just preflight` (<1s local gate) and `just review-preview` (Alibaba OCR delegation mode); CI validates `just ci` (`ci-lint` + `ci-secrets`, including full stamped ruff rules/format, `lychee`, `_ci-file-size`, `_ci-skills`, `cockpit-section`, `check_doc_truth.py`, and `adlc-gate.yaml`) and `just accept` (stamps committed `HEAD` via `--vcs-ref=HEAD`; run full acceptance in CI or devcontainers).
+- **Thin & self-dogfooding:** Use `just preflight` (<1s local gate) and `just review-preview` (Alibaba OCR delegation mode); CI validates `just ci` (`ci-lint` + `ci-secrets`), `adlc-gate.yaml`, `product-gate.yaml`, `devcontainer build`, `runtime-image` Trivy smoke, and `just accept`.
 - **Agent memory & friction:** `.agents/memory/` is git-tracked and **public** (one file per insight + `MEMORY.md` index). Log recurring friction to `.agents/memory/papercuts.md` for `/dev-coach`.
 
 <!-- cockpit-section:start (kept in sync with template/AGENTS.md.jinja — see justfile ci-lint) -->
