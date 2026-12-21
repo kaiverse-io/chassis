@@ -151,8 +151,8 @@ def discover_skills(root: pathlib.Path) -> frozenset[str]:
             has_md = (entry / "SKILL.md").is_file() or (entry / "SKILL.md.jinja").is_file()
             if ("{" * 2) not in name and has_md:
                 skills.add(name)
-    pc = root / ".devcontainer/post-create.sh"
-    if pc.is_file() and "graphifyy==" in _read(pc):
+    hook = root / ".claude/hooks/session-start-cockpit.sh"
+    if hook.is_file() and "graphify" in _read(hook):
         skills.add("graphify")
     return frozenset(skills)
 

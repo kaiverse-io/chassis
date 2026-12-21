@@ -54,7 +54,12 @@ include_iac:
 
 enable_docker_outside_of_docker:
   type: bool
-  help: "Enable docker-outside-of-docker (forwards the host's docker.sock, for projects whose docker-compose.yml boots services beyond `app`)? Only works when the host itself runs Docker — leave off for a no-host-Docker remote/cloud devcontainer. Grants the container read-write access to the host's docker socket (post-create.sh chmod 666's it) — equivalent to root on the host, so this is opt-in, not a default."
+  help: "Add a filtered read-only docker-socket-proxy sidecar (POST=0, EXEC=0, BUILD=0; DOCKER_HOST=tcp://docker-proxy:2375) and docker CLI binary for inspecting host containers without exposing raw /var/run/docker.sock or host-root equivalence."
+  default: false
+
+enable_agent_firewall:
+  type: bool
+  help: "Enable opt-in default-deny egress firewall (iptables + ipset via /usr/local/bin/init-firewall.sh run at container start with minimal NET_ADMIN/NET_RAW + narrow sudoers rule). Note: incompatible with rootless Podman slirp4netns/pasta and restricted Codespaces; use host/proxy egress controls there."
   default: false
 
 include_docs_drafter:
