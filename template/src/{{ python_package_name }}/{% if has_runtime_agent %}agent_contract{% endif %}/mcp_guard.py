@@ -9,6 +9,7 @@ control-spoofing Unicode characters.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import unicodedata
 from collections.abc import Mapping, Sequence
@@ -121,7 +122,7 @@ def check_tools(tools: Sequence[Mapping[str, Any]], pins: Mapping[str, str]) -> 
                 except (TypeError, ValueError) as exc:
                     problems.append(f"invalid tool definition for {name}: {exc}")
                 else:
-                    if digest != pins[name]:
+                    if not hmac.compare_digest(digest, pins[name]):
                         problems.append(f"changed since review: {name}")
         hidden = hidden_characters("".join(_strings(tool)))
         if hidden:
