@@ -35,6 +35,22 @@ test -e "$repo_root/.claude/skills/open-code-review-delegate/SKILL.md" || {
   echo "FAIL: chassis root .claude/skills/open-code-review-delegate/SKILL.md not reachable"
   exit 1
 }
+if ! { test -L "$repo_root/CONSTITUTION.md" && test -f "$repo_root/CONSTITUTION.md"; }; then
+  echo "FAIL: chassis root CONSTITUTION.md symlink missing or broken"
+  exit 1
+fi
+if ! { test -L "$repo_root/.codex" && test -f "$repo_root/.codex/config.toml" && test -f "$repo_root/.codex/rules/default.rules"; }; then
+  echo "FAIL: chassis root .codex symlink missing or incomplete"
+  exit 1
+fi
+if ! { test -f "$repo_root/.github/workflows/adlc-gate.yaml" && grep -q 'ocr delegate preview' "$repo_root/.github/workflows/adlc-gate.yaml"; }; then
+  echo "FAIL: chassis root .github/workflows/adlc-gate.yaml missing ocr delegate preview"
+  exit 1
+fi
+(cd "$repo_root" && just _ci-skills >/dev/null && just _ci-file-size >/dev/null) || {
+  echo "FAIL: chassis root _ci-skills or _ci-file-size failed"
+  exit 1
+}
 
 python3 "$tmpdir/scripts/check_mcp_and_skills.py" "$tmpdir" >/dev/null || {
   echo "FAIL: check_mcp_and_skills.py failed on stamped repo with open-code-review-delegate"

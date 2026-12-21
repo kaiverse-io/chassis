@@ -198,6 +198,16 @@ accept:
 
 ci: ci-lint ci-secrets
 
+# Fast (<1s, 0% sustained CPU) local deterministic preflight matching stamped projects.
+preflight:
+    @python3 scripts/check_doc_truth.py
+    @python3 scripts/check_mcp_and_skills.py
+    @python3 template/scripts/check_anti_slop.py --root . AGENTS.md scripts/*.py template/scripts/*.py
+    @just _ci-file-size
+    @just _ci-agents-size
+    @just _ci-skills
+    @just _ci-commits
+
 ci-secrets:
     gitleaks detect --source . --redact --verbose
     opengrep scan --config template/.opengrep/rules/ . --error --severity ERROR
@@ -375,10 +385,88 @@ ci-lint:
     python3 scripts/check_doc_truth.py
     python3 scripts/check_mcp_and_skills.py
     python3 template/scripts/check_anti_slop.py --root . AGENTS.md scripts/*.py template/scripts/*.py
-    uvx ruff==0.11.13 check scripts/ template/scripts/
+    uvx ruff==0.17.7 check --select E,W,F,I,S,C901,UP,B,N,RUF,PGH,BLE,TID,ERA,PT,SIM,PIE,ASYNC,DTZ,TRY203,TRY400,TRY401 --ignore S101,PT011,PT018,T20,TID251 --line-length 100 template/scripts/ template/.agents/skills/dev-coach/scripts/
+    uvx ruff==0.17.7 format --line-length 100 --check template/scripts/ template/.agents/skills/dev-coach/scripts/
+    if command -v lychee >/dev/null 2>&1; then lychee --offline --include-fragments --no-progress --exclude-path .venv --exclude-path .cache --exclude-path node_modules --exclude-path graphify-out --exclude-path template --exclude-path evals --exclude-path CHANGELOG.md '**/*.md'; fi
+    if command -v ocr >/dev/null 2>&1; then ocr --version >/dev/null; fi
+    just _ci-file-size
     just _ci-agents-size
+    just _ci-skills
     just _ci-commits
     sh_files="$(find scripts \( -type f -o -type l \) \( -name '*.sh' -o -name 'ci-remote' \) -o -path 'tests/checks/adlc-dispatch-opt-in.sh' -o -path 'tests/checks/harden-runner-trivy-slsa.sh' -o -path 'tests/checks/adlc-gate-mcp-poisoning-and-promptfoo.sh' -o -path 'tests/checks/codex-config-stamped.sh' -o -path 'tests/checks/open-code-review-delegate.sh')"; if [ -n "$sh_files" ]; then printf '%s\n' "$sh_files" | xargs uvx --from shellcheck-py==0.10.0.1 shellcheck; fi
+    uvx --from shellcheck-py==0.10.0.1 shellcheck -S error tests/checks/*.sh
+
+[private]
+_ci-file-size:
+    #!/usr/bin/env python3
+    import pathlib, sys
+    errors = []
+    files = sorted([*pathlib.Path("template/scripts").glob("*.py"), *pathlib.Path("template/.agents/skills/dev-coach/scripts").glob("*.py")])
+    for p in files:
+        cap = 250 if p.name == "check_feature_map.py" else 500
+        n = len(p.read_text(encoding="utf-8").splitlines())
+        if n > cap:
+            errors.append(f"::error file={p}::{p} has {n} lines (limit {cap})")
+    if errors:
+        print("\n".join(errors), file=sys.stderr)
+        sys.exit(1)
+
+[private]
+_ci-skills:
+    #!/usr/bin/env python3
+    import os, pathlib, re, shutil, sys
+    try:
+        import yaml
+    except ImportError:
+        uv_bin = shutil.which("uv")
+        if uv_bin and os.environ.get("_CHASSIS_UV_YAML") != "1":
+            os.environ["_CHASSIS_UV_YAML"] = "1"
+            os.execv(uv_bin, [uv_bin, "run", "--no-project", "--with", "pyyaml", "python3", *sys.argv])
+        print("::error::PyYAML is required for _ci-skills", file=sys.stderr)
+        sys.exit(1)
+    max_body, max_name, max_desc, errors = 120, 64, 1024, []
+    root = pathlib.Path(".agents/skills")
+    entries = [p for p in sorted(root.iterdir()) if p.is_dir() or p.is_symlink()] if root.is_dir() else []
+    for skill in entries:
+        if not skill.exists():
+            errors.append(f"::error file={skill}::dangling symlink")
+            continue
+        f = skill / "SKILL.md"
+        if not f.is_file():
+            errors.append(f"::error file={skill}::missing SKILL.md")
+            continue
+        if (skill / "UPSTREAM.md").is_file() and not (skill / "LICENSE").is_file():
+            errors.append(f"::error file={skill}::UPSTREAM.md requires sibling LICENSE file")
+        for dirpath, _dirs, files in os.walk(skill, followlinks=True):
+            if ".mcp.json" in files:
+                errors.append(f"::error file={dirpath}/.mcp.json::skill must not carry its own .mcp.json")
+        lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+        if not lines or lines[0].strip() != "---":
+            errors.append(f"::error file={f}::missing YAML frontmatter")
+            continue
+        end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
+        if end is None:
+            errors.append(f"::error file={f}::unclosed YAML frontmatter")
+            continue
+        if len(lines) - end - 1 > max_body:
+            errors.append(f"::error file={f}::body is {len(lines) - end - 1} lines (limit {max_body})")
+        try:
+            fm = yaml.safe_load("\n".join(lines[1:end]))
+        except Exception as exc:
+            errors.append(f"::error file={f}::invalid frontmatter YAML: {exc}")
+            continue
+        if not isinstance(fm, dict):
+            errors.append(f"::error file={f}::frontmatter must parse to a YAML mapping")
+            continue
+        name, desc = fm.get("name"), fm.get("description")
+        if not isinstance(name, str) or not name.strip() or len(name) > max_name or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name):
+            errors.append(f"::error file={f}::invalid skill name {name!r}")
+        if not isinstance(desc, str) or not desc.strip() or len(desc) > max_desc:
+            errors.append(f"::error file={f}::invalid skill description")
+    if errors:
+        print("\n".join(errors), file=sys.stderr)
+        sys.exit(1)
+    print(f"{len(entries)} root skills checked.")
 
 [private]
 _ci-agents-size:

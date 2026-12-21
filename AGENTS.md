@@ -17,7 +17,7 @@ last_reviewed: 2026-12-07
 ## Template symlinks vs standalone files
 
 Zero-project-content cockpit/config files at chassis root are symlinks into `template/` so bugfixes apply simultaneously to chassis and every future stamp:
-`.devcontainer/post-create.sh`, `.claude/settings.json`, `.claude/skills`, `.claude/hooks/session-start-cockpit.sh`, `.claude/hooks/log-skill-run.sh`, `.agents/hooks.json`, `.agents/skills/{adversarial-audit,open-code-review-delegate,research,state-machine-audit}`, `.agents/skills/dev-coach/{SKILL.md,scripts}`, `scripts/{workflow_guard,surface_router,check_anti_slop,check_doc_truth,check_mcp_and_skills}.py`, `docs/decisions/adrs/adr-000-madr-template.md`, and `docs/explanation/harness-and-cockpit.md`.
+`.devcontainer/post-create.sh`, `.claude/settings.json`, `.claude/skills`, `.claude/hooks/session-start-cockpit.sh`, `.claude/hooks/log-skill-run.sh`, `.codex`, `CONSTITUTION.md`, `.agents/hooks.json`, `.agents/skills/{adversarial-audit,open-code-review-delegate,research,state-machine-audit}`, `.agents/skills/dev-coach/{SKILL.md,scripts}`, `scripts/{workflow_guard,surface_router,check_anti_slop,check_doc_truth,check_mcp_and_skills}.py`, `docs/decisions/adrs/adr-000-madr-template.md`, and `docs/explanation/harness-and-cockpit.md`.
 `.devcontainer/{devcontainer.json,docker-compose.yml}` stay separate concrete instantiations (`..:/workspaces/<project>:cached`), and `.agents/memory/MEMORY.md` holds chassis's own accumulated memory.
 
 ## Hard rules
@@ -27,7 +27,7 @@ Zero-project-content cockpit/config files at chassis root are symlinks into `tem
 
 ## Workflow & memory
 
-- **Thin & self-dogfooding:** Validate changes with `just ci` (`ci-lint` + `ci-secrets`, including synced `cockpit-section` and `check_doc_truth.py`) and `just accept` (stamps committed `HEAD` via `--vcs-ref=HEAD`; run full acceptance in CI or devcontainers).
+- **Thin & self-dogfooding:** Use `just preflight` (<1s local gate) and `just review-preview` (Alibaba OCR delegation mode); CI validates `just ci` (`ci-lint` + `ci-secrets`, including full stamped ruff rules/format, `lychee`, `_ci-file-size`, `_ci-skills`, `cockpit-section`, `check_doc_truth.py`, and `adlc-gate.yaml`) and `just accept` (stamps committed `HEAD` via `--vcs-ref=HEAD`; run full acceptance in CI or devcontainers).
 - **Agent memory & friction:** `.agents/memory/` is git-tracked and **public** (one file per insight + `MEMORY.md` index). Log recurring friction to `.agents/memory/papercuts.md` for `/dev-coach`.
 
 <!-- cockpit-section:start (kept in sync with template/AGENTS.md.jinja — see justfile ci-lint) -->
