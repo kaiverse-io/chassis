@@ -102,7 +102,8 @@ def check_tools(tools: Sequence[Mapping[str, Any]], pins: Mapping[str, str]) -> 
     problems: list[str] = []
     seen: set[str] = set()
     for idx, tool in enumerate(tools):
-        if not isinstance(tool, Mapping):
+        tool_obj: object = tool
+        if not isinstance(tool_obj, Mapping):
             problems.append(f"malformed tool at index {idx}: expected mapping")
             continue
         raw_name = tool.get("name")

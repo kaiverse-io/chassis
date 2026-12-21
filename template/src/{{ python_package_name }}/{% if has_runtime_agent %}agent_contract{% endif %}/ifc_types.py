@@ -66,9 +66,10 @@ IFCViolation = InformationFlowError
 
 def validate_egress_url(url: str, *, allowed_hosts: Sequence[str] | None = None) -> None:
     """Validate an outbound URL against SSRF, metadata, private IP, and userinfo bypasses."""
-    if not isinstance(url, str) or not url.strip():
+    url_obj: object = url
+    if not isinstance(url_obj, str) or not url_obj.strip():
         raise InformationFlowError("url", "egress URL must be a non-empty string")
-    parsed = urllib.parse.urlsplit(url.strip())
+    parsed = urllib.parse.urlsplit(url_obj.strip())
     if parsed.scheme.lower() != "https":
         raise InformationFlowError("url", f"egress URL scheme must be https, got {parsed.scheme!r}")
     if parsed.username or parsed.password:
