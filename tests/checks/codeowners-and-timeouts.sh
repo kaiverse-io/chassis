@@ -48,7 +48,7 @@ grep -qE '^\*[[:space:]]+@kaiverse-io$' "$tmpdir/CODEOWNERS" || {
   echo "FAIL: default CODEOWNERS does not fall back to @kaiverse-io"
   exit 1
 }
-for gate_script in 'scripts/check_mcp_and_skills\.py' 'scripts/check_doc_truth\.py'; do
+for gate_script in 'scripts/check_mcp_and_skills\.py' 'scripts/check_doc_truth\.py' 'scripts/check_outcomes\.py'; do
   grep -qE "^${gate_script}[[:space:]]+@kaiverse-io$" "$tmpdir/CODEOWNERS" || {
     echo "FAIL: default CODEOWNERS missing '${gate_script} @kaiverse-io'"
     exit 1
@@ -74,7 +74,7 @@ if grep -qE '[[:space:]]+@kaiverse-io$' "$override/CODEOWNERS"; then
   echo "FAIL: CODEOWNERS leaked bare org handle @kaiverse-io when codeowners_handle was overridden"
   exit 1
 fi
-for gate_script in 'scripts/check_mcp_and_skills\.py' 'scripts/check_doc_truth\.py'; do
+for gate_script in 'scripts/check_mcp_and_skills\.py' 'scripts/check_doc_truth\.py' 'scripts/check_outcomes\.py'; do
   grep -qE "^${gate_script}[[:space:]]+@kaiverse-io/founders$" "$override/CODEOWNERS" || {
     echo "FAIL: overridden CODEOWNERS missing '${gate_script} @kaiverse-io/founders'"
     exit 1
@@ -87,7 +87,7 @@ test -f "$root_co" || {
   echo "FAIL: missing root $root_co"
   exit 1
 }
-for pattern in '\*' 'copier\.yml' 'template/' '\.github/workflows/' 'docs/decisions/' 'SECURITY\.md' 'justfile' 'AGENTS\.md' 'docs/explanation/customers\.md' 'docs/explanation/meta-kpis\.md' '\.agents/skills/' '\.agents/hooks\.json' 'scripts/' 'tests/checks/'; do
+for pattern in '\*' 'copier\.yml' 'template/' '\.github/workflows/' 'docs/decisions/' 'SECURITY\.md' 'justfile' 'AGENTS\.md' 'OUTCOMES\.md' 'docs/explanation/customers\.md' '\.agents/skills/' '\.agents/hooks\.json' 'scripts/' 'tests/checks/'; do
   grep -qE "^${pattern}[[:space:]]+@kaiverse-io/founders$" "$root_co" || {
     echo "FAIL: root CODEOWNERS missing '${pattern} @kaiverse-io/founders'"
     exit 1

@@ -221,16 +221,43 @@ finally:
     srv.shutdown()
     srv.server_close()
 
-# 3. product-gate.yaml: execute embedded Python check against raw, comment-stripped blank, and filled PR templates.
-pg_match = re.search(r"python3 - <<'PY'\n(.*?)\n[ \t]*PY\b", pg_wf, re.DOTALL)
-assert pg_match is not None, "missing Python heredoc in product-gate.yaml"
-pg_lines = pg_match.group(1).splitlines()
-pg_indent = min(len(ln) - len(ln.lstrip(" ")) for ln in pg_lines if ln.strip())
-pg_code = "\n".join(ln[pg_indent:] if len(ln) >= pg_indent else ln for ln in pg_lines)
+# 3. product-gate.yaml: run scripts/check_outcomes.py --pr-gate against active fixtures.
+assert "python3 scripts/check_outcomes.py --pr-gate" in pg_wf, "product-gate missing check_outcomes.py --pr-gate"
+pg_script = tmpdir / "scripts" / "check_outcomes.py"
+assert pg_script.is_file(), "missing scripts/check_outcomes.py"
 
 pg_sandbox = work_dir / "pg_test"
-pg_sandbox.mkdir(parents=True, exist_ok=True)
-(pg_sandbox / "OUTCOMES.md").write_text("---\nstatus: active\n---\n# Outcomes\n", encoding="utf-8")
+(pg_sandbox / "docs" / "explanation").mkdir(parents=True, exist_ok=True)
+(pg_sandbox / "docs" / "explanation" / "customers.md").write_text(
+    "---\nkind: explanation\nstatus: active\nlast_reviewed: \"2026-12-21\"\n---\n"
+    "# Customers\n## Ideal Customer Profile (ICP)\n"
+    "- **Primary segment:** Platform teams\n- **Non-ICP:** Hobby sites\n"
+    "## Personas\n| Persona | Stage | Pain | Signal | Reject |\n| --- | --- | --- | --- | --- |\n"
+    "| Platform Engineer | H0 | Slow CI | Green PR | Flakes |\n"
+    "## Discovery & Assumption Log\n"
+    "| ID | Assumption | Persona | Evidence | Test | Outcome |\n| --- | --- | --- | --- | --- | --- |\n"
+    "| A1 | CI speed matters | Platform Engineer | `observed` | Logs | Confirmed |\n"
+    "## Evolution Log\n| Date | Change | Evidence |\n| --- | --- | --- |\n"
+    "| 2026-12-21 | Baseline | `observed` |\n",
+    encoding="utf-8",
+)
+(pg_sandbox / "OUTCOMES.md").write_text(
+    "---\nkind: outcomes-contract\nstatus: active\nlast_reviewed: \"2026-12-21\"\n---\n"
+    "# Outcomes\n## Working backwards\nFast, safe CI. [docs/explanation/customers.md](docs/explanation/customers.md)\n"
+    "## ICP & personas\n- **Target ICP:** Platform teams\n- **Non-ICP:** Hobby sites\n"
+    "| Persona | Job | Surface | Evidence |\n| --- | --- | --- | --- |\n"
+    "| Platform Engineer | Ship safely | CLI | `observed` |\n"
+    "## North Star\n- **North Star:** First green PR time\n"
+    "## KPIs (3–5, HEART)\n"
+    "| KPI | Persona | HEART | By | Base | Target | Date |\n| --- | --- | --- | --- | --- | --- | --- |\n"
+    "| **Lead time** | Platform Engineer | Task | CI | `unknown` | 10m | 2027-01-01 |\n"
+    "## Guardrail counter-metrics\n| Guardrail | Floor | By | Breach |\n| --- | --- | --- | --- |\n"
+    "| **Zero CVEs** | 0 | Trivy | Block |\n"
+    "## Discovery & assumption log\n| Assumption | Persona | Evidence | Signal | Status |\n| --- | --- | --- | --- | --- |\n"
+    "| CI speed | Platform Engineer | `observed` | Logs | Done |\n"
+    "## Sunset and prune triggers\n- Prune unused KPIs.\n",
+    encoding="utf-8",
+)
 
 
 def run_pg(body: str) -> subprocess.CompletedProcess[str]:
@@ -239,7 +266,7 @@ def run_pg(body: str) -> subprocess.CompletedProcess[str]:
     env["PR_BODY"] = body
     env["BASE_REF"] = "main"
     return subprocess.run(
-        [sys.executable, "-c", pg_code],
+        [sys.executable, str(pg_script), "--pr-gate"],
         cwd=pg_sandbox,
         env=env,
         capture_output=True,
@@ -248,21 +275,19 @@ def run_pg(body: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-# (a) Raw PULL_REQUEST_TEMPLATE.md -> FAIL
 res_raw = run_pg(pr_tpl)
 assert res_raw.returncode != 0, "product-gate accepted raw PULL_REQUEST_TEMPLATE.md"
-
-# (b) PULL_REQUEST_TEMPLATE.md with HTML comments stripped and blank values -> FAIL
 stripped_blank = re.sub(r"<!--.*?-->", "", pr_tpl, flags=re.DOTALL)
 res_blank = run_pg(stripped_blank)
 assert res_blank.returncode != 0, "product-gate accepted comment-stripped blank PULL_REQUEST_TEMPLATE.md"
-
-# (c) Filled template -> PASS
+na_tpl = (
+    "## Summary\n\nShip feature.\n\n## Customer & Outcome\n\n"
+    "- **Target Persona:** Platform Engineer\n- **OUTCOMES.md KPI / Guardrail:** N/A\n"
+)
+assert run_pg(na_tpl).returncode != 0, "product-gate accepted N/A on feat: PR"
 filled_tpl = (
-    "## Summary\n\nShip feature.\n\n"
-    "## Customer & Outcome\n\n"
-    "- **Target Persona:** Platform Engineer\n"
-    "- **OUTCOMES.md KPI / Guardrail:** N/A\n"
+    "## Summary\n\nShip feature.\n\n## Customer & Outcome\n\n"
+    "- **Target Persona:** Platform Engineer\n- **OUTCOMES.md KPI / Guardrail:** Lead time\n"
 )
 res_filled = run_pg(filled_tpl)
 assert res_filled.returncode == 0, f"product-gate rejected filled PR template: {res_filled.stderr}"
