@@ -123,8 +123,10 @@ def _validate_items_schema(items: Any, source: str) -> list[str]:
         errors: list[str] = []
         for idx, sub in enumerate(items):
             idx_src = f"{source}.items[{idx}]"
+            if isinstance(sub, bool):
+                continue
             if not isinstance(sub, Mapping):
-                errors.append(f"{idx_src}: item schema must be an object")
+                errors.append(f"{idx_src}: item schema must be a boolean or object")
             else:
                 errors.extend(_validate_type_field(sub.get("type"), idx_src, required=False))
                 errors.extend(_validate_subschemas(sub, idx_src))

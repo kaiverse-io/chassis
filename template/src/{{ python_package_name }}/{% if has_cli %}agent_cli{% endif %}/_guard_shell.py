@@ -196,11 +196,14 @@ def _extract_env_split_string(tokens: Sequence[str]) -> str | None:
         tok = tokens[j]
         if tok == "--":
             return None
-        if (val := _match_split_string_flag(tokens, j)) is not None:
-            return val
         if tok in ("-u", "--unset", "-C", "--chdir") and j + 1 < len(tokens):
             j += 2
             continue
+        if tok.startswith(("-u", "-C")) and len(tok) > 2:
+            j += 1
+            continue
+        if (val := _match_split_string_flag(tokens, j)) is not None:
+            return val
         if tok.startswith("-"):
             j += 1
             continue

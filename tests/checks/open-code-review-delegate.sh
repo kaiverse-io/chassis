@@ -47,6 +47,14 @@ if ! { test -f "$repo_root/.github/workflows/adlc-gate.yaml" && grep -qF '"ocr",
   echo "FAIL: chassis root .github/workflows/adlc-gate.yaml missing ocr delegate preview/rule"
   exit 1
 fi
+if ! { test -f "$repo_root/.github/workflows/ci.yml" && grep -qF '"ocr", "delegate", "preview"' "$repo_root/.github/workflows/ci.yml" && grep -qF '"ocr", "delegate", "rule"' "$repo_root/.github/workflows/ci.yml"; }; then
+  echo "FAIL: chassis root .github/workflows/ci.yml missing ocr delegate preview/rule"
+  exit 1
+fi
+if ! { test -f "$tmpdir/.github/workflows/ci.yaml" && grep -qF '"ocr", "delegate", "preview"' "$tmpdir/.github/workflows/ci.yaml" && grep -qF '"ocr", "delegate", "rule"' "$tmpdir/.github/workflows/ci.yaml"; }; then
+  echo "FAIL: stamped .github/workflows/ci.yaml missing ocr delegate preview/rule"
+  exit 1
+fi
 (cd "$repo_root" && just _ci-skills >/dev/null && just _ci-file-size >/dev/null) || {
   echo "FAIL: chassis root _ci-skills or _ci-file-size failed"
   exit 1

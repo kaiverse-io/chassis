@@ -283,3 +283,31 @@ def test_shell_escapes_backticks_resource_entries_and_schema_branches() -> None:
         )
         is None
     )
+    assert (
+        playbooks._parse_playbook(
+            '---\nname: secret\nmetadata: {"audience": "developer"}\n---\n# Body\n',
+            fallback_name="secret",
+            source="test.md",
+        )
+        is None
+    )
+    assert (
+        playbooks._parse_playbook(
+            "---\nname: secret\nmetadata: {audience: developer} # internal\n---\n# Body\n",
+            fallback_name="secret",
+            source="test.md",
+        )
+        is None
+    )
+    assert (
+        schemas.validate_schema_document(
+            {"$schema": "x", "type": "array", "prefixItems": [True, False]}
+        )
+        == []
+    )
+    assert (
+        _guard_shell._extract_env_split_string(
+            _guard_shell.tokenize_shell('env -uSAFE -S "rm CONSTITUTION.md"')
+        )
+        == "rm CONSTITUTION.md"
+    )
