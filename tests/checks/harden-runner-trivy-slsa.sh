@@ -260,9 +260,9 @@ pg_sandbox = work_dir / "pg_test"
 )
 
 
-def run_pg(body: str) -> subprocess.CompletedProcess[str]:
+def run_pg(body: str, *, title: str = "feat(api): add endpoint") -> subprocess.CompletedProcess[str]:
     env = dict(os.environ)
-    env["PR_TITLE"] = "feat(api): add endpoint"
+    env["PR_TITLE"] = title
     env["PR_BODY"] = body
     env["BASE_REF"] = "main"
     return subprocess.run(
@@ -280,14 +280,17 @@ assert res_raw.returncode != 0, "product-gate accepted raw PULL_REQUEST_TEMPLATE
 stripped_blank = re.sub(r"<!--.*?-->", "", pr_tpl, flags=re.DOTALL)
 res_blank = run_pg(stripped_blank)
 assert res_blank.returncode != 0, "product-gate accepted comment-stripped blank PULL_REQUEST_TEMPLATE.md"
+assert run_pg("## Verification & Safety\n\n- [x] ok\n", title="fix(api): typo").returncode != 0, "non-feat missing Summary passed"
 na_tpl = (
     "## Summary\n\nShip feature.\n\n## Customer & Outcome\n\n"
-    "- **Target Persona:** Platform Engineer\n- **OUTCOMES.md KPI / Guardrail:** N/A\n"
+    "- **Target Persona:** Platform Engineer\n- **OUTCOMES.md KPI / Guardrail:** N/A\n\n"
+    "## Verification & Safety\n\n- [x] just verify passed\n"
 )
 assert run_pg(na_tpl).returncode != 0, "product-gate accepted N/A on feat: PR"
 filled_tpl = (
     "## Summary\n\nShip feature.\n\n## Customer & Outcome\n\n"
-    "- **Target Persona:** Platform Engineer\n- **OUTCOMES.md KPI / Guardrail:** Lead time\n"
+    "- **Target Persona:** Platform Engineer\n- **OUTCOMES.md KPI / Guardrail:** Lead time\n\n"
+    "## Verification & Safety\n\n- [x] just verify passed\n"
 )
 res_filled = run_pg(filled_tpl)
 assert res_filled.returncode == 0, f"product-gate rejected filled PR template: {res_filled.stderr}"

@@ -103,16 +103,24 @@ if (cd "$bad_p" && python3 scripts/check_outcomes.py >/dev/null 2>&1); then
   exit 1
 fi
 
-# --pr-gate checks: draft feat fails, N/A fails, fake Persona fails, non-feat passes, valid feat passes.
-if (cd "$tmpdir" && PR_TITLE="feat(x): y" PR_BODY="## Customer & Outcome"$'\n'"- **Target Persona:** Developer"$'\n'"- **OUTCOMES.md KPI / Guardrail:** Setup time" python3 scripts/check_outcomes.py --pr-gate >/dev/null 2>&1); then
+# --pr-gate checks: draft feat fails, N/A fails, fake Persona fails, empty fix fails, bot/draft skip, filled fix & feat pass.
+if (cd "$tmpdir" && PR_TITLE="feat(x): y" PR_BODY="## Summary"$'\n'"Add x."$'\n\n'"## Customer & Outcome"$'\n'"- **Target Persona:** Developer"$'\n'"- **OUTCOMES.md KPI / Guardrail:** Setup time"$'\n\n'"## Verification & Safety"$'\n'"- [x] just verify passed" python3 scripts/check_outcomes.py --pr-gate >/dev/null 2>&1); then
   echo "FAIL: --pr-gate allowed feat: PR on draft OUTCOMES.md"
   exit 1
 fi
-(cd "$act" && PR_TITLE="fix(x): y" PR_BODY="" python3 scripts/check_outcomes.py --pr-gate >/dev/null) || { echo "FAIL: --pr-gate failed non-feat PR"; exit 1; }
+if (cd "$act" && PR_TITLE="fix(x): y" PR_BODY="" python3 scripts/check_outcomes.py --pr-gate >/dev/null 2>&1); then
+  echo "FAIL: --pr-gate allowed empty non-feat PR body"
+  exit 1
+fi
+for bot in "dependabot[bot]" "renovate[bot]" "release-please[bot]"; do
+  (cd "$act" && PR_TITLE="chore(deps): bump" PR_AUTHOR="$bot" PR_BODY="" python3 scripts/check_outcomes.py --pr-gate >/dev/null) || { echo "FAIL: --pr-gate blocked bot $bot"; exit 1; }
+done
+(cd "$act" && PR_TITLE="fix(x): y" PR_DRAFT="true" PR_BODY="" python3 scripts/check_outcomes.py --pr-gate >/dev/null) || { echo "FAIL: --pr-gate blocked draft PR"; exit 1; }
+(cd "$act" && PR_TITLE="fix(x): y" PR_BODY="## Summary"$'\n'"Fix bug."$'\n\n'"## Verification & Safety"$'\n'"- [x] just verify passed" python3 scripts/check_outcomes.py --pr-gate >/dev/null) || { echo "FAIL: --pr-gate failed filled non-feat PR"; exit 1; }
 for bad_body in \
-  "## Customer & Outcome"$'\n'"- **Target Persona:** N/A"$'\n'"- **OUTCOMES.md KPI / Guardrail:** Setup time" \
-  "## Customer & Outcome"$'\n'"- **Target Persona:** Developer"$'\n'"- **OUTCOMES.md KPI / Guardrail:** N/A" \
-  "## Customer & Outcome"$'\n'"- **Target Persona:** UnknownPersona"$'\n'"- **OUTCOMES.md KPI / Guardrail:** Setup time"; do
+  "## Summary"$'\n'"Add x."$'\n\n'"## Customer & Outcome"$'\n'"- **Target Persona:** N/A"$'\n'"- **OUTCOMES.md KPI / Guardrail:** Setup time"$'\n\n'"## Verification & Safety"$'\n'"- [x] ok" \
+  "## Summary"$'\n'"Add x."$'\n\n'"## Customer & Outcome"$'\n'"- **Target Persona:** Developer"$'\n'"- **OUTCOMES.md KPI / Guardrail:** N/A"$'\n\n'"## Verification & Safety"$'\n'"- [x] ok" \
+  "## Summary"$'\n'"Add x."$'\n\n'"## Customer & Outcome"$'\n'"- **Target Persona:** UnknownPersona"$'\n'"- **OUTCOMES.md KPI / Guardrail:** Setup time"$'\n\n'"## Verification & Safety"$'\n'"- [x] ok"; do
   if (cd "$act" && PR_TITLE="feat(x): y" PR_BODY="$bad_body" python3 scripts/check_outcomes.py --pr-gate >/dev/null 2>&1); then
     echo "FAIL: --pr-gate accepted bad feat PR body: $bad_body"
     exit 1

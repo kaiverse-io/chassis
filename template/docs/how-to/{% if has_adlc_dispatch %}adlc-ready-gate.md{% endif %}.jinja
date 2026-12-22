@@ -91,3 +91,16 @@ The workflow sends a `POST` request to `<ADLC_INGRESS_URL>/github-trigger` with:
 ```
 
 The external `adlc-ingress` receiver should re-verify `source`, `author_association`, `project_status`, `blocked_by_open`, and `open_linked_prs`, delimit untrusted issue `body` text before prompt assembly, deduplicate worker tasks by `(repo, issue_number)`, and use `project_id` / `project_item_id` for Project V2 status transitions. Human merge review ([review-agent-changes.md](review-agent-changes.md)) and [OUTCOMES.md](../../OUTCOMES.md) gates remain mandatory.
+
+## CLI Issue & PR Contract (`gh`)
+
+When creating issues or PRs from the CLI, avoid `--fill` bypassing templates:
+
+```bash
+# Issue: structured body file with Acceptance Criteria checklist (- [ ]), Issue Type, and Project V2 link
+gh issue create --title "feat(scope): summary" --type Feature --body-file issue.md
+# (Include `## Acceptance Criteria` or `### Scope & Acceptance Criteria` with at least one `- [ ] ...` item.)
+
+# PR: fill all required template sections (Summary, Customer & Outcome on feat:, Verification & Safety)
+gh pr create --title "feat(scope): summary" --body-file pr.md
+```

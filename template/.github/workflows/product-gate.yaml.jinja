@@ -2,7 +2,7 @@ name: Product & Customer Outcome Gate
 
 on:
   pull_request:
-    types: [opened, edited, synchronize, reopened]
+    types: [opened, edited, synchronize, reopened, ready_for_review]
 
 concurrency:
   group: product-gate-pr-${{ '{{' }} github.event.pull_request.number {{ '}}' }}
@@ -30,6 +30,8 @@ jobs:
         env:
           PR_TITLE: ${{ '{{' }} github.event.pull_request.title {{ '}}' }}
           PR_BODY: ${{ '{{' }} github.event.pull_request.body {{ '}}' }}
+          PR_AUTHOR: ${{ '{{' }} github.event.pull_request.user.login {{ '}}' }}
+          PR_DRAFT: ${{ '{{' }} github.event.pull_request.draft {{ '}}' }}
         run: python3 scripts/check_outcomes.py --pr-gate
       {% if include_docs_drafter %}
       - name: Remind about docs-drafter on src/ changes

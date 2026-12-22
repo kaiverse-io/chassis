@@ -14,26 +14,13 @@ _VALID_EVIDENCE = frozenset({"observed", "inferred", "hypothesis", "unknown"})
 _VALID_STATUS = frozenset({"draft", "active"})
 _PLACEHOLDERS = frozenset(
     {
-        "",
-        "tbd",
-        "todo",
-        "fixme",
-        "n/a",
-        "na",
-        "none",
-        "fill me",
-        "placeholder",
-        "filled",
-        "example",
-        "...",
-        "-",
-        "—",
-        "???",
-        "xxx",
+        "", "tbd", "todo", "fixme", "n/a", "na", "none", "fill me",
+        "placeholder", "filled", "example", "...", "-", "—", "???", "xxx",
     }
 )
 _SEP_RE = re.compile(r"^\s*\|[\s:|-]+\|\s*$")
-_FEAT_TITLE_RE = re.compile(r"^feat(?:\([^)]+\))?!?:\s*\S", re.IGNORECASE)
+_BOT_AUTHORS = frozenset({"dependabot[bot]", "renovate[bot]", "release-please[bot]"})
+_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 _NUM_PREFIX_RE = re.compile(r"^\d+\.\s*")
 _OUTCOMES_SECTIONS = (
     "Working backwards",
@@ -423,39 +410,54 @@ def _check_pr_refs(root: pathlib.Path, persona_raw: str, kpi_raw: str) -> list[s
     return errs
 
 
-def validate_pr_gate(root: pathlib.Path, title: str, body: str) -> list[str]:
-    if not _FEAT_TITLE_RE.match(title.strip()):
-        print(f"Product gate: non-feat PR ({title!r}) — clean pass.")
+_FEAT_TITLE_RE = re.compile(r"^feat(?:\([^)]+\))?!?:\s*\S", re.IGNORECASE)
+
+
+def _check_required_section(body: str, heading: str, errors: list[str]) -> None:
+    sec = _section_body(body, heading)
+    if sec is None:
+        errors.append(f"::error::PR body must include a non-empty '## {heading}' section.")
+        return
+    cleaned = _HTML_COMMENT_RE.sub("", sec)
+    lines = [re.sub(r"^[-*]\s*(?:\[[ xX]\]\s*)?", "", ln).strip() for ln in cleaned.splitlines()]
+    if not any(ln and not _is_placeholder(ln) for ln in lines):
+        errors.append(f"::error::'## {heading}' section has no real non-placeholder content.")
+
+
+def validate_pr_gate(
+    root: pathlib.Path, title: str, body: str, *, author: str = "", is_draft: bool = False
+) -> list[str]:
+    if author.strip().lower() in _BOT_AUTHORS or is_draft:
+        reason = "draft PR" if is_draft else f"bot author {author!r}"
+        print(f"Product gate: skipping {reason}.")
         return []
-    status, errors = validate_contracts(root)
+    errors: list[str] = []
+    _check_required_section(body, "Summary", errors)
+    _check_required_section(body, "Verification & Safety", errors)
+    if not _FEAT_TITLE_RE.match(title.strip()):
+        return errors
+    status, contract_errs = validate_contracts(root)
+    errors.extend(contract_errs)
     if status != "active":
         errors.append(
-            "::error::feat: PRs require both OUTCOMES.md and docs/explanation/customers.md "
-            f"to be status: active (found status={status})."
+            f"::error::feat: PRs require active OUTCOMES.md & customers.md (found status={status})."
         )
-    if errors:
+    if contract_errs or status != "active":
         return errors
-    sec = re.search(r"^## Customer & Outcome\b(.*?)(?=^## |\Z)", body, re.MULTILINE | re.DOTALL)
-    if not sec:
-        return ["::error::feat: PR body must include an explicit '## Customer & Outcome' section."]
-    region = sec.group(1)
-    if "<!--" in region or "-->" in region:
-        return ["::error::Customer & Outcome section still contains <!-- ... --> placeholders."]
-
-    persona_m = _PERSONA_PAT.search(region)
-    kpi_m = _KPI_PAT.search(region)
+    sec = _section_body(body, "Customer & Outcome")
+    if sec is None:
+        errors.append("::error::feat: PR body must include '## Customer & Outcome'.")
+        return errors
+    if "<!--" in sec or "-->" in sec:
+        errors.append("::error::Customer & Outcome section contains HTML comment placeholders.")
+        return errors
+    persona_m, kpi_m = _PERSONA_PAT.search(sec), _KPI_PAT.search(sec)
     persona_val = persona_m.group(1) if persona_m else ""
     kpi_val = kpi_m.group(1) if kpi_m else ""
     if _is_placeholder(persona_val):
-        errors.append(
-            "::error::feat: PR must specify a real Target Persona from "
-            "docs/explanation/customers.md (N/A is forbidden on feat: PRs)."
-        )
+        errors.append("::error::feat: PR requires a real Target Persona (N/A forbidden).")
     if _is_placeholder(kpi_val):
-        errors.append(
-            "::error::feat: PR must specify a real OUTCOMES.md KPI / Guardrail "
-            "(N/A is forbidden on feat: PRs)."
-        )
+        errors.append("::error::feat: PR requires a real KPI/Guardrail (N/A forbidden).")
     return errors if errors else _check_pr_refs(root, persona_val, kpi_val)
 
 
@@ -468,7 +470,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.pr_gate:
         title = os.environ.get("PR_TITLE", "")
         body = os.environ.get("PR_BODY", "")
-        errors = validate_pr_gate(root, title, body)
+        author = os.environ.get("PR_AUTHOR", "")
+        is_draft = os.environ.get("PR_DRAFT", "").strip().lower() == "true"
+        errors = validate_pr_gate(root, title, body, author=author, is_draft=is_draft)
         if errors:
             print("\n".join(errors), file=sys.stderr)
             return 1

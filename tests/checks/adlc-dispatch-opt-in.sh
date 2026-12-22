@@ -229,6 +229,9 @@ for needle in [
     "MEMBER",
     "blocked_by",
     "Acceptance Criteria",
+    "Scope & Acceptance Criteria",
+    "gh issue create",
+    "gh pr create",
 ]:
     if needle not in doc_text:
         print(f"FAIL: docs/how-to/adlc-ready-gate.md missing {needle!r}", file=sys.stderr)

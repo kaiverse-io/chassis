@@ -42,7 +42,7 @@ last_reviewed: "2026-12-07"
 ## Workflow & memory
 
 - **Inner loop**: `just test-fast <paths>` + `uv run ruff check <paths>` + `just preflight` (<1s local static gate).
-- **Pre-handoff**: `just verify` (or `just ci-remote` on cloud runners). Never claim done on red/cancelled CI; keep large scratch files out of `/tmp`.
+- **Pre-handoff**: `just verify` (or `just ci-remote` on cloud runners). Create PRs via `gh pr create --body-file` matching `.github/PULL_REQUEST_TEMPLATE.md` (`## Summary`, `## Customer & Outcome`, `## Verification & Safety`); never claim done on red/cancelled CI.
 {%- if include_docs_drafter %}
 - Run `/docs-drafter` after user-facing changes to sync FAQs/wiki with verified tests and `OUTCOMES.md`.
 {%- endif %}
