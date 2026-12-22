@@ -20,7 +20,8 @@ _HEADER_RE = re.compile(
 _SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _QUINT_INV_RE = re.compile(
-    r"^\s*(?:pure\s+)?val\s+(inv_[A-Za-z0-9_]+|AllInvariants|[A-Za-z0-9_]+Inv)\s*(?::[^=]+)?=",
+    r"^\s*(?:pure\s+)?val\s+(inv_[A-Za-z0-9_]+|AllInvariants|[A-Za-z0-9_]+Inv)\s*(?::[^=]+)?="
+    r"|^\s*invariant\s+([A-Za-z0-9_]+)\s*(?::[^=]+)?=",
     re.MULTILINE,
 )
 
@@ -189,12 +190,15 @@ def _verify_quint_model(
     if qres.returncode != 0:
         detail = (qres.stderr.strip() or qres.stdout.strip()).splitlines()[:3]
         return [f"{rel}: quint typecheck failed: {' | '.join(detail)}"]
-    raw_invs = hdrs.get("invariants", "")
-    if raw_invs.strip():
-        invariants = [i.strip() for i in raw_invs.split(",") if i.strip()]
+    if "invariants" in hdrs:
+        invariants = [i.strip() for i in hdrs["invariants"].split(",") if i.strip()]
+        if not invariants:
+            return [f"{rel}: explicit `invariants:` header is empty"]
     else:
         text = mpath.read_text(encoding="utf-8", errors="replace")
-        invariants = list(dict.fromkeys(_QUINT_INV_RE.findall(text)))
+        invariants = list(
+            dict.fromkeys(g1 or g2 for g1, g2 in _QUINT_INV_RE.findall(text) if (g1 or g2))
+        )
     main_mod = hdrs.get("main", "").strip()
     for inv in invariants:
         cmd = [
@@ -261,6 +265,28 @@ def _extract_model_covers(mpath: Path, text: str) -> list[str]:
     return [c.strip() for c in hdrs.get("covers", "").split(",") if c.strip()]
 
 
+def _validate_covers(root: Path, rel: str, covers: list[str]) -> list[str]:
+    if not covers:
+        return [f"{rel}: missing `covers:` declaration naming guarded src/ paths"]
+    code_prefixes = ("src/", "scripts/", "infra/", "tests/")
+    root_res = root.resolve()
+    errors: list[str] = []
+    resolved_rels: list[str] = []
+    for c in covers:
+        cand = (root / c).resolve()
+        if not cand.is_relative_to(root_res):
+            errors.append(f"{rel}: covered path {c!r} escapes repository root")
+        elif not cand.exists():
+            errors.append(f"{rel}: covered path {c!r} does not exist")
+        else:
+            resolved_rels.append(cand.relative_to(root_res).as_posix())
+    if errors:
+        return errors
+    if not any(r.startswith(code_prefixes) for r in resolved_rels):
+        return [f"{rel}: `covers:` must include at least one code path under {code_prefixes}"]
+    return []
+
+
 def _check_one_model(
     root: Path, mpath: Path, *, write_charts: bool, require_quint: bool
 ) -> list[str]:
@@ -284,15 +310,9 @@ def _check_one_model(
             errors.append(f"{rel}: TLA+ model requires sibling {cfg_name}")
         if mpath.suffix == ".qnt":
             errors.extend(_verify_quint_model(mpath, rel, hdrs, require_quint=require_quint))
-    if not covers:
-        errors.append(f"{rel}: missing `covers:` declaration naming guarded src/ paths")
-        return errors
-    code_prefixes = ("src/", "scripts/", "infra/", "tests/")
-    if not any(c.startswith(code_prefixes) for c in covers):
-        errors.append(f"{rel}: `covers:` must include at least one code path under {code_prefixes}")
-    missing = [c for c in covers if not (root / c).exists()]
-    if missing:
-        errors.extend(f"{rel}: covered path {c!r} does not exist" for c in missing)
+    cover_errs = _validate_covers(root, rel, covers)
+    if cover_errs:
+        errors.extend(cover_errs)
         return errors
     if covers_sha256:
         errors.extend(_check_covers_hash(root, rel, covers_sha256, covers))

@@ -112,12 +112,13 @@ def unsafe(cmd: list[str], data: bytes, url: str, archive: str, xml_str: str) ->
     xml.etree.ElementTree.fromstring(xml_str)
     with tarfile.open(archive) as tf:
         tf.extractall(".")
+        tf.extractall(".", filter="fully_trusted")
     tempfile.mktemp()
 PY
   bad_count=$(cd "$og_bad" && opengrep scan --config "$sec_rules" . --severity ERROR --json 2>/dev/null \
     | python3 -c 'import json,sys; d=json.load(sys.stdin); print(len(d.get("results", [])))' || echo 0)
-  [ "$bad_count" -ge 8 ] || {
-    echo "FAIL: python-security.yaml found $bad_count ERROR findings on 8-violation fixture (expected >= 8)"
+  [ "$bad_count" -ge 9 ] || {
+    echo "FAIL: python-security.yaml found $bad_count ERROR findings on 9-violation fixture (expected >= 9)"
     exit 1
   }
 

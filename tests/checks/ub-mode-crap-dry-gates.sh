@@ -86,10 +86,19 @@ grep -q 'run: just ci-crap' "$tmpdir/.github/workflows/ci.yaml" || {
   echo "FAIL: ci.yaml missing just ci-crap"
   exit 1
 }
-grep -q 'just ci-mutate-diff --base' "$tmpdir/.github/workflows/ci.yaml" || {
-  echo "FAIL: ci.yaml missing PR-scoped just ci-mutate-diff"
+grep -q 'mutate_diff.py --base "\$BASE_SHA"' "$tmpdir/.github/workflows/ci.yaml" || {
+  echo "FAIL: ci.yaml missing PR-scoped mutate_diff.py --base \$BASE_SHA"
   exit 1
 }
+
+# Unmeasured function must fail when --require-coverage is set even if coverage.json is non-empty.
+cat > "$work/coverage_unrelated.json" <<'JSON'
+{"files":{"src/other.py":{"executed_lines":[1],"missing_lines":[]}}}
+JSON
+if python3 "$tmpdir/scripts/check_crap.py" --root "$work" --coverage coverage_unrelated.json --require-coverage src >/dev/null 2>&1; then
+  echo "FAIL: check_crap.py --require-coverage accepted unmeasured src/risky.py function"
+  exit 1
+fi
 
 crap_git="$work/crap_git"
 mkdir -p "$crap_git/src"

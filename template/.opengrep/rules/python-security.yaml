@@ -138,10 +138,11 @@ rules:
         - "src/**"
     patterns:
       - pattern: $TAR.extractall(...)
-      - pattern-not: $TAR.extractall(..., filter=..., ...)
+      - pattern-not: $TAR.extractall(..., filter="data", ...)
+      - pattern-not: $TAR.extractall(..., filter=tarfile.data_filter, ...)
     message: >
       Security: tarfile.extractall() without filter="data" enables path traversal (Zip Slip).
-      Pass filter="data" (Python 3.12+) or validate archive member paths before extraction.
+      Pass filter="data" (Python 3.12+) or tarfile.data_filter; never use filter="fully_trusted".
     severity: ERROR
     metadata:
       category: security

@@ -6,8 +6,10 @@ import argparse
 import io
 import json
 import pathlib
+from typing import Any
 
 from {{ python_package_name }}.agent_cli import (
+    _guard_shell,
     doctor,
     guard,
     manifest,
@@ -180,3 +182,82 @@ def test_playbooks_audience_leaks_and_schemas_validation(tmp_path: pathlib.Path)
         [1, 2], {"type": "array", "prefixItems": [{"type": "integer"}], "items": False}
     )
     assert errs
+
+
+def test_shell_escapes_backticks_resource_entries_and_schema_branches() -> None:
+    assert _guard_shell.tokenize_shell("$'\\x41\\u0042\\n\\xZZ\\uZZZZ'") == ["AB\n\\xZZ\\uZZZZ"]
+    assert _guard_shell.extract_subshells(r"`echo \`hi\``") == ["echo `hi`"]
+    assert _guard_shell.extract_subshells("`unterminated") == ["unterminated"]
+
+    class _FakeRes:
+        def __init__(
+            self,
+            name: str,
+            *,
+            is_dir: bool = False,
+            data: bytes = b"",
+            children: dict[str, Any] | None = None,
+        ) -> None:
+            self.name = name
+            self._is_dir = is_dir
+            self._data = data
+            self._children = children or {}
+
+        def is_dir(self) -> bool:
+            return self._is_dir
+
+        def is_file(self) -> bool:
+            return not self._is_dir
+
+        def joinpath(self, key: str) -> Any:
+            return self._children.get(key, _FakeRes(key, is_dir=False, data=b""))
+
+        def read_bytes(self) -> bytes:
+            return self._data
+
+    skill_md = _FakeRes("SKILL.md", data=b"---\nname: s\n---\n# Body\n")
+    assert playbooks._read_resource_entry(
+        _FakeRes("s", is_dir=True, children={"SKILL.md": skill_md}),
+        package_name="p",
+        subdir="skills",
+    )
+    assert (
+        playbooks._read_resource_entry(
+            _FakeRes("empty", is_dir=True), package_name="p", subdir="skills"
+        )
+        is None
+    )
+    assert playbooks._read_resource_entry(
+        _FakeRes("doc.md", data=b"---\nname: d\n---\n# Doc\n"),
+        package_name="p",
+        subdir="playbooks",
+    )
+    assert (
+        playbooks._read_resource_entry(_FakeRes("notes.txt"), package_name="p", subdir="playbooks")
+        is None
+    )
+
+    assert schemas.validate_schema_document(
+        {
+            "$schema": "x",
+            "type": "object",
+            "properties": "bad",
+            "enum": [],
+            "additionalProperties": 5,
+        }
+    )
+    assert schemas.validate_schema_document(
+        {
+            "$schema": "x",
+            "type": "object",
+            "properties": {"a": "bad"},
+            "additionalProperties": {"type": "string"},
+        }
+    )
+    assert schemas.validate_schema_document(
+        {"$schema": "x", "type": "array", "items": [{"type": "integer"}, "bad"]}
+    )
+    assert schemas.validate_schema_document(
+        {"$schema": "x", "type": "array", "items": {"type": "string"}}
+    )
+    assert schemas.validate_schema_document({"$schema": "x", "type": "array", "items": 123})

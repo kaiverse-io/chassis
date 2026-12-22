@@ -113,6 +113,8 @@ def changed_lines_by_file(
     res = subprocess.run(  # noqa: S603 -- git resolved via shutil.which
         [
             git_exe,
+            "-c",
+            "core.quotepath=false",
             "-C",
             str(root),
             "diff",
@@ -135,7 +137,9 @@ def changed_lines_by_file(
     changed: dict[str, set[int]] = {}
     current: str | None = None
     for line in res.stdout.splitlines():
-        if line.startswith("+++ b/"):
+        if line.startswith("diff --git "):
+            current = None
+        elif line.startswith("+++ b/"):
             rel = line[6:].strip()
             current = rel if rel.endswith(".py") else None
         elif current and (m := _HUNK_RE.match(line)):
@@ -143,6 +147,8 @@ def changed_lines_by_file(
             count = int(m.group(2)) if m.group(2) is not None else 1
             if count > 0:
                 changed.setdefault(current, set()).update(range(start, start + count))
+            else:
+                changed.setdefault(current, set()).add(max(1, start))
     _add_untracked_src_lines(root, git_exe, changed, targets)
     return changed
 
@@ -332,6 +338,7 @@ def evaluate_diff(
     max_mutants: int = 30,
     min_score: float | None = None,
     timeout_s: float = 10.0,
+    baseline_timeout_s: float = 120.0,
 ) -> tuple[int, dict[str, object]]:
     threshold = _load_min_score(root) if min_score is None else min_score
     try:
@@ -352,7 +359,7 @@ def evaluate_diff(
         return 0, {"total": 0, "killed": 0, "survived": [], "score": 1.0, "threshold": threshold}
 
     py_exe = _select_python(root)
-    base_err, baseline_s = _run_baseline_pytest(root, py_exe, timeout_s=timeout_s)
+    base_err, baseline_s = _run_baseline_pytest(root, py_exe, timeout_s=baseline_timeout_s)
     if base_err:
         print(f"::error::mutate_diff cannot score mutants — {base_err}", file=sys.stderr)
         return 2, {
@@ -401,6 +408,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--max-mutants", type=int, default=30)
     ap.add_argument("--min-score", type=float, default=None)
     ap.add_argument("--timeout", type=float, default=10.0)
+    ap.add_argument("--baseline-timeout", type=float, default=120.0)
     args = ap.parse_args(argv)
 
     rc, report = evaluate_diff(
@@ -409,6 +417,7 @@ def main(argv: list[str] | None = None) -> int:
         max_mutants=args.max_mutants,
         min_score=args.min_score,
         timeout_s=args.timeout,
+        baseline_timeout_s=args.baseline_timeout,
     )
     print(
         f"Diff mutation check: killed {report['killed']}/{report['total']} "

@@ -319,6 +319,16 @@ if (cd "$bad_fsm" && python3 scripts/check_formal_models.py >/dev/null 2>&1); th
   exit 1
 fi
 
+# Disguised non-code path (scripts/../README.md) must also be rejected.
+disguised_fsm="$work/disguised_fsm"
+cp -a "$bad_fsm/." "$disguised_fsm/"
+sed 's/"README.md"/"scripts\/..\/README.md"/' "$disguised_fsm/docs/models/bad.fsm.json" > "$disguised_fsm/d.tmp"
+mv "$disguised_fsm/d.tmp" "$disguised_fsm/docs/models/bad.fsm.json"
+if (cd "$disguised_fsm" && python3 scripts/check_formal_models.py >/dev/null 2>&1); then
+  echo "FAIL: check_formal_models.py accepted disguised non-code covers path"
+  exit 1
+fi
+
 # 8. Squash-safe covers_sha256 freshness + drift + optional real quint verification.
 hash_fsm="$work/hash_fsm"
 mkdir -p "$hash_fsm/src/$pkg" "$hash_fsm/docs/models"

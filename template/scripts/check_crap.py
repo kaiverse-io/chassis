@@ -151,7 +151,15 @@ def analyze(
             metrics.append(FuncMetric(rel, node.name, node.lineno, end_ln, cc, cov, score))
             touched = _is_touched(rel, node.lineno, end_ln, changed)
             ceiling = max_crap if touched else baseline.get((rel, node.name), max_crap)
-            if score is not None and score >= ceiling:
+            if score is None:
+                if require_coverage:
+                    scope = " (touched)" if touched else ""
+                    errors.append(
+                        f"::error file={rel},line={node.lineno}::missing coverage data "
+                        f"for `{node.name}`{scope} (--require-coverage)"
+                    )
+                continue
+            if score >= ceiling:
                 cov_pct = 0.0 if cov is None else cov * 100.0
                 scope = " (touched)" if touched else ""
                 errors.append(

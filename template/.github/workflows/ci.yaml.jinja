@@ -275,13 +275,15 @@ jobs:
         run: just ci-test
 
       - name: Complexity-coverage gate (CRAP)
+        env:
+          CRAP_BASE: ${% raw %}{{ github.event.pull_request.base.sha }}{% endraw %}
         run: just ci-crap
 
       - name: Diff mutation gate
         if: github.event_name == 'pull_request'
         env:
-          BASE_REF: ${% raw %}{{ github.base_ref }}{% endraw %}
-        run: just ci-mutate-diff --base "origin/${BASE_REF}"
+          BASE_SHA: ${% raw %}{{ github.event.pull_request.base.sha }}{% endraw %}
+        run: uv run python scripts/mutate_diff.py --base "$BASE_SHA"
 
       - name: Docs
         run: just ci-docs

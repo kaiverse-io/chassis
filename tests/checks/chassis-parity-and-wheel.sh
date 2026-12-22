@@ -62,8 +62,21 @@ fi
 bad_rel="$work/bad_rel"
 cp -a "$tmpdir/." "$bad_rel/"
 sed 's/^ban-relative-imports = "parents"$/ban-relative-imports = "all"/' "$bad_rel/pyproject.toml" > "$bad_rel/p.tmp" && mv "$bad_rel/p.tmp" "$bad_rel/pyproject.toml"
+(cd "$bad_rel" && python3 scripts/check_chassis_parity.py >/dev/null) || {
+  echo "FAIL: check_chassis_parity.py rejected stronger ban-relative-imports = all"
+  exit 1
+}
+sed 's/^ban-relative-imports = "all"$/ban-relative-imports = "none"/' "$bad_rel/pyproject.toml" > "$bad_rel/p.tmp" && mv "$bad_rel/p.tmp" "$bad_rel/pyproject.toml"
 if (cd "$bad_rel" && python3 scripts/check_chassis_parity.py >/dev/null 2>&1); then
   echo "FAIL: check_chassis_parity.py allowed weakened ban-relative-imports"
+  exit 1
+fi
+
+bad_tid="$work/bad_tid"
+cp -a "$tmpdir/." "$bad_tid/"
+sed 's/^ignore = \[/ignore = ["TID251", /' "$bad_tid/pyproject.toml" > "$bad_tid/p.tmp" && mv "$bad_tid/p.tmp" "$bad_tid/pyproject.toml"
+if (cd "$bad_tid" && python3 scripts/check_chassis_parity.py >/dev/null 2>&1); then
+  echo "FAIL: check_chassis_parity.py allowed TID251 in ruff lint.ignore"
   exit 1
 fi
 
@@ -82,6 +95,18 @@ copier copy "$repo_root" "$bad_cli" --vcs-ref=HEAD --defaults --skip-tasks --qui
 sed 's/, "prompts", "src\/cli_parity\/agent_contract"//' "$bad_cli/pyproject.toml" > "$bad_cli/p.tmp" && mv "$bad_cli/p.tmp" "$bad_cli/pyproject.toml"
 if (cd "$bad_cli" && python3 scripts/check_chassis_parity.py >/dev/null 2>&1); then
   echo "FAIL: check_chassis_parity.py allowed missing prompts/agent_contract in protected_paths"
+  exit 1
+fi
+
+no_cli_tbl="$work/no_cli_tbl"
+cp -a "$bad_cli/." "$no_cli_tbl/"
+python3 - "$no_cli_tbl/pyproject.toml" <<'PY'
+import pathlib, re, sys
+p = pathlib.Path(sys.argv[1])
+p.write_text(re.sub(r"\[tool\.cli_parity\.agent_cli\].*?(?=\n\[|\Z)", "", p.read_text(), flags=re.DOTALL))
+PY
+if (cd "$no_cli_tbl" && python3 scripts/check_chassis_parity.py >/dev/null 2>&1); then
+  echo "FAIL: check_chassis_parity.py allowed deleted [tool.<pkg>.agent_cli] when has_cli=true"
   exit 1
 fi
 

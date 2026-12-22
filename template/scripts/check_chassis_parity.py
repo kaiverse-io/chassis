@@ -65,7 +65,10 @@ _REQUIRED_PROTECTED_BASE = frozenset(
 )
 _PY_VER_RE = re.compile(r"(\d+\.\d+)")
 _WAIVER_RE = re.compile(r"#\s*parity-waiver:\s*ADR-\d+", re.IGNORECASE)
-_RUNTIME_AGENT_RE = re.compile(r"^\s*has_runtime_agent:\s*true\s*$", re.MULTILINE)
+_RUNTIME_AGENT_RE = re.compile(r"^\s*has_runtime_agent:\s*(?:true|True)\s*(?:#.*)?$", re.MULTILINE)
+_HAS_CLI_RE = re.compile(r"^\s*has_cli:\s*(?:true|True)\s*(?:#.*)?$", re.MULTILINE)
+_VALID_BAN_REL_IMPORTS = frozenset({"parents", "all"})
+_TID_SUPPRESSIONS = frozenset({"TID", "TID251"})
 
 
 def _extract_toml_section(raw_text: str, header: str) -> str:
@@ -109,13 +112,22 @@ def _check_tidy_imports(ruff_cfg: dict[str, object], raw_text: str) -> list[str]
         return []
     errors: list[str] = []
     lint_cfg = ruff_cfg.get("lint", {})
-    tidy = lint_cfg.get("flake8-tidy-imports", {}) if isinstance(lint_cfg, dict) else {}
+    lint_dict = lint_cfg if isinstance(lint_cfg, dict) else {}
+    ignored_raw = lint_dict.get("ignore", [])
+    ignored = {str(item) for item in ignored_raw} if isinstance(ignored_raw, list) else set()
+    suppressed = sorted(_TID_SUPPRESSIONS & ignored)
+    if suppressed:
+        errors.append(
+            "::error file=pyproject.toml::[tool.ruff.lint] ignore disables banned-api "
+            f"enforcement ({', '.join(suppressed)}) — remove or cite '# parity-waiver: ADR-NNN'."
+        )
+    tidy = lint_dict.get("flake8-tidy-imports", {})
     if not isinstance(tidy, dict):
         tidy = {}
-    if tidy.get("ban-relative-imports") != "parents":
+    if tidy.get("ban-relative-imports") not in _VALID_BAN_REL_IMPORTS:
         errors.append(
             "::error file=pyproject.toml::[tool.ruff.lint.flake8-tidy-imports] "
-            "ban-relative-imports must be 'parents' (or cite '# parity-waiver: ADR-NNN')."
+            "ban-relative-imports must be 'parents' or 'all' (or cite '# parity-waiver: ADR-NNN')."
         )
     banned = tidy.get("banned-api", {})
     present = set(banned.keys()) if isinstance(banned, dict) else set()
@@ -136,19 +148,27 @@ def _check_agent_cli(root: pathlib.Path, data: dict[str, object], raw_text: str)
     )
     if not pkg:
         return []
+    answers = root / ".copier-answers.yml"
+    answers_text = (
+        answers.read_text(encoding="utf-8", errors="replace") if answers.is_file() else ""
+    )
+    has_cli = bool(answers_text and _HAS_CLI_RE.search(answers_text))
+    has_runtime = bool(answers_text and _RUNTIME_AGENT_RE.search(answers_text))
     tool = data.get("tool", {})
     pkg_cfg = tool.get(pkg, {}) if isinstance(tool, dict) else {}
     cli_cfg = pkg_cfg.get("agent_cli") if isinstance(pkg_cfg, dict) else None
     if not isinstance(cli_cfg, dict):
+        if has_cli:
+            return [
+                f"::error file=pyproject.toml::missing [tool.{pkg}.agent_cli] table "
+                "(required when has_cli=true)."
+            ]
         return []
     section = _extract_toml_section(raw_text, f"tool.{pkg}.agent_cli")
     if _WAIVER_RE.search(section):
         return []
     required = set(_REQUIRED_PROTECTED_BASE)
-    answers = root / ".copier-answers.yml"
-    if answers.is_file() and _RUNTIME_AGENT_RE.search(
-        answers.read_text(encoding="utf-8", errors="replace")
-    ):
+    if has_runtime:
         required.update({"prompts", f"src/{pkg}/agent_contract"})
     raw_paths = cli_cfg.get("protected_paths", [])
     present = {str(item) for item in raw_paths} if isinstance(raw_paths, list) else set()
