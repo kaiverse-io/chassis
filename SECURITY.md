@@ -32,9 +32,12 @@ lets an agent do*:
 - **Agent guardrails, hooks, and runtime contracts** — `permissions.allow`/`deny`,
   `scripts/workflow_guard.py` (git/hook bypass & host credential-store blocks across Antigravity
   and Claude Code), `scripts/check_mcp_and_skills.py` (MCP03/MCP09 tool-poisoning scan), the
-  settings-isolation mount ([ADR-003](docs/decisions/adrs/adr-003-settings-json-isolation.md)),
+  secret-free capability-dropped devcontainer ([ADR-017](docs/decisions/adrs/adr-017-secret-free-hardened-devcontainer.md),
+  superseding [ADR-003](docs/decisions/adrs/adr-003-settings-json-isolation.md)) and
+  [host credential broker guide](docs/how-to/host-credential-broker.md),
   and opt-in `agent_contract/` (`ifc.py` CaMeL taint lattice, `mcp_guard.py`, `sandbox.py`,
-  `definition.py`, `policy.py`) / `agent_cli/guard.py`. A bypass or container-to-host escape is in
+  `definition.py`, `policy.py`, `telemetry.py` W3C `traceparent` validation, and `OWASP ASI01`–`ASI10`
+  `owasp_provider.py`) / `agent_cli/guard.py`. A bypass or container-to-host escape is in
   scope.
 - **The read-path rule** ([ADR-004](docs/decisions/adrs/adr-004-no-silent-rewriters.md)) — a
   cockpit tool that silently transforms what the agent perceives is treated as a defect, not a

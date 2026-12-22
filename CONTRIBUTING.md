@@ -39,12 +39,13 @@ Conventional commits are enforced (`feat:`, `fix:`, `docs:`, `chore:`, `refactor
 - **Chassis's own meta** (this file, `README.md`, `AGENTS.md`, `CHANGELOG.md`, `justfile`,
   `docs/`) lives at the repo root, kept out of stamped projects by `copier.yml`'s
   `_subdirectory: template` (see [ADR-001](docs/decisions/adrs/adr-001-copier-subdirectory.md)).
-- Some root files (`.devcontainer/post-create.sh`, `.claude/settings.json`, `.claude/hooks/*`,
-  `.agents/hooks.json`, `scripts/{workflow_guard,surface_router,check_anti_slop,check_doc_truth}.py`,
-  the `dev-coach` skill, `docs/decisions/adrs/adr-000-madr-template.md`, and
-  `docs/explanation/harness-and-cockpit.md`) are **symlinks** into `template/` so chassis dogfoods
-  the exact file it ships — edit the target in `template/`, and both chassis and every future
-  stamped project get the fix.
+- Some root files (`.devcontainer/post-create.sh`, `.claude/settings.json`, `.claude/skills`,
+  `.claude/hooks/*`, `.codex`, `CONSTITUTION.md`, `.agents/hooks.json`, all 6 lean skills in
+  `.agents/skills/`, `scripts/{workflow_guard,workflow_guard_rules,surface_router,check_anti_slop,check_doc_truth,check_outcomes,check_chassis_parity,check_crap,check_dry,ablate_skills,check_mcp_and_skills}.py`,
+  `scripts/{ci-remote,check-no-push-main.sh}`, `docs/decisions/adrs/adr-000-madr-template.md`,
+  `docs/how-to/host-credential-broker.md`, and `docs/explanation/harness-and-cockpit.md`) are
+  **symlinks** into `template/` so chassis dogfoods the exact file it ships — edit the target in
+  `template/`, and both chassis and every future stamped project get the fix.
 
 ## Working locally
 
@@ -98,8 +99,8 @@ an update process just becomes silent staleness, so [Renovate](https://github.co
   ([OpenSSF Scorecard](https://scorecard.dev/)'s Pinned-Dependencies convention); Renovate keeps
   the SHA current via `pinDigests`.
 - **Shell-variable pins** (`UV_VERSION`, `JUST_VERSION`, `PRE_COMMIT_VERSION`, `GITLEAKS_VERSION`,
-  `OPENGREP_VERSION`, `LYCHEE_VERSION`, `CLAUDE_CODE_VERSION`, `CODEBURN_VERSION`, `ABTOP_VERSION`,
-  `GRAPHIFY_VERSION`, `CTX_VERSION`) are matched by a custom regex manager in `renovate.json`, keyed
+  `OPENGREP_VERSION`, `LYCHEE_VERSION`, `OCR_VERSION`, `CLAUDE_CODE_VERSION`, `CODEBURN_VERSION`,
+  `ABTOP_VERSION`, `GRAPHIFY_VERSION`, `CTX_VERSION`) are matched by a custom regex manager in `renovate.json`, keyed
   off the `# renovate: datasource=... depName=...` comment directly above each assignment — add
   that same comment above any new pinned variable whose checksum is verified against an upstream
   release `SHA256SUMS` / `.sha256` asset so Renovate bumps validate cleanly in CI.

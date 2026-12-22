@@ -2,7 +2,7 @@
 kind: explanation
 status: active
 owner: maintainer
-last_reviewed: 2026-12-07
+last_reviewed: 2026-12-22
 ---
 
 # Chassis customers, ICP, and discovery log
@@ -46,3 +46,4 @@ Every claim about customer behavior carries an explicit evidence tag (`observed`
 | 2026-12-02 | Initial `customers.md` baseline: formalized the 3 H0 personas + H1 external adopter, added evidence-tagged assumption log, and mapped [OUTCOMES.md](../../OUTCOMES.md) per persona. | Multi-repo maintenance friction, headless worker emergence, and Day-0 product framing alongside `OUTCOMES.md`. |
 | 2026-12-04 | Added **Persona 5: Tool-Driving Agent** (`H0 / H1`) and assumption `A7` (`inferred`) for CLI-driving agents alongside opt-in `has_cli`. | Recurring failure modes when agents drive product CLIs without structured manifests, exit codes `0..4`, schemas, or fail-closed `guard` hooks. |
 | 2026-12-07 | Added Antigravity (`.agents/hooks.json` + `workflow_guard.py`) to Persona 2 / `A1`, retired zero-lift prose skills in favor of deterministic anti-slop/taint/IFC/supply-chain gates (`v0.26`–`v0.27`), and completed downstream rollout of `A5` and `A7`. | Controlled ablation runs showing 2.88x token overhead with 0.0 lift on bloated prose skills versus deterministic AST, SAST taint, IFC, and supply-chain checks. |
+| 2026-12-22 | Shipped `v0.29.0` consolidating hardening, full root self-dogfooding parity, `ADR-017` secret-free devcontainers, `ub-mode` CRAP/DRY/mutation gates, `ADR-018` OTel GenAI `v0.1.0` telemetry, executable `OWASP ASI01`–`ASI10` probes, fail-closed `pass^k`, `ablate_skills.py`, and non-`feat:` PR hygiene (`#104`–`#109`). | `observed` — CI runs green across all 5 workflows, `0` fixable Trivy CVEs, and `0.796s` 25k-LOC `check_dry.py` benchmark. |
