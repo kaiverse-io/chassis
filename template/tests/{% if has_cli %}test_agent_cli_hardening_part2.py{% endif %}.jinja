@@ -195,7 +195,7 @@ def test_shell_escapes_backticks_resource_entries_and_schema_branches() -> None:
             name: str,
             *,
             is_dir: bool = False,
-            data: bytes = b"",
+            data: bytes | None = b"",
             children: dict[str, Any] | None = None,
         ) -> None:
             self.name = name
@@ -207,12 +207,13 @@ def test_shell_escapes_backticks_resource_entries_and_schema_branches() -> None:
             return self._is_dir
 
         def is_file(self) -> bool:
-            return not self._is_dir
+            return not self._is_dir and self._data is not None
 
         def joinpath(self, key: str) -> Any:
-            return self._children.get(key, _FakeRes(key, is_dir=False, data=b""))
+            return self._children.get(key, _FakeRes(key, is_dir=False, data=None))
 
         def read_bytes(self) -> bytes:
+            assert self._data is not None
             return self._data
 
     skill_md = _FakeRes("SKILL.md", data=b"---\nname: s\n---\n# Body\n")
@@ -257,7 +258,10 @@ def test_shell_escapes_backticks_resource_entries_and_schema_branches() -> None:
     assert schemas.validate_schema_document(
         {"$schema": "x", "type": "array", "items": [{"type": "integer"}, "bad"]}
     )
-    assert schemas.validate_schema_document(
-        {"$schema": "x", "type": "array", "items": {"type": "string"}}
+    assert (
+        schemas.validate_schema_document(
+            {"$schema": "x", "type": "array", "items": {"type": "string"}}
+        )
+        == []
     )
     assert schemas.validate_schema_document({"$schema": "x", "type": "array", "items": 123})
