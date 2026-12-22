@@ -77,4 +77,87 @@ if python3 "$tmpdir/scripts/check_dry.py" --root "$work/dry_bad" --threshold 0.8
   exit 1
 fi
 
+# 3. CI wiring & diff-scoped CRAP (--base ignores baseline on touched functions)
+grep -qE '^ci:.*ci-crap' "$tmpdir/justfile" || {
+  echo "FAIL: justfile ci: recipe missing ci-crap"
+  exit 1
+}
+grep -q 'run: just ci-crap' "$tmpdir/.github/workflows/ci.yaml" || {
+  echo "FAIL: ci.yaml missing just ci-crap"
+  exit 1
+}
+grep -q 'just ci-mutate-diff --base' "$tmpdir/.github/workflows/ci.yaml" || {
+  echo "FAIL: ci.yaml missing PR-scoped just ci-mutate-diff"
+  exit 1
+}
+
+crap_git="$work/crap_git"
+mkdir -p "$crap_git/src"
+cat > "$crap_git/src/mod.py" <<'PY'
+def legacy_ok(a, b, c, d, e, f, g, h, i):
+    if a and b:
+        return 1
+    if c:
+        return 2
+    if d:
+        return 3
+    if e:
+        return 4
+    if f:
+        return 5
+    if g:
+        return 6
+    if h:
+        return 7
+    if i:
+        return 8
+    def nested(x, y, z):
+        if x:
+            if y:
+                if z:
+                    return 1
+        return 0
+    return nested(a, b, c)
+PY
+printf 'src/mod.py\tlegacy_ok\t100.0\n' > "$crap_git/.crap-baseline.txt"
+cat > "$crap_git/coverage.json" <<'JSON'
+{"files":{"src/mod.py":{"executed_lines":[],"missing_lines":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24]}}}
+JSON
+(cd "$crap_git" && git init -q && git config user.email t@e.c && git config user.name T && git add -A && git commit -q -m init)
+python3 "$tmpdir/scripts/check_crap.py" --root "$crap_git" --coverage coverage.json --base HEAD src >/dev/null || {
+  echo "FAIL: check_crap.py rejected untouched baseline-exempt function"
+  exit 1
+}
+printf '\n# touched\n' >> "$crap_git/src/mod.py"
+cat > "$crap_git/src/mod.py" <<'PY'
+def legacy_ok(a, b, c, d, e, f, g, h, i):
+    if a and b:
+        return 11
+    if c:
+        return 2
+    if d:
+        return 3
+    if e:
+        return 4
+    if f:
+        return 5
+    if g:
+        return 6
+    if h:
+        return 7
+    if i:
+        return 8
+    def nested(x, y, z):
+        if x:
+            if y:
+                if z:
+                    return 1
+        return 0
+    return nested(a, b, c)
+PY
+if python3 "$tmpdir/scripts/check_crap.py" --root "$crap_git" --coverage coverage.json --base HEAD src >/dev/null 2>&1; then
+  echo "FAIL: check_crap.py --base allowed touched function to hide behind .crap-baseline.txt"
+  exit 1
+fi
+
 echo "ok: ub-mode skill and stdlib CRAP/DRY negative exploit tests verified"

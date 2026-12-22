@@ -75,9 +75,21 @@ def _load_min_score(root: Path) -> float:
     return float(cfg.get("min_diff_mutation_score", 0.75))
 
 
-def _add_untracked_src_lines(root: Path, git_exe: str, changed: dict[str, set[int]]) -> None:
+def _add_untracked_src_lines(
+    root: Path, git_exe: str, changed: dict[str, set[int]], targets: tuple[str, ...] = ("src",)
+) -> None:
     untracked = subprocess.run(  # noqa: S603 -- git resolved via shutil.which
-        [git_exe, "-C", str(root), "ls-files", "--others", "--exclude-standard", "-z", "--", "src"],
+        [
+            git_exe,
+            "-C",
+            str(root),
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+            "-z",
+            "--",
+            *targets,
+        ],
         capture_output=True,
         check=False,
     )
@@ -94,7 +106,9 @@ def _add_untracked_src_lines(root: Path, git_exe: str, changed: dict[str, set[in
                 changed.setdefault(rel, set()).update(range(1, nlines + 1))
 
 
-def changed_lines_by_file(root: Path, base_ref: str) -> dict[str, set[int]]:
+def changed_lines_by_file(
+    root: Path, base_ref: str, *, targets: tuple[str, ...] = ("src",)
+) -> dict[str, set[int]]:
     git_exe = _resolve_bin("git")
     res = subprocess.run(  # noqa: S603 -- git resolved via shutil.which
         [
@@ -109,7 +123,7 @@ def changed_lines_by_file(root: Path, base_ref: str) -> dict[str, set[int]]:
             "--dst-prefix=b/",
             base_ref,
             "--",
-            "src",
+            *targets,
         ],
         capture_output=True,
         text=True,
@@ -117,7 +131,7 @@ def changed_lines_by_file(root: Path, base_ref: str) -> dict[str, set[int]]:
     )
     if res.returncode != 0:
         detail = res.stderr.strip() or f"git diff exit code {res.returncode}"
-        raise RuntimeError(f"failed to diff src/ against {base_ref!r}: {detail}")
+        raise RuntimeError(f"failed to diff {targets} against {base_ref!r}: {detail}")
     changed: dict[str, set[int]] = {}
     current: str | None = None
     for line in res.stdout.splitlines():
@@ -129,7 +143,7 @@ def changed_lines_by_file(root: Path, base_ref: str) -> dict[str, set[int]]:
             count = int(m.group(2)) if m.group(2) is not None else 1
             if count > 0:
                 changed.setdefault(current, set()).update(range(start, start + count))
-    _add_untracked_src_lines(root, git_exe, changed)
+    _add_untracked_src_lines(root, git_exe, changed, targets)
     return changed
 
 

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Verify formal/stateful model sync_commit freshness and compiled Mermaid statecharts."""
+"""Verify formal model freshness (covers_sha256 / sync_commit), Quint invariants, and charts."""
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import shutil
@@ -14,9 +15,14 @@ from pathlib import Path
 MODEL_DIRS = ("specs", "docs/models")
 MODEL_SUFFIXES = (".qnt", ".tla", ".lean", ".fsm.json")
 _HEADER_RE = re.compile(
-    r"^\s*(?:#|//|\\\*|--|\(\*+|\*)\s*(covers|sync_commit|chart_file)\s*:\s*(.+?)\s*(?:\*\))?\s*$"
+    r"^\s*(?:#|//|\\\*|--|\(\*+|\*)\s*(covers|sync_commit|covers_sha256|invariants|main|chart_file)\s*:\s*(.+?)\s*(?:\*\))?\s*$"
 )
 _SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_QUINT_INV_RE = re.compile(
+    r"^\s*(?:pure\s+)?val\s+(inv_[A-Za-z0-9_]+|AllInvariants|[A-Za-z0-9_]+Inv)\s*(?::[^=]+)?=",
+    re.MULTILINE,
+)
 
 
 def _parse_headers(text: str) -> dict[str, str]:
@@ -113,23 +119,126 @@ def _check_git_sync(root: Path, model_rel: str, sync_commit: str, covers: list[s
     return []
 
 
+def _collect_covered_files(root: Path, covers: list[str]) -> list[tuple[str, Path]]:
+    root_res = root.resolve()
+    files: dict[str, Path] = {}
+    for entry in sorted(set(covers)):
+        cand = (root / entry).resolve()
+        if not cand.is_relative_to(root_res):
+            raise ValueError(f"covered path {entry!r} escapes repository root")
+        if cand.is_file():
+            files[cand.relative_to(root_res).as_posix()] = cand
+        elif cand.is_dir():
+            for child in sorted(cand.rglob("*")):
+                if not child.is_file():
+                    continue
+                if "__pycache__" in child.parts or child.suffix == ".pyc":
+                    continue
+                child_res = child.resolve()
+                if not child_res.is_relative_to(root_res):
+                    raise ValueError(f"covered child {child} escapes repository root")
+                files[child_res.relative_to(root_res).as_posix()] = child_res
+    return sorted(files.items())
+
+
+def compute_covers_sha256(root: Path, covers: list[str]) -> str:
+    """Compute a squash-safe SHA-256 over sorted covered files (path + length + bytes)."""
+    hasher = hashlib.sha256()
+    for rel_posix, fpath in _collect_covered_files(root, covers):
+        raw = fpath.read_bytes()
+        hasher.update(f"{rel_posix}\0{len(raw)}\0".encode())
+        hasher.update(raw)
+        hasher.update(b"\n")
+    return hasher.hexdigest()
+
+
+def _check_covers_hash(root: Path, model_rel: str, expected: str, covers: list[str]) -> list[str]:
+    if not _SHA256_RE.match(expected):
+        return [
+            f"{model_rel}: invalid covers_sha256 {expected!r} (expected 64 lowercase hex chars)"
+        ]
+    try:
+        actual = compute_covers_sha256(root, covers)
+    except ValueError as exc:
+        return [f"{model_rel}: {exc}"]
+    if actual != expected:
+        return [
+            f"{model_rel}: covered files changed (expected covers_sha256 {expected[:12]}..., "
+            f"actual {actual[:12]}...) — re-verify model and update covers_sha256 via "
+            "`python3 scripts/check_formal_models.py --print-hashes`"
+        ]
+    return []
+
+
+def _verify_quint_model(
+    mpath: Path, rel: str, hdrs: dict[str, str], *, require_quint: bool
+) -> list[str]:
+    quint_exe = shutil.which("quint")
+    if not quint_exe:
+        if require_quint:
+            return [f"{rel}: quint executable not found on PATH (--require-quint)"]
+        return []
+    errors: list[str] = []
+    qres = subprocess.run(  # noqa: S603 -- quint resolved via shutil.which
+        [quint_exe, "typecheck", str(mpath)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    if qres.returncode != 0:
+        detail = (qres.stderr.strip() or qres.stdout.strip()).splitlines()[:3]
+        return [f"{rel}: quint typecheck failed: {' | '.join(detail)}"]
+    raw_invs = hdrs.get("invariants", "")
+    if raw_invs.strip():
+        invariants = [i.strip() for i in raw_invs.split(",") if i.strip()]
+    else:
+        text = mpath.read_text(encoding="utf-8", errors="replace")
+        invariants = list(dict.fromkeys(_QUINT_INV_RE.findall(text)))
+    main_mod = hdrs.get("main", "").strip()
+    for inv in invariants:
+        cmd = [
+            quint_exe,
+            "run",
+            "--max-samples=200",
+            "--max-steps=20",
+            f"--invariant={inv}",
+        ]
+        if main_mod:
+            cmd.append(f"--main={main_mod}")
+        cmd.append(str(mpath))
+        rres = subprocess.run(  # noqa: S603 -- quint resolved via shutil.which
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        if rres.returncode != 0:
+            lines = (rres.stderr.strip() or rres.stdout.strip()).splitlines()
+            tail = " | ".join(lines[:4]) if lines else f"exit code {rres.returncode}"
+            errors.append(f"{rel}: quint invariant `{inv}` failed: {tail}")
+    return errors
+
+
 def _parse_fsm_json(
     root: Path, rel: str, text: str, *, write_charts: bool
-) -> tuple[list[str], str, list[str]]:
+) -> tuple[list[str], str, str, list[str]]:
     try:
         data = json.loads(text)
     except ValueError as exc:
-        return [], "", [f"{rel}: invalid JSON FSM spec: {exc}"]
+        return [], "", "", [f"{rel}: invalid JSON FSM spec: {exc}"]
     if not isinstance(data, dict):
-        return [], "", [f"{rel}: FSM spec must be a JSON object"]
+        return [], "", "", [f"{rel}: FSM spec must be a JSON object"]
     raw_covers = data.get("covers")
     covers = [str(c) for c in raw_covers] if isinstance(raw_covers, list) else []
     sync_commit = str(data.get("sync_commit") or "").strip()
+    covers_sha256 = str(data.get("covers_sha256") or "").strip()
     chart_rel = str(data.get("chart_file") or f"{rel[:-9]}.mmd").strip()
     rendered = compile_fsm_mermaid(data)
     chart_path = (root / chart_rel).resolve()
     if not chart_path.is_relative_to(root.resolve()):
-        return [], "", [f"{rel}: chart_file {chart_rel!r} escapes repository root"]
+        return [], "", "", [f"{rel}: chart_file {chart_rel!r} escapes repository root"]
     errs: list[str] = []
     if write_charts:
         chart_path.parent.mkdir(parents=True, exist_ok=True)
@@ -139,64 +248,97 @@ def _parse_fsm_json(
             f"{rel}: compiled statechart {chart_rel} is missing or out of date — "
             "run `python3 scripts/check_formal_models.py --write-charts` (never hand-draw)"
         )
-    return covers, sync_commit, errs
+    return covers, sync_commit, covers_sha256, errs
 
 
-def _check_one_model(root: Path, mpath: Path, *, write_charts: bool) -> list[str]:
+def _extract_model_covers(mpath: Path, text: str) -> list[str]:
+    if mpath.name.endswith(".fsm.json"):
+        data = json.loads(text)
+        raw_covers = data.get("covers") if isinstance(data, dict) else []
+        return [str(c) for c in raw_covers] if isinstance(raw_covers, list) else []
+    hdrs = _parse_headers(text)
+    return [c.strip() for c in hdrs.get("covers", "").split(",") if c.strip()]
+
+
+def _check_one_model(
+    root: Path, mpath: Path, *, write_charts: bool, require_quint: bool
+) -> list[str]:
     rel = mpath.relative_to(root).as_posix()
     text = mpath.read_text(encoding="utf-8", errors="replace")
     errors: list[str] = []
     if mpath.name.endswith(".fsm.json"):
-        covers, sync_commit, errs = _parse_fsm_json(root, rel, text, write_charts=write_charts)
-        if errs and not covers and not sync_commit:
+        covers, sync_commit, covers_sha256, errs = _parse_fsm_json(
+            root, rel, text, write_charts=write_charts
+        )
+        if errs and not covers and not sync_commit and not covers_sha256:
             return errs
         errors.extend(errs)
     else:
         hdrs = _parse_headers(text)
         covers = [c.strip() for c in hdrs.get("covers", "").split(",") if c.strip()]
         sync_commit = hdrs.get("sync_commit", "")
+        covers_sha256 = hdrs.get("covers_sha256", "")
         if mpath.suffix == ".tla" and not mpath.with_suffix(".cfg").is_file():
             cfg_name = mpath.with_suffix(".cfg").name
             errors.append(f"{rel}: TLA+ model requires sibling {cfg_name}")
-        if mpath.suffix == ".qnt" and (quint_exe := shutil.which("quint")):
-            qres = subprocess.run(  # noqa: S603 -- quint resolved via shutil.which
-                [quint_exe, "typecheck", str(mpath)],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            if qres.returncode != 0:
-                detail = (qres.stderr.strip() or qres.stdout.strip()).splitlines()[:3]
-                errors.append(f"{rel}: quint typecheck failed: {' | '.join(detail)}")
+        if mpath.suffix == ".qnt":
+            errors.extend(_verify_quint_model(mpath, rel, hdrs, require_quint=require_quint))
     if not covers:
         errors.append(f"{rel}: missing `covers:` declaration naming guarded src/ paths")
         return errors
     code_prefixes = ("src/", "scripts/", "infra/", "tests/")
     if not any(c.startswith(code_prefixes) for c in covers):
         errors.append(f"{rel}: `covers:` must include at least one code path under {code_prefixes}")
-    errors.extend(
-        f"{rel}: covered path {c!r} does not exist" for c in covers if not (root / c).exists()
-    )
-    if not sync_commit:
-        errors.append(f"{rel}: missing `sync_commit:` SHA declaration")
-    else:
+    missing = [c for c in covers if not (root / c).exists()]
+    if missing:
+        errors.extend(f"{rel}: covered path {c!r} does not exist" for c in missing)
+        return errors
+    if covers_sha256:
+        errors.extend(_check_covers_hash(root, rel, covers_sha256, covers))
+    elif sync_commit:
         errors.extend(_check_git_sync(root, rel, sync_commit, covers))
+    else:
+        errors.append(
+            f"{rel}: missing `covers_sha256:` (preferred, squash-safe) "
+            "or `sync_commit:` declaration"
+        )
     return errors
 
 
-def check_models(root: Path, *, write_charts: bool = False) -> list[str]:
-    model_files = [
+def _discover_models(root: Path) -> list[Path]:
+    return [
         p
         for dname in MODEL_DIRS
         if (mdir := root / dname).is_dir()
         for p in sorted(mdir.rglob("*"))
         if p.is_file() and any(p.name.endswith(sfx) for sfx in MODEL_SUFFIXES)
     ]
+
+
+def check_models(
+    root: Path, *, write_charts: bool = False, require_quint: bool = False
+) -> list[str]:
     return [
         err
-        for mpath in model_files
-        for err in _check_one_model(root, mpath, write_charts=write_charts)
+        for mpath in _discover_models(root)
+        for err in _check_one_model(
+            root, mpath, write_charts=write_charts, require_quint=require_quint
+        )
     ]
+
+
+def _print_hashes(root: Path) -> int:
+    for mpath in _discover_models(root):
+        rel = mpath.relative_to(root).as_posix()
+        text = mpath.read_text(encoding="utf-8", errors="replace")
+        try:
+            covers = _extract_model_covers(mpath, text)
+        except ValueError as exc:
+            print(f"::error::{rel}: {exc}", file=sys.stderr)
+            return 1
+        if covers and all((root / c).exists() for c in covers):
+            print(f"{rel}\t{compute_covers_sha256(root, covers)}")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -209,8 +351,21 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Compile .fsm.json -> .mmd charts",
     )
+    ap.add_argument(
+        "--print-hashes",
+        action="store_true",
+        help="Print squash-safe covers_sha256 hashes for discovered models",
+    )
+    ap.add_argument(
+        "--require-quint",
+        action="store_true",
+        help="Fail closed if .qnt models exist and quint is not on PATH",
+    )
     args = ap.parse_args(argv)
-    errors = check_models(args.root.resolve(), write_charts=args.write_charts)
+    root = args.root.resolve()
+    if args.print_hashes:
+        return _print_hashes(root)
+    errors = check_models(root, write_charts=args.write_charts, require_quint=args.require_quint)
     if errors:
         for err in errors:
             print(f"::error::{err}", file=sys.stderr)

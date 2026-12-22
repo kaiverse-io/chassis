@@ -128,9 +128,9 @@ flowchart BT
         direction BT
         Substrate["<b>Substrate</b><br/>devcontainer: image → tools → cache volumes → capability drop"]
         Governance["<b>Governance</b> — bucket A (blocking)<br/>per-harness config (Antigravity/Claude/Codex/goose) · workflow_guard · Hard Rules"]
-        Guardrails["<b>Guardrails</b> — bucket A (blocking)<br/>ruff · mypy · import-linter · anti-slop · opengrep · gitleaks · zizmor · osv-scanner · ci-arch"]
+        Guardrails["<b>Guardrails</b> — bucket A (blocking)<br/>ruff · mypy · import-linter · anti-slop · opengrep · hadolint · gitleaks · zizmor · osv-scanner · quint · ci-arch"]
         Prompts["<b>Prompts</b> — bucket A (blocking) · 12FA F2<br/>prompts/ convention, no-inline-literal rule"]
-        Ratchet["<b>Ratchet</b> — bucket B (ratcheting)<br/>coverage floor · anti-slop diff-ratchet · complexity ceiling"]
+        Ratchet["<b>Ratchet</b> — bucket B (ratcheting)<br/>coverage floor · ci-crap · ci-mutate-diff · anti-slop diff-ratchet · complexity ceiling"]
         Substrate --> Governance --> Guardrails --> Prompts --> Ratchet
     end
 

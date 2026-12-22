@@ -394,6 +394,7 @@ ci-lint:
     uvx ruff==0.17.7 format --line-length 100 --check template/scripts/ template/.agents/skills/dev-coach/scripts/
     if command -v lychee >/dev/null 2>&1; then lychee --offline --include-fragments --no-progress --exclude-path .venv --exclude-path .cache --exclude-path node_modules --exclude-path graphify-out --exclude-path template --exclude-path CHANGELOG.md '**/*.md'; fi
     if command -v ocr >/dev/null 2>&1; then ocr --version >/dev/null; fi
+    if command -v hadolint >/dev/null 2>&1; then hadolint .devcontainer/Dockerfile; elif [ -n "${CI:-}" ]; then echo "::error::hadolint is required in CI" >&2; exit 1; fi
     just _ci-outcomes
     just _ci-dry
     just _ci-file-size

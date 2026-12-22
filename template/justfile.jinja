@@ -9,9 +9,9 @@ default:
 # ── CI gates (called by .github/workflows/ci.yaml) ───────────────────────────
 
 {%- if include_iac %}
-ci: ci-lint ci-infra ci-test ci-docs ci-arch
+ci: ci-lint ci-infra ci-test ci-crap ci-docs ci-arch
 {%- else %}
-ci: ci-lint ci-test ci-docs ci-arch
+ci: ci-lint ci-test ci-crap ci-docs ci-arch
 {%- endif %}
 
 # Starts as `just ci`; extend with real end-to-end checks aligned to OUTCOMES.md KPIs & guardrails.
@@ -33,7 +33,7 @@ preflight:
     @just _ci-memory
     @just _ci-rule-enforcers
     @just _ci-feature-map
-    @python3 scripts/check_formal_models.py
+    @if [ -n "${CI:-}" ] && find specs docs/models -name '*.qnt' 2>/dev/null | grep -q .; then python3 scripts/check_formal_models.py --require-quint; else python3 scripts/check_formal_models.py; fi
     @just ci-arch
 
 ci-lint:
@@ -48,6 +48,7 @@ ci-lint:
     gitleaks detect --source . --redact --verbose
     opengrep scan --config .opengrep/rules/ . --error --severity ERROR
     @sh_files="$(find . \( -name '*.sh' -o -path './scripts/ci-remote' \) -not -path './.venv/*' -not -path './.cache/*' -not -path './node_modules/*')"; if [ -n "$sh_files" ]; then printf '%s\n' "$sh_files" | xargs uvx --from shellcheck-py==0.10.0.1 shellcheck; fi
+    @if command -v hadolint >/dev/null 2>&1; then for df in Dockerfile .devcontainer/Dockerfile; do if [ -f "$df" ]; then hadolint "$df"; fi; done; elif [ -n "${CI:-}" ]; then echo "::error::hadolint is required in CI" >&2; exit 1; fi
     @just _ci-file-size
     @just _ci-gate-integrity
     @just _ci-agents-size
@@ -66,7 +67,7 @@ ci-test:
     OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 uv run pytest --cov={{ python_package_name }} --cov-report=term-missing --cov-report=json:coverage.json --cov-fail-under={{ coverage_fail_under }} ${TEST_ARGS:-}
 
 ci-crap:
-    python3 scripts/check_crap.py --coverage coverage.json --max-crap 10.0 src
+    python3 scripts/check_crap.py --coverage coverage.json --max-crap 10.0 --require-coverage src
 
 ci-dry:
     python3 scripts/check_dry.py --threshold 0.8 src
@@ -128,7 +129,7 @@ ci-docs:
     @command -v lychee >/dev/null || { echo "lychee required — use the devcontainer"; exit 1; }
     lychee --offline --include-fragments --no-progress --exclude-path .venv --exclude-path .cache --exclude-path node_modules --exclude-path graphify-out '**/*.md'
     @just _ci-feature-map
-    @python3 scripts/check_formal_models.py
+    @if [ -n "${CI:-}" ] && find specs docs/models -name '*.qnt' 2>/dev/null | grep -q .; then python3 scripts/check_formal_models.py --require-quint; else python3 scripts/check_formal_models.py; fi
 {%- if include_docs_drafter %}
     @just _ci-faq-claims
 {%- endif %}

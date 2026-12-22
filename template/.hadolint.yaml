@@ -1,0 +1,5 @@
+# Hadolint configuration for chassis and stamped Dockerfiles.
+# DL3008: Debian bookworm security-patch versions rotate upstream; apt packages stay
+# unpinned and image CVEs are gated by Trivy (--severity HIGH,CRITICAL --ignore-unfixed).
+ignored:
+  - DL3008

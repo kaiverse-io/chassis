@@ -110,7 +110,9 @@ for label, text in [("default", rt_default), ("opt_in", rt_opt_in)]:
     assert "steps.push-image.outputs.digest" in pub_block, f"{label} runtime-image.yaml missing push-image digest output"
     assert "id-token: write" in pub_block and "attestations: write" in pub_block, f"{label} missing OIDC/attestation permissions on publish"
 
-assert "ghcr.io/kaiverse-io/sec_img_project-runtime" in rt_opt_in, "opt_in GHCR image repo not lowercased"
+assert "REPOSITORY_OWNER: \${{ github.repository_owner }}" in rt_opt_in, "runtime-image.yaml missing dynamic github.repository_owner"
+assert "tr '[:upper:]' '[:lower:]'" in rt_opt_in, "runtime-image.yaml missing lowercase owner normalization"
+assert "steps.push-image.outputs.image_repo" in rt_opt_in, "runtime-image.yaml SLSA attestation missing dynamic image_repo output"
 assert "ghcr.io/Kaiverse-IO" not in rt_opt_in, "opt_in GHCR reference leaked uppercase github_owner"
 
 # 2. adlc-dispatch.yaml: _NoRedirectHandler in both Python blocks, no raw urlopen, generic ADLC HMAC + timestamp, verify_existing_fix.

@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from check_dry import _iter_py_files
+from mutate_diff import changed_lines_by_file
 
 _BASELINE_FILE = ".crap-baseline.txt"
 _BRANCH_NODES = (
@@ -20,10 +21,6 @@ _BRANCH_NODES = (
     ast.AsyncFor,
     ast.While,
     ast.ExceptHandler,
-    ast.With,
-    ast.AsyncWith,
-    ast.IfExp,
-    ast.comprehension,
 )
 
 
@@ -39,15 +36,18 @@ class FuncMetric:
 
 
 def cyclomatic_complexity(node: ast.FunctionDef | ast.AsyncFunctionDef) -> int:
-    """Compute McCabe cyclomatic complexity for a Python function AST node."""
+    """Compute PyCQA/mccabe-compatible cyclomatic complexity (excludes nested defs/classes)."""
     cc = 1
-    for sub in ast.walk(node):
-        if isinstance(sub, _BRANCH_NODES):
+    stack = list(ast.iter_child_nodes(node))
+    while stack:
+        sub = stack.pop()
+        if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        if isinstance(sub, _BRANCH_NODES) or (isinstance(sub, ast.Try) and sub.orelse):
             cc += 1
-        elif isinstance(sub, ast.BoolOp):
-            cc += max(0, len(sub.values) - 1)
         elif isinstance(sub, ast.Match):
             cc += len(sub.cases)
+        stack.extend(ast.iter_child_nodes(sub))
     return cc
 
 
@@ -110,6 +110,15 @@ def _load_baseline(root: pathlib.Path) -> dict[tuple[str, str], float]:
     return out
 
 
+def _is_touched(rel: str, start: int, end: int, changed: dict[str, set[int]] | None) -> bool:
+    if not changed:
+        return False
+    lines = changed.get(rel)
+    if not lines:
+        return False
+    return any(start <= ln <= end for ln in lines)
+
+
 def analyze(
     root: pathlib.Path,
     targets: list[str],
@@ -117,11 +126,13 @@ def analyze(
     cov_path: pathlib.Path | None,
     max_crap: float,
     require_coverage: bool,
+    base_ref: str | None = None,
 ) -> tuple[list[FuncMetric], list[str]]:
     cov_map = _load_coverage_map(cov_path)
     errors: list[str] = []
     if require_coverage and not cov_map:
         return [], [f"::error::coverage report missing or empty ({cov_path})"]
+    changed = changed_lines_by_file(root, base_ref, targets=tuple(targets)) if base_ref else None
     baseline = _load_baseline(root)
     metrics: list[FuncMetric] = []
     for fpath in _iter_py_files(root, targets):
@@ -138,12 +149,14 @@ def analyze(
             cov = _func_coverage(rel, node.lineno, end_ln, cov_map)
             score = crap_score(cc, cov)
             metrics.append(FuncMetric(rel, node.name, node.lineno, end_ln, cc, cov, score))
-            ceiling = baseline.get((rel, node.name), max_crap)
+            touched = _is_touched(rel, node.lineno, end_ln, changed)
+            ceiling = max_crap if touched else baseline.get((rel, node.name), max_crap)
             if score is not None and score >= ceiling:
                 cov_pct = 0.0 if cov is None else cov * 100.0
+                scope = " (touched)" if touched else ""
                 errors.append(
                     f"::error file={rel},line={node.lineno}::CRAP {score:.2f} >= {ceiling:.1f} "
-                    f"for `{node.name}` (CC={cc}, cov={cov_pct:.0f}%)"
+                    f"for `{node.name}`{scope} (CC={cc}, cov={cov_pct:.0f}%)"
                 )
     return metrics, errors
 
@@ -154,17 +167,27 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--coverage", type=pathlib.Path, default=pathlib.Path("coverage.json"))
     ap.add_argument("--max-crap", type=float, default=10.0)
     ap.add_argument("--require-coverage", action="store_true")
+    ap.add_argument(
+        "--base",
+        default=None,
+        help="Git ref; enforce max-crap without baseline on touched functions",
+    )
     ap.add_argument("targets", nargs="*", default=["src"])
     args = ap.parse_args(argv)
     root = args.root.resolve()
     cov_path = args.coverage if args.coverage.is_absolute() else (root / args.coverage)
-    metrics, errors = analyze(
-        root,
-        list(args.targets),
-        cov_path=cov_path,
-        max_crap=args.max_crap,
-        require_coverage=args.require_coverage,
-    )
+    try:
+        metrics, errors = analyze(
+            root,
+            list(args.targets),
+            cov_path=cov_path,
+            max_crap=args.max_crap,
+            require_coverage=args.require_coverage,
+            base_ref=args.base,
+        )
+    except RuntimeError as exc:
+        print(f"::error::check_crap failed closed — {exc}", file=sys.stderr)
+        return 2
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
