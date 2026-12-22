@@ -386,6 +386,10 @@ def test_mcp_guard_load_pins_validates_schema_and_hex(tmp_path: pathlib.Path) ->
     with pytest.raises(ValueError):
         mcp_guard.load_pins(pins_path)
 
+    pins_path.write_text('{"calc": "' + "\uff11" * 64 + '"}', encoding="utf-8")
+    with pytest.raises(ValueError, match="invalid pin entry"):
+        mcp_guard.load_pins(pins_path)
+
 
 def test_policy_breaker_latch_persists_and_from_dict_enforces() -> None:
     pol = policy.Policy(max_turns=5, max_consecutive_errors=2)

@@ -132,6 +132,14 @@ def _validate_items_schema(items: Any, source: str) -> list[str]:
     return [f"{source}: 'items' must be a boolean, object, or array"]
 
 
+def _validate_prefix_items(prefix_items: Any, source: str) -> list[str]:
+    if prefix_items is None:
+        return []
+    if not isinstance(prefix_items, list):
+        return [f"{source}: 'prefixItems' must be an array"]
+    return _validate_items_schema(prefix_items, source)
+
+
 def _validate_subschemas(schema: Mapping[str, Any], source: str) -> list[str]:
     errors: list[str] = []
     props = schema.get("properties")
@@ -164,6 +172,7 @@ def _validate_subschemas(schema: Mapping[str, Any], source: str) -> list[str]:
         errors.extend(_validate_subschemas(addl, addl_src))
 
     errors.extend(_validate_items_schema(schema.get("items"), source))
+    errors.extend(_validate_prefix_items(schema.get("prefixItems"), source))
     return errors
 
 
@@ -288,7 +297,11 @@ def _validate_object(
 def _validate_tuple_items(payload: list[Any], schemas: list[Any], path: str) -> list[str]:
     errors: list[str] = []
     for idx, sub in enumerate(schemas):
-        if idx < len(payload) and isinstance(sub, Mapping):
+        if idx >= len(payload):
+            continue
+        if sub is False:
+            errors.append(f"{path}[{idx}]: disallowed by false schema")
+        elif isinstance(sub, Mapping):
             errors.extend(validate_against_schema(payload[idx], sub, path=f"{path}[{idx}]"))
     return errors
 

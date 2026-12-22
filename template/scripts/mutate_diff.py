@@ -7,6 +7,7 @@ import argparse
 import ast
 import copy
 import importlib.util
+import math
 import os
 import re
 import shutil
@@ -72,7 +73,15 @@ def _load_min_score(root: Path) -> float:
     data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
     pkg = str(data.get("project", {}).get("name", "")).strip().replace("-", "_")
     cfg = data.get("tool", {}).get(pkg, {}).get("anti_slop", {}) if pkg else {}
-    return float(cfg.get("min_diff_mutation_score", 0.75))
+    raw = cfg.get("min_diff_mutation_score", 0.75)
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        raise ValueError(f"invalid min_diff_mutation_score: {raw!r} (expected float in (0, 1])")
+    score = float(raw)
+    if not math.isfinite(score) or not (0.0 < score <= 1.0):
+        raise ValueError(
+            f"invalid min_diff_mutation_score: {raw!r} (expected finite float in (0, 1])"
+        )
+    return score
 
 
 def _add_untracked_src_lines(
@@ -119,6 +128,8 @@ def changed_lines_by_file(
             str(root),
             "diff",
             "-U0",
+            "-M",
+            "--text",
             "--no-ext-diff",
             "--no-textconv",
             "--src-prefix=a/",
@@ -175,7 +186,8 @@ def generate_mutants(rel_path: str, source: str, lines: set[int], *, cap: int) -
         if id(node) in ann_ids:
             continue
         lineno = getattr(node, "lineno", -1)
-        if lineno not in lines:
+        end_lineno = getattr(node, "end_lineno", lineno) or lineno
+        if lineno <= 0 or not any(lineno <= ln <= end_lineno for ln in lines):
             continue
         variant = _mutate_at_index(tree, idx)
         if variant is None:
@@ -340,10 +352,12 @@ def evaluate_diff(
     timeout_s: float = 10.0,
     baseline_timeout_s: float = 120.0,
 ) -> tuple[int, dict[str, object]]:
-    threshold = _load_min_score(root) if min_score is None else min_score
     try:
+        threshold = _load_min_score(root) if min_score is None else min_score
+        if not math.isfinite(threshold) or not (0.0 < threshold <= 1.0):
+            raise ValueError(f"invalid min_score: {threshold!r} (expected finite float in (0, 1])")
         changed = changed_lines_by_file(root, base_ref)
-    except RuntimeError as exc:
+    except (RuntimeError, ValueError) as exc:
         print(f"::error::mutate_diff failed closed — {exc}", file=sys.stderr)
         return 2, {
             "total": 0,

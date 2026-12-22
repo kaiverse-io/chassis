@@ -48,7 +48,7 @@ ci-lint:
     gitleaks detect --source . --redact --verbose
     opengrep scan --config .opengrep/rules/ . --error --severity ERROR
     @sh_files="$(find . \( -name '*.sh' -o -path './scripts/ci-remote' \) -not -path './.venv/*' -not -path './.cache/*' -not -path './node_modules/*')"; if [ -n "$sh_files" ]; then printf '%s\n' "$sh_files" | xargs uvx --from shellcheck-py==0.10.0.1 shellcheck; fi
-    @if command -v hadolint >/dev/null 2>&1; then for df in Dockerfile .devcontainer/Dockerfile; do if [ -f "$df" ]; then hadolint "$df" || exit 1; fi; done; elif [ -n "${CI:-}" ]; then echo "::error::hadolint is required in CI" >&2; exit 1; fi
+    @if command -v hadolint >/dev/null 2>&1; then df_files="$(find . \( -name 'Dockerfile' -o -name 'Dockerfile.*' -o -name '*.Dockerfile' \) -not -path './.venv/*' -not -path './.cache/*' -not -path './node_modules/*' | sort)"; if [ -n "$df_files" ]; then printf '%s\n' "$df_files" | while IFS= read -r df; do hadolint "$df" || exit 1; done; fi; elif [ -n "${CI:-}" ]; then echo "::error::hadolint is required in CI" >&2; exit 1; fi
     @just _ci-file-size
     @just _ci-gate-integrity
     @just _ci-agents-size

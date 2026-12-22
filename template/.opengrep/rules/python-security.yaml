@@ -136,12 +136,32 @@ rules:
     paths:
       include:
         - "src/**"
-    patterns:
-      - pattern: $TAR.extractall(...)
-      - pattern-not: $TAR.extractall(..., filter="data", ...)
-      - pattern-not: $TAR.extractall(..., filter=tarfile.data_filter, ...)
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  with tarfile.open(...) as $TAR:
+                    ...
+              - pattern-inside: |
+                  $TAR = tarfile.open(...)
+                  ...
+          - pattern-either:
+              - pattern: $TAR.extractall(...)
+              - pattern: $TAR.extract(...)
+          - pattern-not: $TAR.extractall(..., filter="data", ...)
+          - pattern-not: $TAR.extractall(..., filter=tarfile.data_filter, ...)
+          - pattern-not: $TAR.extract(..., filter="data", ...)
+          - pattern-not: $TAR.extract(..., filter=tarfile.data_filter, ...)
+      - patterns:
+          - pattern-either:
+              - pattern: tarfile.TarFile.extractall(...)
+              - pattern: tarfile.TarFile.extract(...)
+          - pattern-not: tarfile.TarFile.extractall(..., filter="data", ...)
+          - pattern-not: tarfile.TarFile.extractall(..., filter=tarfile.data_filter, ...)
+          - pattern-not: tarfile.TarFile.extract(..., filter="data", ...)
+          - pattern-not: tarfile.TarFile.extract(..., filter=tarfile.data_filter, ...)
     message: >
-      Security: tarfile.extractall() without filter="data" enables path traversal (Zip Slip).
+      Security: tarfile.extractall()/extract() without filter="data" enables path traversal (Zip Slip).
       Pass filter="data" (Python 3.12+) or tarfile.data_filter; never use filter="fully_trusted".
     severity: ERROR
     metadata:

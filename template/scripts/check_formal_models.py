@@ -94,21 +94,47 @@ def _check_git_sync(root: Path, model_rel: str, sync_commit: str, covers: list[s
     if anc.returncode != 0:
         return [f"{model_rel}: sync_commit {sync_commit} is not an ancestor of HEAD"]
     diff = subprocess.run(  # noqa: S603 -- git resolved via shutil.which
-        [git_exe, "-C", str(root), "diff", "--name-only", sync_commit, "--", *covers],
+        [
+            git_exe,
+            "--literal-pathspecs",
+            "-C",
+            str(root),
+            "diff",
+            "--name-only",
+            sync_commit,
+            "--",
+            *covers,
+        ],
         capture_output=True,
         text=True,
         check=False,
     )
+    if diff.returncode != 0:
+        detail = diff.stderr.strip() or f"exit code {diff.returncode}"
+        return [f"{model_rel}: git diff failed for sync_commit {sync_commit}: {detail}"]
     untracked = subprocess.run(  # noqa: S603 -- git resolved via shutil.which
-        [git_exe, "-C", str(root), "ls-files", "--others", "--exclude-standard", "--", *covers],
+        [
+            git_exe,
+            "--literal-pathspecs",
+            "-C",
+            str(root),
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+            "--",
+            *covers,
+        ],
         capture_output=True,
         text=True,
         check=False,
     )
+    if untracked.returncode != 0:
+        detail = untracked.stderr.strip() or f"exit code {untracked.returncode}"
+        return [f"{model_rel}: git ls-files failed for sync_commit {sync_commit}: {detail}"]
     drifted_list = sorted(
         {
-            *(diff.stdout.strip().splitlines() if diff.returncode == 0 else ()),
-            *(untracked.stdout.strip().splitlines() if untracked.returncode == 0 else ()),
+            *diff.stdout.strip().splitlines(),
+            *untracked.stdout.strip().splitlines(),
         }
     )
     if drifted_list:
@@ -120,25 +146,32 @@ def _check_git_sync(root: Path, model_rel: str, sync_commit: str, covers: list[s
     return []
 
 
+def _collect_dir_files(root_res: Path, entry: str, cand: Path, files: dict[str, Path]) -> None:
+    for child in sorted(cand.rglob("*")):
+        if child.is_symlink():
+            raise ValueError(f"covered directory {entry!r} contains symlink {child.name!r}")
+        if not child.is_file() or "__pycache__" in child.parts or child.suffix == ".pyc":
+            continue
+        child_res = child.resolve()
+        if not child_res.is_relative_to(root_res):
+            raise ValueError(f"covered child {child} escapes repository root")
+        files[child_res.relative_to(root_res).as_posix()] = child_res
+
+
 def _collect_covered_files(root: Path, covers: list[str]) -> list[tuple[str, Path]]:
     root_res = root.resolve()
     files: dict[str, Path] = {}
     for entry in sorted(set(covers)):
-        cand = (root / entry).resolve()
+        raw_cand = root / entry
+        if raw_cand.is_symlink():
+            raise ValueError(f"covered path {entry!r} must not be a symlink")
+        cand = raw_cand.resolve()
         if not cand.is_relative_to(root_res):
             raise ValueError(f"covered path {entry!r} escapes repository root")
         if cand.is_file():
             files[cand.relative_to(root_res).as_posix()] = cand
         elif cand.is_dir():
-            for child in sorted(cand.rglob("*")):
-                if not child.is_file():
-                    continue
-                if "__pycache__" in child.parts or child.suffix == ".pyc":
-                    continue
-                child_res = child.resolve()
-                if not child_res.is_relative_to(root_res):
-                    raise ValueError(f"covered child {child} escapes repository root")
-                files[child_res.relative_to(root_res).as_posix()] = child_res
+            _collect_dir_files(root_res, entry, cand, files)
     return sorted(files.items())
 
 
@@ -199,6 +232,11 @@ def _verify_quint_model(
         invariants = list(
             dict.fromkeys(g1 or g2 for g1, g2 in _QUINT_INV_RE.findall(text) if (g1 or g2))
         )
+        if not invariants:
+            return [
+                f"{rel}: no Quint invariants found (declare `val inv_*`, `AllInvariants`, "
+                "`*Inv`, `invariant <name>`, or `// invariants: ...`)"
+            ]
     main_mod = hdrs.get("main", "").strip()
     for inv in invariants:
         cmd = [
@@ -240,12 +278,26 @@ def _parse_fsm_json(
     sync_commit = str(data.get("sync_commit") or "").strip()
     covers_sha256 = str(data.get("covers_sha256") or "").strip()
     chart_rel = str(data.get("chart_file") or f"{rel[:-9]}.mmd").strip()
-    rendered = compile_fsm_mermaid(data)
+    root_res = root.resolve()
     chart_path = (root / chart_rel).resolve()
-    if not chart_path.is_relative_to(root.resolve()):
-        return [], "", "", [f"{rel}: chart_file {chart_rel!r} escapes repository root"]
+    allowed_dirs = tuple((root_res / d).resolve() for d in MODEL_DIRS)
+    if (
+        not chart_path.is_relative_to(root_res)
+        or chart_path.suffix != ".mmd"
+        or not any(chart_path.is_relative_to(d) for d in allowed_dirs)
+    ):
+        return (
+            covers,
+            sync_commit,
+            covers_sha256,
+            [f"{rel}: chart_file {chart_rel!r} must be a .mmd file under {MODEL_DIRS}"],
+        )
     errs: list[str] = []
+    rendered = compile_fsm_mermaid(data)
     if write_charts:
+        cover_errs = _validate_covers(root, rel, covers)
+        if cover_errs:
+            return covers, sync_commit, covers_sha256, cover_errs
         chart_path.parent.mkdir(parents=True, exist_ok=True)
         chart_path.write_text(rendered, encoding="utf-8")
     elif not chart_path.is_file() or chart_path.read_text(encoding="utf-8") != rendered:
