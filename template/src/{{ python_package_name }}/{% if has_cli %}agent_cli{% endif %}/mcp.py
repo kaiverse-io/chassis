@@ -199,15 +199,16 @@ class McpServer:
             return _tool_result(ident, str(exc), is_error=True)
         structured: dict[str, Any] | None = None
         if entry.output_schema is not None:
-            out_errors = validate_against_schema(output, entry.output_schema)
+            normalized = json.loads(json.dumps(output, default=str))
+            out_errors = validate_against_schema(normalized, entry.output_schema)
             if out_errors:
                 return _tool_result(
                     ident,
                     f"tool output failed outputSchema: {'; '.join(out_errors)}",
                     is_error=True,
                 )
-            if isinstance(output, Mapping):
-                structured = json.loads(json.dumps(dict(output), default=str))
+            if isinstance(normalized, Mapping):
+                structured = dict(normalized)
         text = (
             output
             if isinstance(output, str)
