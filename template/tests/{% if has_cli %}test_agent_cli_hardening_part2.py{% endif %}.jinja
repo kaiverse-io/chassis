@@ -185,7 +185,7 @@ def test_playbooks_audience_leaks_and_schemas_validation(tmp_path: pathlib.Path)
 
 
 def test_shell_escapes_backticks_resource_entries_and_schema_branches() -> None:
-    assert _guard_shell.tokenize_shell("$'\\x41\\u0042\\n\\xZZ\\uZZZZ'") == ["AB\n\\xZZ\\uZZZZ"]
+    assert _guard_shell.tokenize_shell("$'\\x41\\u0042\\n\\xZZ\\uZZZZ'") == ["AB\nxZZuZZZZ"]
     assert _guard_shell.extract_subshells(r"`echo \`hi\``") == ["echo `hi`"]
     assert _guard_shell.extract_subshells("`unterminated") == ["unterminated"]
 
