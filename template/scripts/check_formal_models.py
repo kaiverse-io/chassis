@@ -200,6 +200,7 @@ def _verify_quint_model(
         cmd = [
             quint_exe,
             "run",
+            "--backend=typescript",
             "--max-samples=200",
             "--max-steps=20",
             f"--invariant={inv}",

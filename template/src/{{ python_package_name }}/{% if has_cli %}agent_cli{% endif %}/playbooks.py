@@ -192,9 +192,7 @@ def _scan_filesystem(paths: Sequence[Path]) -> list[Playbook]:
     return found
 
 
-def _read_resource_entry(
-    entry: Any, *, package_name: str, subdir: str
-) -> Playbook | None:
+def _read_resource_entry(entry: Any, *, package_name: str, subdir: str) -> Playbook | None:
     if entry.is_dir():
         skill = entry.joinpath("SKILL.md")
         if not skill.is_file():

@@ -121,7 +121,7 @@ def legacy_ok(a, b, c, d, e, f, g, h, i):
 PY
 printf 'src/mod.py\tlegacy_ok\t100.0\n' > "$crap_git/.crap-baseline.txt"
 cat > "$crap_git/coverage.json" <<'JSON'
-{"files":{"src/mod.py":{"executed_lines":[],"missing_lines":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24]}}}
+{"files":{"src/mod.py":{"executed_lines":[18,19,20,21,22,23,24],"missing_lines":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17]}}}
 JSON
 (cd "$crap_git" && git init -q && git config user.email t@e.c && git config user.name T && git add -A && git commit -q -m init)
 python3 "$tmpdir/scripts/check_crap.py" --root "$crap_git" --coverage coverage.json --base HEAD src >/dev/null || {
