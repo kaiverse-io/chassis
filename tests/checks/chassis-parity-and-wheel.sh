@@ -47,7 +47,7 @@ grep -q '^ci-wheel:' "$tmpdir/justfile" || {
   echo "FAIL: template justfile missing ci-wheel recipe"
   exit 1
 }
-grep -q 'scan source --lockfile=uv.lock' "$tmpdir/.pre-commit-config.yaml" || {
+grep -q '"scan", "source", "--lockfile=uv.lock"' "$tmpdir/.pre-commit-config.yaml" || {
   echo "FAIL: .pre-commit-config.yaml osv-scanner missing worktree-safe --lockfile=uv.lock"
   exit 1
 }

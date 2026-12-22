@@ -223,7 +223,7 @@ finally:
 
 # 3. product-gate.yaml: run scripts/check_outcomes.py --pr-gate against active fixtures.
 assert "python3 scripts/check_outcomes.py --pr-gate" in pg_wf, "product-gate missing check_outcomes.py --pr-gate"
-pg_script = tmpdir / "scripts" / "check_outcomes.py"
+pg_script = pathlib.Path(sys.argv[1]).parents[2] / "scripts" / "check_outcomes.py"
 assert pg_script.is_file(), "missing scripts/check_outcomes.py"
 
 pg_sandbox = work_dir / "pg_test"

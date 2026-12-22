@@ -54,9 +54,7 @@ def test_runtime_passk_gate_precision_and_require_provenance(tmp_path: pathlib.P
         encoding="utf-8",
     )
     assert gate.main(["--dir", str(gdir), "--manifest", str(manifest), "--require-provenance"]) == 0
+    bad = tmp_path / "bad.json"
+    bad.write_text('{"k":1,"min_pass_hat_k":0.5,"cases":[]}', encoding="utf-8")
     with pytest.raises(ValueError, match="cases"):
-        gate.evaluate(
-            tmp_path / "bad.json"
-            if (tmp_path / "bad.json").write_text('{"k":1,"min_pass_hat_k":0.5,"cases":[]}')
-            else tmp_path / "bad.json"
-        )
+        gate.evaluate(bad)

@@ -121,9 +121,11 @@ def test_plugin_quoting_notebook_matcher_and_doctor_version(tmp_path: pathlib.Pa
     assert any(c.name == "package_version" and not c.ok for c in checks)
 
 
-def test_mcp_protocol_structured_content_and_byte_cap() -> None:
+def test_mcp_protocol_structured_content_and_byte_cap(tmp_path: pathlib.Path) -> None:
+    expected_path = tmp_path / "ok"
+
     def _status_handler(_args: dict[str, object]) -> dict[str, object]:
-        return {"path": pathlib.Path("/tmp/ok")}
+        return {"path": expected_path}
 
     server = mcp.build_mcp_server(
         _make_parser(),
@@ -148,7 +150,7 @@ def test_mcp_protocol_structured_content_and_byte_cap() -> None:
     )
     mcp.serve_stdio(server, stdin=io.StringIO(req + "\n"), stdout=out, max_line_bytes=len(req))
     reply = json.loads(out.getvalue().splitlines()[0])
-    assert reply["result"]["structuredContent"] == {"path": "/tmp/ok"}
+    assert reply["result"]["structuredContent"] == {"path": str(expected_path)}
 
 
 def test_playbooks_audience_leaks_and_schemas_validation(tmp_path: pathlib.Path) -> None:
@@ -163,7 +165,9 @@ def test_playbooks_audience_leaks_and_schemas_validation(tmp_path: pathlib.Path)
     assert playbooks.list_playbooks(paths=[pb_dir]) == []
 
     guide = playbooks.render_guide(
-        "mycli", playbooks=[], commands_summary=[{"path": "a", "effect": "read", "summary": "x|y\nz"}]
+        "mycli",
+        playbooks=[],
+        commands_summary=[{"path": "a", "effect": "read", "summary": "x|y\nz"}],
     )
     assert "x\\|y z" in guide
 
