@@ -2,7 +2,7 @@
 kind: explanation
 status: active
 audience: developer
-last_reviewed: "2026-12-21"
+last_reviewed: "2026-12-22"
 ---
 
 # Architecture, Change Lifecycle & Proof of Value
@@ -27,7 +27,7 @@ flowchart TD
     subgraph PR["3. Pull Request Cloud Gates"]
         AA --> CI["ci.yml / ci.yaml<br/>ruff (full stamped rules + format), gitleaks,<br/>opengrep, lychee, zizmor, shellcheck, accept"]
         AA --> ADLC["adlc-gate.yaml<br/>MCP03/MCP09, ocr preview + rule summary,<br/>Blind-Witness surface_router audit"]
-        AA --> PG["product-gate.yaml (root + stamped)<br/>check_outcomes.py --pr-gate<br/>(active OUTCOMES.md + customers.md)"]
+        AA --> PG["product-gate.yaml (root + stamped)<br/>check_outcomes.py --pr-gate<br/>(non-feat hygiene + feat OUTCOMES/customers)"]
     end
 
     subgraph Release["4. Main &amp; Supply Chain"]
@@ -76,8 +76,9 @@ sequenceDiagram
 | **Stop-hook routing** | Agent attempts to finish turn | `surface_router.py` (`HIGH_RISK_SURFACES`) | Forces fresh-context review on `auth_security`, `prompts_agents`, `infra_ci`, `core`, `state_machine` diffs | Dotfile bug `.lstrip("./")` caught on run `50818002497`, fixed & regression-tested |
 | **Delegated OCR review** | Local/worker review & PR `adlc-gate.yaml` | `ocr v1.14.17` (`delegate preview` + `rule`), `open-code-review-delegate` skill (`50` lines) | Zero-API-key, harness-neutral file selection & rule grouping; agent performs review with mandatory `T1` verification | `50` lines vs `223` upstream (`-77.6%`); `0` fixable Trivy CVEs on run `50818001930` |
 | **Root & stamped CI lint** | Every PR (`ci.yml` / `ci.yaml`) | Exact stamped `ruff` rules + format, `gitleaks`, `opengrep`, `lychee`, `zizmor`, `shellcheck`, `check_dry.py`, `check_outcomes.py` | Prevents root-vs-template drift and enforces deterministic security/quality floor across all harnesses | Caught `29` `E501`/`I001`/`C901` + `3` format diffs in PR `#105`; `check_dry.py` caught `_iter_py_files` duplication on first run (`#101`) |
-| **Product & customer gate** | Every PR (`product-gate.yaml`, no `Skipped` noise) | `scripts/check_outcomes.py --pr-gate` | Blocks `feat:` PRs on `draft`, `N/A`, or undefined Personas/KPIs; enforces cross-file integrity | Root `OUTCOMES.md` + `customers.md` active and verified; negative tests in `tests/checks/outcomes-contract.sh` |
-| **CRAP / DRY / mutation gates** | `just ci-crap`, `just ci-dry`, `just ci-mutate-diff` | `check_crap.py`, `check_dry.py`, `mutate_diff.py`, `/ub-mode` (`ADR-008`) | Catches complex untested functions (`CRAP >= 10`), AST copy-paste (`DRY >= 0.8`), and weak assertions with zero binary deps | `tests/checks/ub-mode-crap-dry-gates.sh` (`CC=9, 0% cov -> CRAP=90` fails; duplicate AST fails) |
+| **Product & customer gate** | Every PR (`product-gate.yaml`, no `Skipped` noise) | `scripts/check_outcomes.py --pr-gate` | Enforces `## Summary` + `## Verification & Safety` on all non-bot, non-draft PRs and blocks `feat:` PRs on `draft`, `N/A`, or undefined Personas/KPIs | Root `OUTCOMES.md` + `customers.md` active; negative tests in `tests/checks/outcomes-contract.sh` (`#96`, `#103`) |
+| **CRAP / DRY / mutation gates** | `just ci-crap`, `just ci-dry`, `just ci-mutate-diff` | `check_crap.py`, prefix-indexed `check_dry.py`, `mutate_diff.py`, `/ub-mode` (`ADR-008`) | Catches complex untested functions (`CRAP >= 10`), AST copy-paste (`DRY >= 0.8`), and weak assertions at scale with zero binary deps | `tests/checks/ub-mode-crap-dry-gates.sh` + `0.796s` on 25k-LOC synthetic repo in CI run `157568721385` (`#100`, `#101`) |
+| **OTel GenAI & OWASP `ASI01`–`ASI10`** | `adlc-gate.yaml` & `just eval-runtime` (`has_runtime_agent`) | `telemetry.py` (`v0.1.0` + `SEP-414`), `owasp_provider.py --self-test`, fail-closed `passk_gate.py`, `ablate_skills.py` (`ADR-018`) | Standardizes span/metric/eval telemetry (non-OTel `chassis.security.finding` since PR `#262` closed unmerged), enforces real runtime probes across all 10 OWASP categories, and gates skill lift | 10/10 probes pass in CI; `tests/checks/adlc-gate-mcp-poisoning-and-promptfoo.sh`, `runtime-agent-opt-in.sh`, `preflight-scale-and-evals.sh` (`#99`, `#100`) |
 | **Hardened devcontainer** | Container build & start (`ADR-017`) | Secret-free `devcontainer.json`, `cap_drop: [ALL]`, `no-new-privileges`, opt-in `init-firewall.sh` & `docker-socket-proxy` | Eliminates ambient host credentials, Windows POSIX failures, and `chmod 666 docker.sock` | `tests/checks/devcontainer-installs-pinned.sh` + `devcontainer build` job in CI |
 | **Anti-drift parity gate** | `just preflight` & `just ci-lint` | `scripts/check_chassis_parity.py` | Prevents `copier update` from silently keeping downgraded `ruff`/`mypy`/`.importlinter` configs | `tests/checks/chassis-parity-and-wheel.sh` (fails on `warn_unreachable=false`, dropped `ERA`, or missing `exclude_type_checking_imports`) |
 | **Acceptance matrix** | Every PR (`just accept`) | `tests/checks/*.sh` against fresh `copier copy --vcs-ref=HEAD` stamps | Proves the template renders cleanly across default, `has_cli`, `has_runtime_agent`, `include_iac`, and combined flags | All `tests/checks/*.sh` pass in cloud CI run `50818001930` |
@@ -89,8 +90,9 @@ sequenceDiagram
 |---|---|---|---|
 | `AGENTS.md`, `CLAUDE.md`, `CONSTITUTION.md`, `.codex/` | Stamped | Symlinked to `template/` | Protected by root `CODEOWNERS` |
 | 6 lean skills + `.claude/skills` | Stamped | Symlinked to `template/.agents/skills/` | `dev_skill_count == 6 <= 6` (includes `/ub-mode`) |
-| `workflow_guard.py`, `workflow_guard_rules.py`, `surface_router.py`, `check_anti_slop.py`, `check_doc_truth.py`, `check_outcomes.py`, `check_chassis_parity.py`, `check_crap.py`, `check_dry.py`, `check_mcp_and_skills.py`, `ci-remote`, `check-no-push-main.sh` | Stamped | Symlinked to `template/scripts/` | Single source of truth |
-| `OUTCOMES.md` + `customers.md` + `product-gate.yaml` + `PULL_REQUEST_TEMPLATE.md` | Stamped | Active at root & enforced in CI | No `Skipped` PR noise, no `N/A` on `feat:` |
+| `workflow_guard.py`, `workflow_guard_rules.py`, `surface_router.py`, `check_anti_slop.py`, `check_doc_truth.py`, `check_outcomes.py`, `check_chassis_parity.py`, `check_crap.py`, `check_dry.py`, `ablate_skills.py`, `check_mcp_and_skills.py`, `ci-remote`, `check-no-push-main.sh` | Stamped | Symlinked to `template/scripts/` | Single source of truth |
+| `OUTCOMES.md` + `customers.md` + `product-gate.yaml` + `PULL_REQUEST_TEMPLATE.md` | Stamped | Active at root & enforced in CI | Non-`feat:` hygiene + no `N/A` on `feat:` |
+| `docs/how-to/host-credential-broker.md` | Stamped | Symlinked to `template/docs/how-to/` | Vendor-neutral broker & sandbox guide |
 | Full `ruff` rules + `ruff format --check` + `lychee` + `_ci-outcomes` + `_ci-dry` + `_ci-file-size` + `_ci-skills` + `_ci-rule-enforcers` + `_ci-gate-integrity` + `_ci-commits` + `shellcheck` | `just ci` | Root `just ci` & `just preflight` | Exact ruleset parity |
 | Secret-free, capability-dropped two-stage `.devcontainer/` | Stamped | Root `.devcontainer/{Dockerfile,devcontainer.json,docker-compose.yml}` | `ADR-017` parity |
 | `adlc-gate.yaml` (`check_mcp_and_skills.py`, `ocr delegate preview`/`rule`, `$GITHUB_STEP_SUMMARY`, `surface_router.py`) | Stamped | Root `.github/workflows/adlc-gate.yaml` | 100% LLM-free on CI side |
@@ -103,5 +105,7 @@ sequenceDiagram
 - [Design: planes, buckets, layers & Inverse Trust Pyramid](design.md)
 - [Harness configuration & AI-usage cockpit](harness-and-cockpit.md)
 - [ADR-016 — Delegated Code Review (OCR) and Root Self-Dogfooding Parity](../decisions/adrs/adr-016-delegated-code-review-and-self-dogfooding.md)
+- [ADR-017 — Secret-Free Hardened DevContainer](../decisions/adrs/adr-017-secret-free-hardened-devcontainer.md)
+- [ADR-018 — OTel GenAI `v0.1.0` Parity, OWASP `ASI01`–`ASI10` Probes, and Non-`feat:` PR Hygiene](../decisions/adrs/adr-018-otel-genai-v010-owasp-asi-and-governance-parity.md)
 - [ADR-006 — Harness-neutral governance adapters](../decisions/adrs/adr-006-harness-neutral-governance-adapters.md)
 - [ADR-015 — Opt-in Agent-CLI Contract](../decisions/adrs/adr-015-agent-cli-contract.md)

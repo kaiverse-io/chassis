@@ -1,7 +1,7 @@
 ---
 kind: explanation
 status: active
-last_reviewed: 2026-12-07
+last_reviewed: 2026-12-22
 ---
 
 # Chassis design: the two planes, the buckets, and the layers
@@ -92,10 +92,11 @@ domain-agnostic Plane-2 contracts (`has_runtime_agent`, `has_cli`, or `has_adlc_
 (`agent_contract/` and `evals/runtime/`, `agent_cli/`, or `.github/workflows/adlc-dispatch.yaml`)
 while leaving all product logic in the repository's own slots.
 
-For runtime agents (opt-in via `has_runtime_agent`), `evals/runtime/` provides the Plane-2
-`pass^k` and red-team slot (`just eval-runtime`) with strict provenance envelopes so dirty
-working trees and stale artifact hashes fail closed. (Empty-fixture skill ablation stubs were
-pruned in `v0.29.0` until replaced by a fixture-backed harness.)
+For runtime agents (opt-in via `has_runtime_agent`), `evals/runtime/` provides the fail-closed
+Plane-2 `pass^k` gate (`just eval-runtime`, emitting `gen_ai.evaluation.result` events) and the
+executable `OWASP ASI01`–`ASI10` suite (`owasp_provider.py --self-test` + Promptfoo config). For
+skill and rule evaluation, `scripts/ablate_skills.py` provides the fixture-backed `tokens_per_pass`
+ablation runner ([ADR-018](../decisions/adrs/adr-018-otel-genai-v010-owasp-asi-and-governance-parity.md)).
 
 ## The bucket axis: how strict is it
 
@@ -164,7 +165,7 @@ flowchart BT
 | **Memory** | What did we deliberately choose to remember forever? | — (adjacent to F3, but curated not automatic) | `.agents/memory/` — git-tracked, one file per insight, `MEMORY.md` index | A (git-tracked) |
 | **Context Engineering** | How does the agent spend fewer tokens re-discovering what's already known? | F3 — Own your Context Window | `graphify` (structure), `ctx` (session recall) | C |
 | **Tools/Skills** | How do new capabilities get provisioned, portably? | — | `.agents/skills/` (SKILL.md open standard) + `.claude/skills` symlink — canonical-then-adapt | C |
-| **Coaching** | How does friction turn into a durable rule? | — (meta: F2/F3 applied reflexively) | `/dev-coach`, `/adversarial-audit`, `/open-code-review-delegate`, `/research`, `/state-machine-audit`, `codeburn`/`abtop` — consumes Memory + Context Engineering + Tools | C |
+| **Coaching** | How does friction turn into a durable rule? | — (meta: F2/F3 applied reflexively) | `/dev-coach`, `/adversarial-audit`, `/open-code-review-delegate`, `/research`, `/state-machine-audit`, `/ub-mode`, `scripts/ablate_skills.py`, `codeburn`/`abtop` — consumes Memory + Context Engineering + Tools | C |
 | **Readiness** | What's provisioned now so it's trivial to activate later? | — | Opt-in `evals/runtime/`, ADLC agent-change gate (`ocr` preview/rules & MCP scan) | D |
 
 ### Determinism is the point of the Foundation group
@@ -327,7 +328,10 @@ function: `just accept` stamps a throwaway project and checks its `just ci` pass
 - [Customers & ICP](customers.md) — who chassis serves and the evidence-tagged assumption log.
 - [Devcontainer persistence](devcontainer-persistence.md) — secret-free, capability-dropped
   devcontainers, credential forwarding, and opt-in egress firewall ([ADR-017](../decisions/adrs/adr-017-secret-free-hardened-devcontainer.md)).
+- [Host credential broker & OS sandbox guide](../how-to/host-credential-broker.md) — vendor-neutral
+  SSH-agent, GitHub App tokens, WIF/STS, Phantom-Token proxy (`CVE-2026-136998`), and OS sandboxes.
 - [ADR log](../decisions/adrs/) — including
   [ADR-008](../decisions/adrs/adr-008-ub-mode-and-pinned-quality-tools.md),
-  [ADR-016](../decisions/adrs/adr-016-delegated-code-review-and-self-dogfooding.md), and
-  [ADR-017](../decisions/adrs/adr-017-secret-free-hardened-devcontainer.md).
+  [ADR-016](../decisions/adrs/adr-016-delegated-code-review-and-self-dogfooding.md),
+  [ADR-017](../decisions/adrs/adr-017-secret-free-hardened-devcontainer.md), and
+  [ADR-018](../decisions/adrs/adr-018-otel-genai-v010-owasp-asi-and-governance-parity.md).

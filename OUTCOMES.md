@@ -1,7 +1,7 @@
 ---
 kind: outcomes-contract
 status: active
-last_reviewed: "2026-12-21"
+last_reviewed: "2026-12-22"
 ---
 
 # Chassis — Outcomes

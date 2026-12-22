@@ -9,6 +9,27 @@ changed, tersely. Anything longer is in git history or an ADR.
 
 ---
 
+## [0.29.0](https://github.com/kaiverse-io/chassis/compare/v0.28.0...v0.29.0) (2026-12-22)
+
+
+### Features
+
+* **review:** embed open-code-review-delegate (OCR `v1.14.17`) CLI, skill, and `adlc-gate.yaml` delegation preview ([#106](https://github.com/kaiverse-io/chassis/issues/106)) ([e744a0c](https://github.com/kaiverse-io/chassis/commit/e744a0c6bfbfe8b57c9413b36f8a90b9dcf055a6))
+* **v0.29:** harden `agent_cli`, enforce `OUTCOMES.md` + `customers.md` contracts, align secret-free capability-dropped devcontainer (`ADR-017`), add anti-drift parity & `ub-mode` CRAP/DRY gates, prune dead bloat, and complete root self-dogfooding ([#108](https://github.com/kaiverse-io/chassis/issues/108)) ([20e3eb5](https://github.com/kaiverse-io/chassis/commit/20e3eb5c4a0bb23d8863f5ccd4842874ec0a4074))
+* **v0.30:** upgrade `agent_contract/telemetry.py` to OTel GenAI `v0.1.0` (`SEP-414` MCP trace context, `chassis.security.finding` namespace), replace Promptfoo stub with executable `OWASP ASI01`–`ASI10` `owasp_provider.py`, make `passk_gate.py` fail closed, add prefix-indexed `check_dry.py`, `ablate_skills.py`, opt-in `PLANS.md` / `feature_list.json`, `host-credential-broker.md`, and non-`feat:` PR hygiene gate (`ADR-018`) ([#109](https://github.com/kaiverse-io/chassis/issues/109)) ([5931938](https://github.com/kaiverse-io/chassis/commit/59319385b72bfcaacb912e98660394a2ff26296d))
+
+
+### Bug Fixes
+
+* **ci:** harden workflows, build `gitleaks 8.30.1` from source (`0` fixable HIGH/CRITICAL Trivy CVEs), enforce `uv` cooldown, and verify public hygiene ([#95](https://github.com/kaiverse-io/chassis/issues/95)) ([#104](https://github.com/kaiverse-io/chassis/issues/104)) ([efb4ca8](https://github.com/kaiverse-io/chassis/commit/efb4ca841ab08b74439ea21322574e200e71121a))
+* **gates:** harden deterministic scanners, opengrep rules, and self-dogfooding ([#105](https://github.com/kaiverse-io/chassis/issues/105)) ([09c9186](https://github.com/kaiverse-io/chassis/commit/09c9186c908f4a920fd7c270464fb0cb30a947ac))
+* **security:** harden `workflow_guard`, MCP scanner, `agent_contract`, and `passk_gate` ([#107](https://github.com/kaiverse-io/chassis/issues/107)) ([890515a](https://github.com/kaiverse-io/chassis/commit/890515af610e307a2d620054fd92620e71fba36f))
+
+
+### Documentation
+
+* sync `README.md`, `template/README.md.jinja`, `CONTRIBUTING.md`, `SECURITY.md`, `OUTCOMES.md`, `customers.md`, `design.md`, and `architecture-and-lifecycle.md` with `v0.29.0` (including `#99`, `#100`, `#103`)
+
 ## [0.28.0](https://github.com/kaiverse-io/chassis/compare/v0.27.2...v0.28.0) (2026-12-07)
 
 
