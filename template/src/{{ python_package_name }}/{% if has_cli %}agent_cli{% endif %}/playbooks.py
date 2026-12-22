@@ -112,12 +112,32 @@ def _parse_inline_metadata(raw: str, meta: dict[str, str]) -> None:
         if ":" not in part:
             continue
         k, v = part.split(":", 1)
-        skey = k.strip()
+        skey = unquote_frontmatter_scalar(k.strip())
         sval = unquote_frontmatter_scalar(v.strip())
         if skey and sval:
             meta[f"metadata.{skey}"] = sval
             if skey == "audience" and "audience" not in meta:
                 meta["audience"] = sval
+
+
+def _parse_frontmatter_field(
+    key: str, raw: str, lines: list[str], idx: int, end: int, meta: dict[str, str]
+) -> int:
+    if _BLOCK_SCALAR_RE.match(raw):
+        block, idx = _consume_indented_block(lines, idx, end)
+        sep = "\n" if raw.startswith("|") else " "
+        meta[key] = sep.join(ln.strip() for ln in block)
+    elif not raw or raw.startswith("#"):
+        sublines, idx = _consume_indented_block(lines, idx, end)
+        if key == "metadata":
+            _parse_metadata_subkeys(sublines, meta)
+    elif key == "metadata" and raw.startswith("{"):
+        stripped_raw = unquote_frontmatter_scalar(raw)
+        if stripped_raw.endswith("}"):
+            _parse_inline_metadata(stripped_raw, meta)
+    else:
+        meta[key] = unquote_frontmatter_scalar(raw)
+    return idx
 
 
 def parse_markdown_frontmatter(text: str) -> tuple[dict[str, str], str]:
@@ -136,18 +156,7 @@ def parse_markdown_frontmatter(text: str) -> tuple[dict[str, str], str]:
         if not match:
             continue
         key, raw = match.group(1), (match.group(2) or "").strip()
-        if _BLOCK_SCALAR_RE.match(raw):
-            block, idx = _consume_indented_block(lines, idx, end)
-            sep = "\n" if raw.startswith("|") else " "
-            meta[key] = sep.join(ln.strip() for ln in block)
-        elif not raw or raw.startswith("#"):
-            sublines, idx = _consume_indented_block(lines, idx, end)
-            if key == "metadata":
-                _parse_metadata_subkeys(sublines, meta)
-        elif key == "metadata" and raw.startswith("{") and raw.endswith("}"):
-            _parse_inline_metadata(raw, meta)
-        else:
-            meta[key] = unquote_frontmatter_scalar(raw)
+        idx = _parse_frontmatter_field(key, raw, lines, idx, end, meta)
     return meta, "\n".join(lines[end + 1 :]).strip()
 
 

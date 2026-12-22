@@ -352,6 +352,7 @@ def evaluate_diff(
     timeout_s: float = 10.0,
     baseline_timeout_s: float = 120.0,
 ) -> tuple[int, dict[str, object]]:
+    threshold: float = min_score if min_score is not None else 0.0
     try:
         threshold = _load_min_score(root) if min_score is None else min_score
         if not math.isfinite(threshold) or not (0.0 < threshold <= 1.0):
