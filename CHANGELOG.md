@@ -9,6 +9,13 @@ changed, tersely. Anything longer is in git history or an ADR.
 
 ---
 
+## [0.30.1](https://github.com/kaiverse-io/chassis/compare/v0.30.0...v0.30.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **ci:** run Alibaba OCR preview on all PRs and patch agent_cli/mutate_diff audit findings ([#114](https://github.com/kaiverse-io/chassis/issues/114)) ([a84fd8e](https://github.com/kaiverse-io/chassis/commit/a84fd8e58edc5ad0515ac04a9f079d95f280a963))
+
 ## [0.30.0](https://github.com/kaiverse-io/chassis/compare/v0.29.0...v0.30.0) (2026-12-22)
 
 
