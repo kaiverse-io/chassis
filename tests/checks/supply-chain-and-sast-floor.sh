@@ -113,12 +113,13 @@ def unsafe(cmd: list[str], data: bytes, url: str, archive: str, xml_str: str) ->
     with tarfile.open(archive) as tf:
         tf.extractall(".")
         tf.extractall(".", filter="fully_trusted")
+        tf.extract("member")
     tempfile.mktemp()
 PY
   bad_count=$(cd "$og_bad" && opengrep scan --config "$sec_rules" . --severity ERROR --json 2>/dev/null \
     | python3 -c 'import json,sys; d=json.load(sys.stdin); print(len(d.get("results", [])))' || echo 0)
-  [ "$bad_count" -ge 9 ] || {
-    echo "FAIL: python-security.yaml found $bad_count ERROR findings on 9-violation fixture (expected >= 9)"
+  [ "$bad_count" -ge 10 ] || {
+    echo "FAIL: python-security.yaml found $bad_count ERROR findings on 10-violation fixture (expected >= 10)"
     exit 1
   }
 
@@ -133,6 +134,7 @@ import tarfile
 import tempfile
 import xml.etree.ElementTree
 import yaml
+import zipfile
 
 
 class Model:
@@ -151,6 +153,8 @@ def safe(cmd: list[str], data: str, url: str, archive: str) -> None:
     xml.etree.ElementTree.Element("root")
     with tarfile.open(archive) as tf:
         tf.extractall(".", filter="data")
+    with zipfile.ZipFile(archive) as zf:
+        zf.extractall(".")
     tempfile.NamedTemporaryFile()
 PY
   cat > "$og_ok/tests/test_ok.py" <<'PY'

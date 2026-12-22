@@ -176,8 +176,12 @@ def _match_split_string_flag(tokens: Sequence[str], j: int) -> str | None:
         return tokens[j + 1]
     if tok.startswith("--split-string="):
         return tok.split("=", 1)[1]
-    if tok.startswith("-S") and len(tok) > 2:
-        return tok[2:]
+    if tok.startswith("-") and not tok.startswith("--") and "S" in tok[1:]:
+        pos = tok.index("S", 1)
+        if pos + 1 < len(tok):
+            return tok[pos + 1 :]
+        if j + 1 < len(tokens):
+            return tokens[j + 1]
     return None
 
 

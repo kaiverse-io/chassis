@@ -51,6 +51,8 @@ def test_shell_guard_blocks_part2_bypasses(tmp_path: pathlib.Path) -> None:
         "uv run sh -c 'mycli deploy'",
         "uv run python3 -c \"import os; os.system('mycli deploy')\"",
         'env -S "mycli deploy"',
+        'env -iS "rm CONSTITUTION.md"',
+        'env -iS "mycli deploy"',
         "env --unset FOO mycli deploy",
         "pipx run mycli deploy",
         "timeout --signal TERM 5 mycli deploy",
@@ -265,3 +267,19 @@ def test_shell_escapes_backticks_resource_entries_and_schema_branches() -> None:
         == []
     )
     assert schemas.validate_schema_document({"$schema": "x", "type": "array", "items": 123})
+    assert schemas.validate_against_schema(
+        [123], {"type": "array", "prefixItems": [False], "items": False}
+    )
+    assert schemas.validate_schema_document({"$schema": "x", "type": "array", "prefixItems": 5})
+    inline_meta, _ = playbooks.parse_markdown_frontmatter(
+        "---\nname: secret\nmetadata: {audience: developer, note: 'a,b'}\n---\n# Body\n"
+    )
+    assert inline_meta["audience"] == "developer"
+    assert (
+        playbooks._parse_playbook(
+            "---\nname: secret\nmetadata: {audience: developer}\n---\n# Body\n",
+            fallback_name="secret",
+            source="test.md",
+        )
+        is None
+    )

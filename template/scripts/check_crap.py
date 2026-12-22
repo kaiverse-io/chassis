@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import math
 import pathlib
 import sys
 from dataclasses import dataclass
@@ -76,6 +77,37 @@ def _load_coverage_map(cov_path: pathlib.Path | None) -> dict[str, tuple[set[int
     return out
 
 
+def _is_stub_function(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """Return True for @overload/@abstractmethod stubs or pass/ellipsis-only bodies."""
+    for dec in node.decorator_list:
+        name = (
+            dec.id
+            if isinstance(dec, ast.Name)
+            else (dec.attr if isinstance(dec, ast.Attribute) else "")
+        )
+        if name in ("overload", "abstractmethod"):
+            return True
+    body = list(node.body)
+    if (
+        body
+        and isinstance(body[0], ast.Expr)
+        and isinstance(body[0].value, ast.Constant)
+        and isinstance(body[0].value.value, str)
+    ):
+        body = body[1:]
+    if not body:
+        return False
+    return all(
+        isinstance(stmt, ast.Pass)
+        or (
+            isinstance(stmt, ast.Expr)
+            and isinstance(stmt.value, ast.Constant)
+            and stmt.value.value is Ellipsis
+        )
+        for stmt in body
+    )
+
+
 def _func_coverage(
     rel: str, start: int, end: int, cov_map: dict[str, tuple[set[int], set[int]]]
 ) -> float | None:
@@ -92,7 +124,7 @@ def _func_coverage(
     miss_in = sum(1 for ln in missing if start <= ln <= end)
     total = exec_in + miss_in
     if total == 0:
-        return 1.0
+        return None
     return exec_in / total
 
 
@@ -106,7 +138,18 @@ def _load_baseline(root: pathlib.Path) -> dict[tuple[str, str], float]:
             continue
         parts = line.split("\t")
         if len(parts) == 3:
-            out[(parts[0], parts[1])] = float(parts[2])
+            try:
+                val = float(parts[2])
+            except ValueError as exc:
+                raise RuntimeError(
+                    f"invalid baseline ceiling {parts[2]!r} for {parts[0]}:{parts[1]}"
+                ) from exc
+            if not math.isfinite(val) or val <= 0.0:
+                raise RuntimeError(
+                    f"non-finite or non-positive baseline ceiling {parts[2]!r} "
+                    f"for {parts[0]}:{parts[1]}"
+                )
+            out[(parts[0], parts[1])] = val
     return out
 
 
@@ -144,12 +187,15 @@ def analyze(
         for node in ast.walk(tree):
             if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
                 continue
+            if _is_stub_function(node):
+                continue
             end_ln = node.end_lineno or node.lineno
+            touch_start = min([node.lineno, *(d.lineno for d in node.decorator_list)])
             cc = cyclomatic_complexity(node)
             cov = _func_coverage(rel, node.lineno, end_ln, cov_map)
             score = crap_score(cc, cov)
             metrics.append(FuncMetric(rel, node.name, node.lineno, end_ln, cc, cov, score))
-            touched = _is_touched(rel, node.lineno, end_ln, changed)
+            touched = _is_touched(rel, touch_start, end_ln, changed)
             ceiling = max_crap if touched else baseline.get((rel, node.name), max_crap)
             if score is None:
                 if require_coverage:

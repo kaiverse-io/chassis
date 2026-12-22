@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import pathlib
 import re
 import sys
@@ -65,24 +66,61 @@ _REQUIRED_PROTECTED_BASE = frozenset(
 )
 _PY_VER_RE = re.compile(r"(\d+\.\d+)")
 _WAIVER_RE = re.compile(r"#\s*parity-waiver:\s*ADR-\d+", re.IGNORECASE)
-_RUNTIME_AGENT_RE = re.compile(r"^\s*has_runtime_agent:\s*(?:true|True)\s*(?:#.*)?$", re.MULTILINE)
-_HAS_CLI_RE = re.compile(r"^\s*has_cli:\s*(?:true|True)\s*(?:#.*)?$", re.MULTILINE)
+_RUNTIME_AGENT_RE = re.compile(
+    r"^\s*has_runtime_agent:\s*true\s*(?:#.*)?$", re.MULTILINE | re.IGNORECASE
+)
+_HAS_CLI_RE = re.compile(r"^\s*has_cli:\s*true\s*(?:#.*)?$", re.MULTILINE | re.IGNORECASE)
 _VALID_BAN_REL_IMPORTS = frozenset({"parents", "all"})
-_TID_SUPPRESSIONS = frozenset({"TID", "TID251"})
+_TID_SUPPRESSIONS = frozenset({"TID", "TID2", "TID25", "TID251"})
+_BROAD_PER_FILE_GLOBS = frozenset({"*", "**", "src/**", "src/**/*.py", "**/*.py", "*.py"})
+_MYPY_STRICT_BOOLS = (
+    "disallow_untyped_defs",
+    "disallow_incomplete_defs",
+    "check_untyped_defs",
+    "no_implicit_optional",
+    "warn_return_any",
+)
+
+
+def _strip_toml_comment(line: str) -> str:
+    quote: str | None = None
+    escaped = False
+    for idx, ch in enumerate(line):
+        if escaped:
+            escaped = False
+            continue
+        if quote == '"' and ch == "\\":
+            escaped = True
+            continue
+        if quote is not None:
+            if ch == quote:
+                quote = None
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+        elif ch == "#":
+            return line[:idx]
+    return line
+
+
+def _parse_toml_header(line: str) -> str | None:
+    cleaned = _strip_toml_comment(line).strip()
+    if cleaned.startswith("[[") and cleaned.endswith("]]"):
+        return cleaned[2:-2].strip()
+    if cleaned.startswith("[") and cleaned.endswith("]"):
+        return cleaned[1:-1].strip()
+    return None
 
 
 def _extract_toml_section(raw_text: str, header: str) -> str:
-    """Return raw TOML text belonging to [header] and its sub-tables."""
-    lines = raw_text.splitlines()
+    """Return raw TOML text belonging to [header], [[header]], and sub-tables."""
     captured: list[str] = []
     active = False
     prefix = f"{header}."
-    exact = f"[{header}]"
-    for line in lines:
-        stripped = line.strip()
-        if stripped.startswith("[") and stripped.endswith("]"):
-            name = stripped[1:-1].strip()
-            active = stripped == exact or name.startswith(prefix)
+    for line in raw_text.splitlines():
+        name = _parse_toml_header(line)
+        if name is not None:
+            active = name == header or name.startswith(prefix)
             if active:
                 captured.append(line)
             continue
@@ -95,15 +133,31 @@ def _check_mypy_codes(mypy_cfg: dict[str, object], raw_text: str) -> list[str]:
     section = _extract_toml_section(raw_text, "tool.mypy")
     if _WAIVER_RE.search(section):
         return []
+    errors: list[str] = []
     raw_codes = mypy_cfg.get("enable_error_code", [])
     enabled = {str(item) for item in raw_codes} if isinstance(raw_codes, list) else set()
     missing = sorted(_REQUIRED_MYPY_ERROR_CODES - enabled)
     if missing:
-        return [
+        errors.append(
             "::error file=pyproject.toml::[tool.mypy] enable_error_code missing chassis baseline "
             f"codes: {', '.join(missing)} (add them back or cite '# parity-waiver: ADR-NNN')."
-        ]
-    return []
+        )
+    for key in _MYPY_STRICT_BOOLS:
+        if mypy_cfg.get(key) is False:
+            errors.append(
+                f"::error file=pyproject.toml::[tool.mypy] {key} = false weakens strict = true "
+                "(remove or cite '# parity-waiver: ADR-NNN')."
+            )
+    overrides = mypy_cfg.get("overrides", [])
+    if isinstance(overrides, list):
+        for entry in overrides:
+            if isinstance(entry, dict) and entry.get("ignore_errors") is True:
+                mod = entry.get("module", "<unknown>")
+                errors.append(
+                    f"::error file=pyproject.toml::[[tool.mypy.overrides]] ignores errors for "
+                    f"{mod!r} (remove or cite '# parity-waiver: ADR-NNN')."
+                )
+    return errors
 
 
 def _check_tidy_imports(ruff_cfg: dict[str, object], raw_text: str) -> list[str]:
@@ -121,6 +175,16 @@ def _check_tidy_imports(ruff_cfg: dict[str, object], raw_text: str) -> list[str]
             "::error file=pyproject.toml::[tool.ruff.lint] ignore disables banned-api "
             f"enforcement ({', '.join(suppressed)}) — remove or cite '# parity-waiver: ADR-NNN'."
         )
+    pfi = lint_dict.get("per-file-ignores", {})
+    if isinstance(pfi, dict):
+        for pat, rules in pfi.items():
+            if str(pat) in _BROAD_PER_FILE_GLOBS and isinstance(rules, list):
+                bad = sorted(_TID_SUPPRESSIONS & {str(r) for r in rules})
+                if bad:
+                    errors.append(
+                        f"::error file=pyproject.toml::[tool.ruff.lint.per-file-ignores] "
+                        f"{pat!r} broadly disables banned-api ({', '.join(bad)})."
+                    )
     tidy = lint_dict.get("flake8-tidy-imports", {})
     if not isinstance(tidy, dict):
         tidy = {}
@@ -141,6 +205,37 @@ def _check_tidy_imports(ruff_cfg: dict[str, object], raw_text: str) -> list[str]
     return errors
 
 
+def _check_mutation_floor(data: dict[str, object], raw_text: str) -> list[str]:
+    project = data.get("project", {})
+    pkg = (
+        str(project.get("name", "")).strip().replace("-", "_") if isinstance(project, dict) else ""
+    )
+    if not pkg:
+        return []
+    section = _extract_toml_section(raw_text, f"tool.{pkg}.anti_slop")
+    if _WAIVER_RE.search(section):
+        return []
+    tool = data.get("tool", {})
+    pkg_cfg = tool.get(pkg, {}) if isinstance(tool, dict) else {}
+    anti_slop = pkg_cfg.get("anti_slop") if isinstance(pkg_cfg, dict) else None
+    if not isinstance(anti_slop, dict) or "min_diff_mutation_score" not in anti_slop:
+        return []
+    raw = anti_slop["min_diff_mutation_score"]
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return [
+            f"::error file=pyproject.toml::[tool.{pkg}.anti_slop] "
+            f"min_diff_mutation_score must be a number in [0.75, 1.0] (got {raw!r})."
+        ]
+    val = float(raw)
+    if not math.isfinite(val) or val < 0.75 or val > 1.0:
+        return [
+            f"::error file=pyproject.toml::[tool.{pkg}.anti_slop] "
+            f"min_diff_mutation_score ({raw!r}) below chassis floor 0.75 "
+            "(raise it or cite '# parity-waiver: ADR-NNN')."
+        ]
+    return []
+
+
 def _check_agent_cli(root: pathlib.Path, data: dict[str, object], raw_text: str) -> list[str]:
     project = data.get("project", {})
     pkg = (
@@ -152,8 +247,14 @@ def _check_agent_cli(root: pathlib.Path, data: dict[str, object], raw_text: str)
     answers_text = (
         answers.read_text(encoding="utf-8", errors="replace") if answers.is_file() else ""
     )
-    has_cli = bool(answers_text and _HAS_CLI_RE.search(answers_text))
-    has_runtime = bool(answers_text and _RUNTIME_AGENT_RE.search(answers_text))
+    has_cli = bool(
+        (answers_text and _HAS_CLI_RE.search(answers_text))
+        or (root / "src" / pkg / "agent_cli").is_dir()
+    )
+    has_runtime = bool(
+        (answers_text and _RUNTIME_AGENT_RE.search(answers_text))
+        or (root / "src" / pkg / "agent_contract").is_dir()
+    )
     tool = data.get("tool", {})
     pkg_cfg = tool.get(pkg, {}) if isinstance(tool, dict) else {}
     cli_cfg = pkg_cfg.get("agent_cli") if isinstance(pkg_cfg, dict) else None
@@ -233,6 +334,7 @@ def _check_pyproject(root: pathlib.Path) -> list[str]:
             )
     errors.extend(_check_mypy_codes(mypy_cfg, raw_text))
     errors.extend(_check_tidy_imports(ruff_cfg, raw_text))
+    errors.extend(_check_mutation_floor(data, raw_text))
     errors.extend(_check_agent_cli(root, data, raw_text))
     errors.extend(_check_py_versions(data, ruff_cfg, mypy_cfg))
     return errors

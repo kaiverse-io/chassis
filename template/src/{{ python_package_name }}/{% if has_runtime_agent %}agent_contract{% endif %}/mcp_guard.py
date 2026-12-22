@@ -12,9 +12,12 @@ import hashlib
 import hmac
 import json
 import pathlib
+import re
 import unicodedata
 from collections.abc import Mapping, Sequence
 from typing import Any
+
+_ASCII_HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
 _INVISIBLE_FILLERS: frozenset[int] = frozenset(
     {
@@ -143,9 +146,10 @@ def load_pins(path: pathlib.Path) -> dict[str, str]:
         raise ValueError(f"{path}: pin manifest must be a JSON object")
     pins: dict[str, str] = {}
     for k, v in raw.items():
-        if not isinstance(k, str) or not k.strip() or not isinstance(v, str) or len(v) != 64:
+        if not isinstance(k, str) or not k.strip() or not isinstance(v, str):
             raise ValueError(f"{path}: invalid pin entry for {k!r}")
-        int(v, 16)
+        if not _ASCII_HEX64_RE.fullmatch(v):
+            raise ValueError(f"{path}: invalid pin entry for {k!r}")
         pins[k] = v.lower()
     return pins
 

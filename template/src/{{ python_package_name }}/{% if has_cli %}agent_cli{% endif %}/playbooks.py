@@ -86,6 +86,40 @@ def _parse_metadata_subkeys(sublines: list[str], meta: dict[str, str]) -> None:
                 meta["audience"] = sval
 
 
+def _split_flow_items(inner: str) -> list[str]:
+    parts: list[str] = []
+    buf: list[str] = []
+    quote: str | None = None
+    for ch in inner:
+        if quote is not None:
+            buf.append(ch)
+            if ch == quote:
+                quote = None
+        elif ch in ('"', "'"):
+            quote = ch
+            buf.append(ch)
+        elif ch == ",":
+            parts.append("".join(buf))
+            buf = []
+        else:
+            buf.append(ch)
+    parts.append("".join(buf))
+    return parts
+
+
+def _parse_inline_metadata(raw: str, meta: dict[str, str]) -> None:
+    for part in _split_flow_items(raw.strip()[1:-1]):
+        if ":" not in part:
+            continue
+        k, v = part.split(":", 1)
+        skey = k.strip()
+        sval = unquote_frontmatter_scalar(v.strip())
+        if skey and sval:
+            meta[f"metadata.{skey}"] = sval
+            if skey == "audience" and "audience" not in meta:
+                meta["audience"] = sval
+
+
 def parse_markdown_frontmatter(text: str) -> tuple[dict[str, str], str]:
     """Parse YAML frontmatter (including nested `metadata.audience`) and body text."""
     lines = text.lstrip("\ufeff").splitlines()
@@ -110,6 +144,8 @@ def parse_markdown_frontmatter(text: str) -> tuple[dict[str, str], str]:
             sublines, idx = _consume_indented_block(lines, idx, end)
             if key == "metadata":
                 _parse_metadata_subkeys(sublines, meta)
+        elif key == "metadata" and raw.startswith("{") and raw.endswith("}"):
+            _parse_inline_metadata(raw, meta)
         else:
             meta[key] = unquote_frontmatter_scalar(raw)
     return meta, "\n".join(lines[end + 1 :]).strip()

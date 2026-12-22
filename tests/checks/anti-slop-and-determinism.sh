@@ -303,6 +303,7 @@ rm -f "src/$pkg/untracked_mod.py"
 bad_fsm=$(mktemp -d)
 trap 'rm -rf "$work" "$slop" "$bypass" "$bad_enforcer" "$bad_fsm"' EXIT
 cp -a "$work/." "$bad_fsm/"
+rm -f "$bad_fsm/docs/models/order.fsm.json" "$bad_fsm/docs/models/order.mmd"
 mkdir -p "$bad_fsm/docs/models"
 bad_sha=$(cd "$bad_fsm" && git rev-parse HEAD)
 cat > "$bad_fsm/docs/models/bad.fsm.json" <<JSON
@@ -314,18 +315,49 @@ cat > "$bad_fsm/docs/models/bad.fsm.json" <<JSON
   "transitions": [{"from": "A", "to": "B", "action": "go", "guard": "ok"}]
 }
 JSON
-if (cd "$bad_fsm" && python3 scripts/check_formal_models.py >/dev/null 2>&1); then
+cat > "$bad_fsm/docs/models/bad.mmd" <<'MMD'
+stateDiagram-v2
+    [*] --> A
+    A --> B: go [ok]
+    B --> [*]
+MMD
+bad_out=$(cd "$bad_fsm" && python3 scripts/check_formal_models.py 2>&1) && {
   echo "FAIL: check_formal_models.py accepted covers without any code path"
   exit 1
-fi
+}
+printf '%s' "$bad_out" | grep -q 'must include at least one code path' || {
+  echo "FAIL: unexpected diagnostic for bad.fsm.json: $bad_out"
+  exit 1
+}
 
-# Disguised non-code path (scripts/../README.md) must also be rejected.
+# Disguised non-code path (scripts/../README.md) must also be rejected with the exact diagnostic.
 disguised_fsm="$work/disguised_fsm"
 cp -a "$bad_fsm/." "$disguised_fsm/"
 sed 's/"README.md"/"scripts\/..\/README.md"/' "$disguised_fsm/docs/models/bad.fsm.json" > "$disguised_fsm/d.tmp"
 mv "$disguised_fsm/d.tmp" "$disguised_fsm/docs/models/bad.fsm.json"
-if (cd "$disguised_fsm" && python3 scripts/check_formal_models.py >/dev/null 2>&1); then
+disg_out=$(cd "$disguised_fsm" && python3 scripts/check_formal_models.py 2>&1) && {
   echo "FAIL: check_formal_models.py accepted disguised non-code covers path"
+  exit 1
+}
+printf '%s' "$disg_out" | grep -q 'must include at least one code path' || {
+  echo "FAIL: unexpected diagnostic for disguised_fsm: $disg_out"
+  exit 1
+}
+
+# Arbitrary chart_file outside model directories must be rejected even with --write-charts.
+evil_chart="$work/evil_chart"
+cp -a "$bad_fsm/." "$evil_chart/"
+cat > "$evil_chart/docs/models/evil.fsm.json" <<JSON
+{
+  "covers": ["src/$pkg/pricing.py"],
+  "chart_file": ".git/config",
+  "initial": "A",
+  "terminal": ["B"],
+  "transitions": [{"from": "A", "to": "B", "action": "go"}]
+}
+JSON
+if (cd "$evil_chart" && python3 scripts/check_formal_models.py --write-charts >/dev/null 2>&1); then
+  echo "FAIL: check_formal_models.py allowed chart_file=.git/config"
   exit 1
 fi
 

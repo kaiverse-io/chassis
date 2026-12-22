@@ -169,4 +169,49 @@ if python3 "$tmpdir/scripts/check_crap.py" --root "$crap_git" --coverage coverag
   exit 1
 fi
 
+# Non-finite baseline ceiling must fail closed (exit 2).
+printf 'src/mod.py\tlegacy_ok\tnan\n' > "$crap_git/.crap-baseline.txt"
+if python3 "$tmpdir/scripts/check_crap.py" --root "$crap_git" --coverage coverage.json src >/dev/null 2>&1; then
+  echo "FAIL: check_crap.py allowed NaN baseline ceiling"
+  exit 1
+else
+  nb_rc=$?
+  [ "$nb_rc" -eq 2 ] || { echo "FAIL: check_crap.py NaN baseline exited $nb_rc (expected 2)"; exit 1; }
+fi
+
+# Stub functions (@overload / Protocol pass / ...) pass --require-coverage; non-stub pragma fails.
+stub_dir="$work/stub_dir"
+mkdir -p "$stub_dir/src"
+cat > "$stub_dir/src/stubs.py" <<'PY'
+from typing import Protocol, overload
+
+@overload
+def f(x: int) -> int: ...
+@overload
+def f(x: str) -> str: ...
+def f(x: int | str) -> int | str:
+    return x
+
+class P(Protocol):
+    def run(self) -> None:
+        ...
+PY
+cat > "$stub_dir/coverage.json" <<'JSON'
+{"files":{"src/stubs.py":{"executed_lines":[7,8],"missing_lines":[]}}}
+JSON
+python3 "$tmpdir/scripts/check_crap.py" --root "$stub_dir" --coverage coverage.json --require-coverage src >/dev/null || {
+  echo "FAIL: check_crap.py rejected @overload/Protocol stub under --require-coverage"
+  exit 1
+}
+cat > "$stub_dir/src/stubs.py" <<'PY'
+def hidden(x: int) -> int:  # pragma: no cover
+    if x > 0:
+        return 1
+    return 0
+PY
+if python3 "$tmpdir/scripts/check_crap.py" --root "$stub_dir" --coverage coverage.json --require-coverage src >/dev/null 2>&1; then
+  echo "FAIL: check_crap.py accepted unmeasured non-stub function under --require-coverage"
+  exit 1
+fi
+
 echo "ok: ub-mode skill and stdlib CRAP/DRY negative exploit tests verified"

@@ -110,6 +110,49 @@ if (cd "$no_cli_tbl" && python3 scripts/check_chassis_parity.py >/dev/null 2>&1)
   exit 1
 fi
 
+rm -f "$no_cli_tbl/.copier-answers.yml"
+mkdir -p "$no_cli_tbl/src/cli_parity/agent_cli"
+if (cd "$no_cli_tbl" && python3 scripts/check_chassis_parity.py >/dev/null 2>&1); then
+  echo "FAIL: check_chassis_parity.py bypassed agent_cli check when .copier-answers.yml was deleted"
+  exit 1
+fi
+
+bad_tid2="$work/bad_tid2"
+cp -a "$tmpdir/." "$bad_tid2/"
+sed 's/^ignore = \[/ignore = ["TID2", /' "$bad_tid2/pyproject.toml" > "$bad_tid2/p.tmp" && mv "$bad_tid2/p.tmp" "$bad_tid2/pyproject.toml"
+if (cd "$bad_tid2" && python3 scripts/check_chassis_parity.py >/dev/null 2>&1); then
+  echo "FAIL: check_chassis_parity.py allowed TID2 in ruff lint.ignore"
+  exit 1
+fi
+
+bad_pfi="$work/bad_pfi"
+cp -a "$tmpdir/." "$bad_pfi/"
+python3 - "$bad_pfi/pyproject.toml" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+p.write_text(p.read_text().replace("[tool.ruff.lint.per-file-ignores]\n", '[tool.ruff.lint.per-file-ignores]\n"src/**" = ["TID251"]\n'))
+PY
+if (cd "$bad_pfi" && python3 scripts/check_chassis_parity.py >/dev/null 2>&1); then
+  echo "FAIL: check_chassis_parity.py allowed broad src/** TID251 per-file-ignore"
+  exit 1
+fi
+
+bad_mut_floor="$work/bad_mut_floor"
+cp -a "$tmpdir/." "$bad_mut_floor/"
+sed 's/^min_diff_mutation_score = 0.75$/min_diff_mutation_score = 0.0/' "$bad_mut_floor/pyproject.toml" > "$bad_mut_floor/p.tmp" && mv "$bad_mut_floor/p.tmp" "$bad_mut_floor/pyproject.toml"
+if (cd "$bad_mut_floor" && python3 scripts/check_chassis_parity.py >/dev/null 2>&1); then
+  echo "FAIL: check_chassis_parity.py allowed min_diff_mutation_score = 0.0"
+  exit 1
+fi
+
+bad_strict="$work/bad_strict"
+cp -a "$tmpdir/." "$bad_strict/"
+sed 's/^strict = true$/strict = true\ndisallow_untyped_defs = false/' "$bad_strict/pyproject.toml" > "$bad_strict/p.tmp" && mv "$bad_strict/p.tmp" "$bad_strict/pyproject.toml"
+if (cd "$bad_strict" && python3 scripts/check_chassis_parity.py >/dev/null 2>&1); then
+  echo "FAIL: check_chassis_parity.py allowed disallow_untyped_defs = false"
+  exit 1
+fi
+
 grep -q '^ci-wheel:' "$tmpdir/justfile" || {
   echo "FAIL: template justfile missing ci-wheel recipe"
   exit 1
