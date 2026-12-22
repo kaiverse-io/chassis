@@ -1,0 +1,113 @@
+"""Tests for OTel GenAI v0.1.0 telemetry builders, MCP _meta propagation, and eval events."""
+
+from __future__ import annotations
+
+import pytest
+
+from {{ python_package_name }}.agent_contract import telemetry
+
+VALID_TP = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+
+
+def test_span_builders_and_no_synthetic_conversation_id() -> None:
+    inf = telemetry.client_inference_span(
+        provider="openai",
+        request_model="gpt-4o",
+        finish_reasons=["stop"],
+        input_tokens=10,
+        output_tokens=5,
+        failed=True,
+    )
+    assert inf.name == "gen_ai.client.inference"
+    assert inf.kind == "CLIENT"
+    assert telemetry.CONVERSATION_ID not in inf.attributes
+    assert inf.attributes[telemetry.ERROR_TYPE] == "_OTHER"
+    assert inf.attributes[telemetry.RESPONSE_FINISH_REASONS] == ["stop"]
+
+    inv_int = telemetry.invoke_agent_span(agent_name="helper", internal=True)
+    assert inv_int.name == "gen_ai.invoke_agent.internal" and inv_int.kind == "INTERNAL"
+    inv_cli = telemetry.invoke_agent_span(agent_name="helper", internal=False, conversation_id="c1")
+    assert inv_cli.name == "gen_ai.client.invoke_agent" and inv_cli.kind == "CLIENT"
+    assert inv_cli.attributes[telemetry.CONVERSATION_ID] == "c1"
+
+    tool = telemetry.execute_tool_span(
+        tool_name="load",
+        subtype="load_skill",
+        skill_name="research",
+    )
+    assert tool.name == "gen_ai.execute_tool.load_skill"
+    assert tool.kind == "INTERNAL"
+    assert tool.attributes[telemetry.SKILL_NAME] == "research"
+
+    xfer = telemetry.execute_tool_span(
+        tool_name="handoff",
+        subtype="transfer",
+        transfer_target="reviewer",
+        transfer_mode="delegate",
+    )
+    assert xfer.name == "gen_ai.execute_tool.transfer"
+    assert xfer.attributes[telemetry.TRANSFER_TARGET_NAME] == "reviewer"
+
+    plan = telemetry.plan_span(agent_name="planner", error_type="   ")
+    assert plan.name == "gen_ai.plan.internal"
+    assert plan.attributes[telemetry.ERROR_TYPE] == "_OTHER"
+
+    with pytest.raises(ValueError, match="non-empty"):
+        telemetry.invoke_agent_span(agent_name="helper", conversation_id="   ")
+
+
+def test_mcp_trace_context_roundtrip_and_reject_invalid() -> None:
+    assert telemetry.validate_traceparent(VALID_TP) is True
+    for bad in (
+        "not-a-traceparent",
+        "ff-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+        "00-00000000000000000000000000000000-00f067aa0ba902b7-01",
+        "00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01",
+    ):
+        assert telemetry.validate_traceparent(bad) is False
+        with pytest.raises(ValueError, match="invalid W3C traceparent"):
+            telemetry.inject_mcp_trace_context({"name": "t"}, traceparent=bad)
+
+    injected = telemetry.inject_mcp_trace_context(
+        {"name": "search"},
+        traceparent=VALID_TP,
+        tracestate="vendor=ok",
+        baggage="tenant=t1",
+    )
+    assert injected["_meta"]["traceparent"] == VALID_TP
+    extracted = telemetry.extract_mcp_trace_context(injected)
+    assert extracted == {
+        "traceparent": VALID_TP,
+        "tracestate": "vendor=ok",
+        "baggage": "tenant=t1",
+    }
+    assert telemetry.extract_mcp_trace_context({"_meta": {"traceparent": "bad"}}) == {}
+    assert telemetry.extract_mcp_trace_context({}) == {}
+
+
+def test_metrics_eval_and_guardrail_events() -> None:
+    rec = telemetry.metric_record(
+        telemetry.METRIC_INVOKE_AGENT_DURATION,
+        1.25,
+        "s",
+        {telemetry.AGENT_NAME: "helper"},
+    )
+    assert rec["name"] == "gen_ai.invoke_agent.duration" and rec["unit"] == "s"
+
+    ev = telemetry.evaluation_result_event(
+        name="pass_hat_k",
+        score_value=0.95,
+        score_label="pass",
+        definition_sha256="abc",
+    )
+    assert ev["name"] == "gen_ai.evaluation.result"
+    assert ev["attributes"][telemetry.AGENT_DEFINITION_SHA256] == "abc"
+
+    gf = telemetry.guardrail_finding_event(
+        guardrail_name="ifc_sink",
+        outcome="block",
+        category="ASI01",
+        severity="high",
+    )
+    assert gf["name"] == "chassis.security.finding"
+    assert gf["attributes"][telemetry.GUARDRAIL_OUTCOME] == "block"
