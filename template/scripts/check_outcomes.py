@@ -14,8 +14,22 @@ _VALID_EVIDENCE = frozenset({"observed", "inferred", "hypothesis", "unknown"})
 _VALID_STATUS = frozenset({"draft", "active"})
 _PLACEHOLDERS = frozenset(
     {
-        "", "tbd", "todo", "fixme", "n/a", "na", "none", "fill me",
-        "placeholder", "filled", "example", "...", "-", "—", "???", "xxx",
+        "",
+        "tbd",
+        "todo",
+        "fixme",
+        "n/a",
+        "na",
+        "none",
+        "fill me",
+        "placeholder",
+        "filled",
+        "example",
+        "...",
+        "-",
+        "—",
+        "???",
+        "xxx",
     }
 )
 _SEP_RE = re.compile(r"^\s*\|[\s:|-]+\|\s*$")
@@ -304,33 +318,30 @@ def _validate_active_contracts(
     defined_personas: set[str],
     errors: list[str],
 ) -> None:
-    for label, txt in (("OUTCOMES.md", o_text), ("docs/explanation/customers.md", c_text)):
+    o_doc, c_doc = "OUTCOMES.md", "docs/explanation/customers.md"
+    for label, txt in ((o_doc, o_text), (c_doc, c_text)):
         if "<!--" in txt or "-->" in txt:
             errors.append(f"::error file={label}::active file still has HTML comment placeholders")
     o_icp_body = _section_body(o_text, "ICP & personas")
     c_icp_body = _section_body(c_text, "Ideal Customer Profile (ICP)")
-    _check_prose_section(
-        "OUTCOMES.md", _section_body(o_text, "Working backwards"), "Working backwards", errors
-    )
-    _check_bullet_value("OUTCOMES.md", o_icp_body, "Target ICP", errors)
-    _check_bullet_value("OUTCOMES.md", o_icp_body, "Non-ICP", errors)
-    _check_bullet_value("OUTCOMES.md", _section_body(o_text, "North Star"), "North Star", errors)
-    _check_prose_section(
-        "OUTCOMES.md",
-        _section_body(o_text, "Sunset and prune triggers"),
-        "Sunset and prune triggers",
-        errors,
-    )
-    _check_bullet_value("docs/explanation/customers.md", c_icp_body, "Primary segment", errors)
-    _check_bullet_value("docs/explanation/customers.md", c_icp_body, "Non-ICP", errors)
+    for sec in ("Working backwards", "Sunset and prune triggers"):
+        _check_prose_section(o_doc, _section_body(o_text, sec), sec, errors)
+    for label, body, bullet in (
+        (o_doc, o_icp_body, "Target ICP"),
+        (o_doc, o_icp_body, "Non-ICP"),
+        (o_doc, _section_body(o_text, "North Star"), "North Star"),
+        (c_doc, c_icp_body, "Primary segment"),
+        (c_doc, c_icp_body, "Non-ICP"),
+    ):
+        _check_bullet_value(label, body, bullet, errors)
     for label, key, mcols, tname, ucol in (
-        ("OUTCOMES.md", "o_icp", 4, "ICP & personas", None),
-        ("OUTCOMES.md", "o_kpi", 7, "KPIs", 4),
-        ("OUTCOMES.md", "o_gr", 4, "Guardrail counter-metrics", None),
-        ("OUTCOMES.md", "o_disc", 5, "Discovery & assumption log", None),
-        ("docs/explanation/customers.md", "c_per", 5, "Personas", None),
-        ("docs/explanation/customers.md", "c_disc", 6, "Discovery & Assumption Log", None),
-        ("docs/explanation/customers.md", "c_evo", 3, "Evolution Log", None),
+        (o_doc, "o_icp", 4, "ICP & personas", None),
+        (o_doc, "o_kpi", 7, "KPIs", 4),
+        (o_doc, "o_gr", 4, "Guardrail counter-metrics", None),
+        (o_doc, "o_disc", 5, "Discovery & assumption log", None),
+        (c_doc, "c_per", 5, "Personas", None),
+        (c_doc, "c_disc", 6, "Discovery & Assumption Log", None),
+        (c_doc, "c_evo", 3, "Evolution Log", None),
     ):
         _check_active_rows(
             label,
@@ -342,14 +353,12 @@ def _validate_active_contracts(
         )
     for row in tables["c_evo"]:
         if row and not _valid_iso_date(row[0]):
-            errors.append(
-                f"::error file=docs/explanation/customers.md::Evolution Log date {row[0]!r} invalid"
-            )
+            errors.append(f"::error file={c_doc}::Evolution Log date {row[0]!r} invalid")
     for label, key, col, tname in (
-        ("OUTCOMES.md", "o_icp", 0, "ICP & personas"),
-        ("OUTCOMES.md", "o_kpi", 1, "KPIs"),
-        ("OUTCOMES.md", "o_disc", 1, "Discovery & assumption log"),
-        ("docs/explanation/customers.md", "c_disc", 2, "Discovery & Assumption Log"),
+        (o_doc, "o_icp", 0, "ICP & personas"),
+        (o_doc, "o_kpi", 1, "KPIs"),
+        (o_doc, "o_disc", 1, "Discovery & assumption log"),
+        (c_doc, "c_disc", 2, "Discovery & Assumption Log"),
     ):
         _check_persona_refs(label, tables[key], col, defined_personas, tname, errors)
 
@@ -468,8 +477,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     root = args.root.resolve()
     if args.pr_gate:
-        title = os.environ.get("PR_TITLE", "")
-        body = os.environ.get("PR_BODY", "")
+        title, body = os.environ.get("PR_TITLE", ""), os.environ.get("PR_BODY", "")
         author = os.environ.get("PR_AUTHOR", "")
         is_draft = os.environ.get("PR_DRAFT", "").strip().lower() == "true"
         errors = validate_pr_gate(root, title, body, author=author, is_draft=is_draft)
@@ -482,13 +490,8 @@ def main(argv: list[str] | None = None) -> int:
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
-    if status == "draft":
-        print(
-            "OUTCOMES.md & docs/explanation/customers.md: status=draft "
-            "(Day-0 structure valid; feat: PRs are blocked until both are status: active)."
-        )
-    else:
-        print("OUTCOMES.md & docs/explanation/customers.md: active contracts verified.")
+    msg = "active contracts verified." if status == "active" else "status=draft (Day-0 valid)."
+    print(f"OUTCOMES.md & docs/explanation/customers.md: {msg}")
     return 0
 
 

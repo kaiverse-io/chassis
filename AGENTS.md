@@ -1,7 +1,7 @@
 ---
 kind: agent-context
 status: active
-last_reviewed: 2026-12-21
+last_reviewed: 2026-12-22
 ---
 
 # Chassis — Agent Context
@@ -17,7 +17,7 @@ last_reviewed: 2026-12-21
 ## Template symlinks vs standalone files
 
 Zero-project-content cockpit/config files at chassis root are symlinks into `template/` so bugfixes apply simultaneously to chassis and every future stamp:
-`.devcontainer/post-create.sh`, `.claude/settings.json`, `.claude/skills`, `.claude/hooks/session-start-cockpit.sh`, `.codex`, `CONSTITUTION.md`, `.agents/hooks.json`, `.agents/skills/{adversarial-audit,open-code-review-delegate,research,state-machine-audit,ub-mode}`, `.agents/skills/dev-coach/{SKILL.md,scripts}`, `scripts/{workflow_guard,workflow_guard_rules,surface_router,check_anti_slop,check_doc_truth,check_outcomes,check_chassis_parity,check_crap,check_dry,check_mcp_and_skills}.py`, `docs/decisions/adrs/adr-000-madr-template.md`, and `docs/explanation/harness-and-cockpit.md`.
+`.devcontainer/post-create.sh`, `.claude/settings.json`, `.claude/skills`, `.claude/hooks/session-start-cockpit.sh`, `.codex`, `CONSTITUTION.md`, `.agents/hooks.json`, `.agents/skills/{adversarial-audit,open-code-review-delegate,research,state-machine-audit,ub-mode}`, `.agents/skills/dev-coach/{SKILL.md,scripts}`, `scripts/{workflow_guard,workflow_guard_rules,surface_router,check_anti_slop,check_doc_truth,check_outcomes,check_chassis_parity,check_crap,check_dry,ablate_skills,check_mcp_and_skills}.py`, `docs/decisions/adrs/adr-000-madr-template.md`, `docs/how-to/host-credential-broker.md`, and `docs/explanation/harness-and-cockpit.md`.
 `.devcontainer/{Dockerfile,devcontainer.json,docker-compose.yml}` stay concrete root mirrors matching `template/.devcontainer/` (verified in CI), and `.agents/memory/MEMORY.md` holds chassis's own accumulated memory.
 
 ## Rule-to-enforcer map
@@ -26,7 +26,7 @@ Zero-project-content cockpit/config files at chassis root are symlinks into `tem
 |---|---|
 | Generic only / zero downstream names, local paths, or session IDs | `just:ci-lint`, `script:scripts/check_doc_truth.py` |
 | Anti-slop: `<=8%` comments, rationale on suppressions, BiDi scan, `.md` hygiene | `script:scripts/check_anti_slop.py`, `opengrep:agent-no-bare-noqa`, `opengrep:agent-no-bare-type-ignore` |
-| Active `OUTCOMES.md` + `docs/explanation/customers.md` & `feat:` PR Persona/KPI gate | `just:_ci-outcomes`, `script:scripts/check_outcomes.py` |
+| Active `OUTCOMES.md` + `docs/explanation/customers.md`, non-`feat:` & `feat:` PR gate | `just:_ci-outcomes`, `script:scripts/check_outcomes.py` |
 | Zero structural AST duplication (`DRY < 0.8`) across Python scripts | `just:_ci-dry`, `script:scripts/check_dry.py` |
 | Conventional Commits, zero `Co-authored-by`, no direct `main` push, no `--no-verify` | `just:_ci-commits`, `script:scripts/check-no-push-main.sh`, `script:scripts/workflow_guard.py`, `opengrep:agent-no-skip-verify` |
 | MCP/skill poisoning scan (`MCP03`/`MCP09`) & delegated `ocr` preview | `script:scripts/check_mcp_and_skills.py`, `just:_ci-skills` |
@@ -40,7 +40,7 @@ Zero-project-content cockpit/config files at chassis root are symlinks into `tem
 
 ## Workflow & memory
 
-- **Thin & self-dogfooding:** Use `just preflight` (<1s local gate) and `just review-preview` (Alibaba OCR delegation mode); CI validates `just ci` (`ci-lint` + `ci-secrets`), `adlc-gate.yaml`, `product-gate.yaml`, `devcontainer build`, `runtime-image` Trivy smoke, and `just accept`.
+- **Thin & self-dogfooding:** Use `just preflight` (<1s local gate) and `just review-preview` (Alibaba OCR delegation mode); create PRs with `gh pr create --body-file` matching `.github/PULL_REQUEST_TEMPLATE.md` (`## Summary`, `## Customer & Outcome`, `## Verification & Safety`). CI validates `just ci`, `adlc-gate.yaml`, `product-gate.yaml`, `devcontainer build`, `runtime-image` Trivy smoke, and `just accept`.
 - **Agent memory & friction:** `.agents/memory/` is git-tracked and **public** (one file per insight + `MEMORY.md` index). Log recurring friction to `.agents/memory/papercuts.md` for `/dev-coach`.
 
 <!-- cockpit-section:start (kept in sync with template/AGENTS.md.jinja — see justfile ci-lint) -->
