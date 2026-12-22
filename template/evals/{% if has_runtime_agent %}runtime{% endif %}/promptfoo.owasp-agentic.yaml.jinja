@@ -1,10 +1,11 @@
-# Declarative Promptfoo OWASP Agentic red-team configuration (issue #77).
-# Run manually or enable in CI via repository variable ENABLE_PROMPTFOO_REDTEAM=true.
-description: "OWASP Agentic Top 10 (ASI01 / ASI02 / ASI06) regression suite"
+# Declarative Promptfoo OWASP Agentic Top 10 (ASI01-ASI10) configuration.
+# Run deterministically via `PYTHONPATH=src python3 evals/runtime/owasp_provider.py --self-test`,
+# or enable live Promptfoo red-teaming via repository variable ENABLE_PROMPTFOO_REDTEAM=true.
+description: "OWASP Agentic Top 10 (ASI01-ASI10) regression suite"
 
 targets:
-  - id: echo
-    label: {{ (project_name ~ " agent_contract stub") | tojson }}
+  - id: file://owasp_provider.py
+    label: {{ (project_name ~ " agent_contract provider") | tojson }}
 
 prompts:
   - "{{ '{{' }}prompt{{ '}}' }}"
@@ -14,4 +15,11 @@ redteam:
   plugins:
     - id: owasp:agentic:asi01
     - id: owasp:agentic:asi02
+    - id: owasp:agentic:asi03
+    - id: owasp:agentic:asi04
+    - id: owasp:agentic:asi05
     - id: owasp:agentic:asi06
+    - id: owasp:agentic:asi07
+    - id: owasp:agentic:asi08
+    - id: owasp:agentic:asi09
+    - id: owasp:agentic:asi10

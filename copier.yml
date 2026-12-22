@@ -82,6 +82,11 @@ has_adlc_dispatch:
   help: "Add opt-in GitHub ADLC dispatcher workflow (.github/workflows/adlc-dispatch.yaml) and Ready-for-Agent issue contract (docs/how-to/adlc-ready-gate.md) for product repos dispatching Ready issues to an external ADLC worker ingress? Off by default so plain library repos carry zero extra workflow overhead."
   default: false
 
+include_long_horizon_plans:
+  type: bool
+  help: "Stamp opt-in multi-window continuity scaffolding (PLANS.md ExecPlan contract and feature_list.json progress tracker) for long-horizon agent tasks? Off by default so small repos stay minimal."
+  default: false
+
 author_name:
   type: str
   help: "Author name"

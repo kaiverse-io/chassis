@@ -34,6 +34,7 @@ for p in \
   tests/test_agent_contract.py \
   tests/test_agent_contract_hardening.py \
   tests/test_agent_contract_ifc_and_passk.py \
+  tests/test_agent_contract_telemetry.py \
   .opengrep/rules/runtime-agent-safety.yaml \
   docs/explanation/runtime-agent-contract.md; do
   compgen -G "$tmpdir/$p" >/dev/null && { echo "FAIL: default stamp contains $p (zero overhead when false)"; exit 1; }
@@ -63,6 +64,7 @@ for p in \
   tests/test_agent_contract.py \
   tests/test_agent_contract_hardening.py \
   tests/test_agent_contract_ifc_and_passk.py \
+  tests/test_agent_contract_telemetry.py \
   docs/explanation/runtime-agent-contract.md; do
   test -f "$p" || { echo "FAIL: has_runtime_agent=true did not stamp $p"; exit 1; }
 done
@@ -80,12 +82,17 @@ PY
 grep -q 'agent_contract/\*\*' .github/workflows/adlc-gate.yaml || { echo "FAIL: adlc-gate does not watch agent_contract/"; exit 1; }
 grep -q 'OUTCOMES.md' CODEOWNERS || { echo "FAIL: CODEOWNERS does not cover OUTCOMES.md"; exit 1; }
 just --show eval-runtime >/dev/null || { echo "FAIL: no eval-runtime recipe"; exit 1; }
-just eval-runtime 2>&1 | grep -q 'no-op' || { echo "FAIL: empty runtime evals are not a documented no-op"; exit 1; }
+if just eval-runtime >/dev/null 2>&1; then echo "FAIL: empty runtime evals must fail closed by default"; exit 1; fi
+python3 evals/runtime/passk_gate.py --allow-empty 2>&1 | grep -q 'no-op' || { echo "FAIL: --allow-empty is not a documented no-op"; exit 1; }
+if python3 evals/runtime/passk_gate.py --allow-empty --require-provenance >/dev/null 2>&1; then
+  echo "FAIL: --allow-empty --require-provenance must still fail closed"
+  exit 1
+fi
 
 if [ -x "$tmpdir/.venv/bin/python" ]; then
   PYTHONPATH="$work/s/src:$work/s" "$tmpdir/.venv/bin/python" -m ruff check . \
     && PYTHONPATH="$work/s/src:$work/s" "$tmpdir/.venv/bin/python" -m ruff format --check . \
-    && PYTHONPATH="$work/s/src:$work/s" "$tmpdir/.venv/bin/python" -m pytest -q --no-cov -o addopts= tests/test_agent_contract.py tests/test_agent_contract_hardening.py tests/test_agent_contract_ifc_and_passk.py \
+    && PYTHONPATH="$work/s/src:$work/s" "$tmpdir/.venv/bin/python" -m pytest -q --no-cov -o addopts= tests/test_agent_contract.py tests/test_agent_contract_hardening.py tests/test_agent_contract_ifc_and_passk.py tests/test_agent_contract_telemetry.py \
     || { echo "FAIL: stamped agent contract + hardening lint/tests failed"; exit 1; }
 fi
 

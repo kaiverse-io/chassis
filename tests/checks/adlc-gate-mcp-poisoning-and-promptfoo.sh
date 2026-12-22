@@ -82,18 +82,27 @@ text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
 for leak in ("{{ project_name }}", "{{ description }}"):
     if leak in text:
         raise SystemExit(f"FAIL: unrendered Copier variable {leak!r} in {sys.argv[1]}")
-for expected in ("RtProject agent_contract stub", "Runtime adlc gate check", "{{prompt}}"):
+for expected in ("RtProject agent_contract provider", "Runtime adlc gate check", "{{prompt}}", "file://owasp_provider.py"):
     if expected not in text:
         raise SystemExit(f"FAIL: missing rendered value {expected!r} in {sys.argv[1]}")
-for plugin in ("owasp:agentic:asi01", "owasp:agentic:asi02", "owasp:agentic:asi06"):
+if "id: echo" in text:
+    raise SystemExit(f"FAIL: id: echo stub remains in {sys.argv[1]}")
+for n in range(1, 11):
+    plugin = f"owasp:agentic:asi{n:02d}"
     if plugin not in text:
         raise SystemExit(f"FAIL: missing {plugin} in {sys.argv[1]}")
 parsed = yaml.safe_load(text)
 assert isinstance(parsed, dict), "promptfoo YAML did not parse to mapping"
-assert parsed["targets"][0]["label"] == "RtProject agent_contract stub", parsed["targets"]
+assert parsed["targets"][0]["id"] == "file://owasp_provider.py", parsed["targets"]
+assert parsed["targets"][0]["label"] == "RtProject agent_contract provider", parsed["targets"]
 assert parsed["prompts"] == ["{{prompt}}"], parsed["prompts"]
 assert parsed["redteam"]["purpose"] == "Runtime adlc gate check", parsed["redteam"]
 PY
+
+PYTHONPATH="$rt/src" python3 "$rt/evals/runtime/owasp_provider.py" --self-test >/dev/null || {
+  echo "FAIL: owasp_provider.py --self-test failed on has_runtime_agent=true stamp"
+  exit 1
+}
 
 # Verify pinned launchers and loopback/HTTPS MCP URLs pass (zero false positives)
 good="$work/good"

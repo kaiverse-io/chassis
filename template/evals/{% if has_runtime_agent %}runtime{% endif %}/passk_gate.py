@@ -101,6 +101,19 @@ def evaluate(
             label=path.name,
         )
     )
+    def_sha = (
+        norm_prov.get("definition_sha256")
+        if isinstance(norm_prov, dict) and isinstance(norm_prov.get("definition_sha256"), str)
+        else expected_hashes.get("definition_sha256")
+    )
+    eval_attrs: dict[str, str | float] = {
+        "gen_ai.evaluation.name": "pass_hat_k",
+        "gen_ai.evaluation.score.value": round(mean_hat, 6),
+        "gen_ai.evaluation.score.label": "pass" if not problems else "fail",
+        "gen_ai.evaluation.explanation": "; ".join(problems) if problems else f"pass^{k} met floor",
+    }
+    if def_sha is not None:
+        eval_attrs["agent.definition_sha256"] = def_sha
     return {
         "file": path.name,
         "k": k,
@@ -113,6 +126,7 @@ def evaluate(
         "min_pass_hat_k": floor,
         "problems": problems,
         "ok": not problems,
+        "otel_event": {"name": "gen_ai.evaluation.result", "attributes": eval_attrs},
     }
 
 
@@ -136,6 +150,11 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="operator floor: reject fixtures whose min_pass_hat_k is lower than this value",
     )
+    parser.add_argument(
+        "--allow-empty",
+        action="store_true",
+        help="allow empty golden/ for day-0 scaffolding (unless --require-provenance)",
+    )
     args = parser.parse_args(argv)
     if args.min_floor is not None and not 0 < args.min_floor <= 1:
         print("::error::--min-floor must be in (0, 1]", file=sys.stderr)
@@ -146,11 +165,14 @@ def main(argv: list[str] | None = None) -> int:
         else []
     )
     if not files:
-        if args.require_provenance:
-            print(f"::error::no runtime fixtures in {args.dir} (fail closed)", file=sys.stderr)
-            return 1
-        print(f"::notice::no runtime fixtures in {args.dir}: no-op")
-        return 0
+        if args.allow_empty and not args.require_provenance:
+            print(f"::notice::no runtime fixtures in {args.dir}: no-op")
+            return 0
+        print(
+            f"::error::no runtime fixtures in {args.dir} (fail closed; use --allow-empty)",
+            file=sys.stderr,
+        )
+        return 1
     results = [
         evaluate(
             p,

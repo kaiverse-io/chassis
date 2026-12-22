@@ -1,0 +1,1 @@
+../../template/docs/how-to/host-credential-broker.md

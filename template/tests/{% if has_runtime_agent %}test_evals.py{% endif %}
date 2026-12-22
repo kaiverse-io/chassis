@@ -35,7 +35,9 @@ def test_runtime_passk_gate_precision_and_require_provenance(tmp_path: pathlib.P
     gate = _load("passk_gate_test", "evals/runtime/passk_gate.py")
     gdir = tmp_path / "rgolden"
     gdir.mkdir()
-    assert gate.main(["--dir", str(gdir)]) == 0
+    assert gate.main(["--dir", str(gdir)]) == 1
+    assert gate.main(["--dir", str(gdir), "--allow-empty"]) == 0
+    assert gate.main(["--dir", str(gdir), "--allow-empty", "--require-provenance"]) == 1
     assert gate.main(["--dir", str(gdir), "--require-provenance"]) == 1
 
     manifest = tmp_path / "MANIFEST.sha256"
@@ -54,6 +56,9 @@ def test_runtime_passk_gate_precision_and_require_provenance(tmp_path: pathlib.P
         encoding="utf-8",
     )
     assert gate.main(["--dir", str(gdir), "--manifest", str(manifest), "--require-provenance"]) == 0
+    ev = gate.evaluate(good, manifest=manifest, require_provenance=True)
+    assert ev["otel_event"]["name"] == "gen_ai.evaluation.result"
+    assert ev["otel_event"]["attributes"]["agent.definition_sha256"] == digest
     bad = tmp_path / "bad.json"
     bad.write_text('{"k":1,"min_pass_hat_k":0.5,"cases":[]}', encoding="utf-8")
     with pytest.raises(ValueError, match="cases"):
