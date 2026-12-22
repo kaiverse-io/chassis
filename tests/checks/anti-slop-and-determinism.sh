@@ -319,4 +319,77 @@ if (cd "$bad_fsm" && python3 scripts/check_formal_models.py >/dev/null 2>&1); th
   exit 1
 fi
 
+# Disguised non-code path (scripts/../README.md) must also be rejected.
+disguised_fsm="$work/disguised_fsm"
+cp -a "$bad_fsm/." "$disguised_fsm/"
+sed 's/"README.md"/"scripts\/..\/README.md"/' "$disguised_fsm/docs/models/bad.fsm.json" > "$disguised_fsm/d.tmp"
+mv "$disguised_fsm/d.tmp" "$disguised_fsm/docs/models/bad.fsm.json"
+if (cd "$disguised_fsm" && python3 scripts/check_formal_models.py >/dev/null 2>&1); then
+  echo "FAIL: check_formal_models.py accepted disguised non-code covers path"
+  exit 1
+fi
+
+# 8. Squash-safe covers_sha256 freshness + drift + optional real quint verification.
+hash_fsm="$work/hash_fsm"
+mkdir -p "$hash_fsm/src/$pkg" "$hash_fsm/docs/models"
+cat > "$hash_fsm/src/$pkg/gate.py" <<'PY'
+def allow(ok: bool) -> bool:
+    return ok
+PY
+cat > "$hash_fsm/docs/models/gate.fsm.json" <<JSON
+{
+  "covers": ["src/$pkg/gate.py"],
+  "covers_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "initial": "Closed",
+  "terminal": ["Open"],
+  "transitions": [{"from": "Closed", "to": "Open", "action": "unlock", "guard": "ok"}]
+}
+JSON
+(cd "$hash_fsm" && python3 "$tmpdir/scripts/check_formal_models.py" --write-charts >/dev/null 2>&1) || true
+if (cd "$hash_fsm" && python3 "$tmpdir/scripts/check_formal_models.py" >/dev/null 2>&1); then
+  echo "FAIL: check_formal_models.py accepted wrong covers_sha256"
+  exit 1
+fi
+real_hash=$(cd "$hash_fsm" && python3 "$tmpdir/scripts/check_formal_models.py" --print-hashes | awk '{print $2}')
+sed "s/0000000000000000000000000000000000000000000000000000000000000000/$real_hash/" "$hash_fsm/docs/models/gate.fsm.json" > "$hash_fsm/g.tmp"
+mv "$hash_fsm/g.tmp" "$hash_fsm/docs/models/gate.fsm.json"
+(cd "$hash_fsm" && python3 "$tmpdir/scripts/check_formal_models.py" >/dev/null) || {
+  echo "FAIL: check_formal_models.py rejected matching covers_sha256"
+  exit 1
+}
+printf '\n# drift\n' >> "$hash_fsm/src/$pkg/gate.py"
+if (cd "$hash_fsm" && python3 "$tmpdir/scripts/check_formal_models.py" >/dev/null 2>&1); then
+  echo "FAIL: check_formal_models.py missed covers_sha256 drift after covered edit"
+  exit 1
+fi
+
+if command -v quint >/dev/null 2>&1; then
+  qdir="$work/qtest"
+  mkdir -p "$qdir/src/$pkg" "$qdir/docs/models"
+  printf 'x = 1\n' > "$qdir/src/$pkg/counter.py"
+  cat > "$qdir/docs/models/counter.qnt" <<QNT
+// covers: src/$pkg/counter.py
+// covers_sha256: 0000000000000000000000000000000000000000000000000000000000000000
+module counter {
+  var n: int
+  action init = { n' = 0 }
+  action step = { n' = if (n < 3) n + 1 else n }
+  val inv_bounded = n >= 0 and n <= 3
+}
+QNT
+  qhash=$(cd "$qdir" && python3 "$tmpdir/scripts/check_formal_models.py" --print-hashes | awk '{print $2}')
+  sed "s/0000000000000000000000000000000000000000000000000000000000000000/$qhash/" "$qdir/docs/models/counter.qnt" > "$qdir/c.tmp"
+  mv "$qdir/c.tmp" "$qdir/docs/models/counter.qnt"
+  (cd "$qdir" && python3 "$tmpdir/scripts/check_formal_models.py" --require-quint >/dev/null) || {
+    echo "FAIL: check_formal_models.py rejected valid Quint model"
+    exit 1
+  }
+  sed 's/n <= 3/n <= 1/' "$qdir/docs/models/counter.qnt" > "$qdir/c.tmp"
+  mv "$qdir/c.tmp" "$qdir/docs/models/counter.qnt"
+  if (cd "$qdir" && python3 "$tmpdir/scripts/check_formal_models.py" --require-quint >/dev/null 2>&1); then
+    echo "FAIL: check_formal_models.py passed broken Quint invariant"
+    exit 1
+  fi
+fi
+
 echo "ok: anti-slop, enforcer map, mutation gate, formal sync, and preflight verified"

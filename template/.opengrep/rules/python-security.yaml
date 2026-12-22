@@ -105,3 +105,59 @@ rules:
     metadata:
       category: security
       technology: [python]
+
+  - id: python-no-unsafe-xml-parsing
+    languages: [python]
+    paths:
+      include:
+        - "src/**"
+    pattern-either:
+      - pattern: xml.etree.ElementTree.parse(...)
+      - pattern: xml.etree.ElementTree.fromstring(...)
+      - pattern: xml.etree.ElementTree.iterparse(...)
+      - pattern: xml.etree.ElementTree.XML(...)
+      - pattern: xml.etree.ElementTree.XMLPullParser(...)
+      - pattern: xml.dom.minidom.parse(...)
+      - pattern: xml.dom.minidom.parseString(...)
+      - pattern: xml.dom.pulldom.parse(...)
+      - pattern: xml.dom.pulldom.parseString(...)
+      - pattern: xml.sax.parse(...)
+      - pattern: xml.sax.parseString(...)
+    message: >
+      Security: stdlib XML parsers are vulnerable to XML entity expansion (XXE/Billion Laughs).
+      Use defusedxml for parsing untrusted XML input.
+    severity: ERROR
+    metadata:
+      category: security
+      technology: [python]
+
+  - id: python-no-unsafe-tarfile-extractall
+    languages: [python]
+    paths:
+      include:
+        - "src/**"
+    patterns:
+      - pattern: $TAR.extractall(...)
+      - pattern-not: $TAR.extractall(..., filter="data", ...)
+      - pattern-not: $TAR.extractall(..., filter=tarfile.data_filter, ...)
+    message: >
+      Security: tarfile.extractall() without filter="data" enables path traversal (Zip Slip).
+      Pass filter="data" (Python 3.12+) or tarfile.data_filter; never use filter="fully_trusted".
+    severity: ERROR
+    metadata:
+      category: security
+      technology: [python]
+
+  - id: python-no-tempfile-mktemp
+    languages: [python]
+    paths:
+      include:
+        - "src/**"
+    pattern: tempfile.mktemp(...)
+    message: >
+      Security: tempfile.mktemp() is vulnerable to TOCTOU symlink/race attacks.
+      Use tempfile.NamedTemporaryFile or tempfile.TemporaryDirectory instead.
+    severity: ERROR
+    metadata:
+      category: security
+      technology: [python]

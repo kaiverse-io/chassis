@@ -368,6 +368,25 @@ def test_mcp_guard_none_preservation_non_mapping_and_nan() -> None:
     assert any("invalid tool definition" in p for p in nan_problems)
 
 
+def test_mcp_guard_load_pins_validates_schema_and_hex(tmp_path: pathlib.Path) -> None:
+    pins_path = tmp_path / "pins.json"
+    tool = {"name": "calc", "inputSchema": {}}
+    saved = mcp_guard.save_pins(pins_path, [tool])
+    assert mcp_guard.load_pins(pins_path) == saved
+
+    pins_path.write_text("[]", encoding="utf-8")
+    with pytest.raises(ValueError, match="JSON object"):
+        mcp_guard.load_pins(pins_path)
+
+    pins_path.write_text('{"calc": "short"}', encoding="utf-8")
+    with pytest.raises(ValueError, match="invalid pin entry"):
+        mcp_guard.load_pins(pins_path)
+
+    pins_path.write_text('{"calc": "' + "z" * 64 + '"}', encoding="utf-8")
+    with pytest.raises(ValueError):
+        mcp_guard.load_pins(pins_path)
+
+
 def test_policy_breaker_latch_persists_and_from_dict_enforces() -> None:
     pol = policy.Policy(max_turns=5, max_consecutive_errors=2)
     eng = policy.PolicyEngine(pol)

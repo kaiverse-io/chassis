@@ -170,6 +170,17 @@ def _consume_backticks(text: str, start: int) -> tuple[str, int]:
     return "".join(buf), idx
 
 
+def _match_split_string_flag(tokens: Sequence[str], j: int) -> str | None:
+    tok = tokens[j]
+    if tok in ("-S", "--split-string") and j + 1 < len(tokens):
+        return tokens[j + 1]
+    if tok.startswith("--split-string="):
+        return tok.split("=", 1)[1]
+    if tok.startswith("-S") and len(tok) > 2:
+        return tok[2:]
+    return None
+
+
 def _extract_env_split_string(tokens: Sequence[str]) -> str | None:
     idx = 0
     while idx < len(tokens) and _ENV_ASSIGN_RE.match(tokens[idx]):
@@ -181,12 +192,8 @@ def _extract_env_split_string(tokens: Sequence[str]) -> str | None:
         tok = tokens[j]
         if tok == "--":
             return None
-        if tok in ("-S", "--split-string") and j + 1 < len(tokens):
-            return tokens[j + 1]
-        if tok.startswith("--split-string="):
-            return tok.split("=", 1)[1]
-        if tok.startswith("-S") and len(tok) > 2:
-            return tok[2:]
+        if (val := _match_split_string_flag(tokens, j)) is not None:
+            return val
         if tok in ("-u", "--unset", "-C", "--chdir") and j + 1 < len(tokens):
             j += 2
             continue

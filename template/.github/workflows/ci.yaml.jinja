@@ -155,6 +155,50 @@ jobs:
           sudo install -m 0755 "$tmp/osv-scanner" /usr/local/bin/osv-scanner
           rm -rf "$tmp"
           osv-scanner --version
+
+      - name: Install hadolint
+        env:
+          # manual-pin (update SHA256 below together with HADOLINT_VERSION)
+          HADOLINT_VERSION: "2.17.0"
+        run: |
+          arch="$(uname -m)"
+          case "$arch" in
+            x86_64) ha=x86_64; sha="f6b18723466c74b16396a3d9a7018a7822592978a7246ddb6f4e2de1357706b3" ;;
+            aarch64|arm64) ha=arm64; sha="10253e832d05a2a0abeae267260d2b046517b7e6249340f55672b6eb300f6ecf" ;;
+            *) echo "unsupported arch: $arch"; exit 1 ;;
+          esac
+          tmp="$(mktemp -d)"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 5 --retry-all-errors \
+            "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-linux-${ha}" \
+            -o "$tmp/hadolint"
+          echo "$sha  $tmp/hadolint" | sha256sum -c -
+          sudo install -m 0755 "$tmp/hadolint" /usr/local/bin/hadolint
+          rm -rf "$tmp"
+          hadolint --version
+
+      - name: Install quint (when .qnt models exist)
+        env:
+          # manual-pin (update SHA256 below together with QUINT_VERSION)
+          QUINT_VERSION: "0.35.0"
+        run: |
+          if ! find specs docs/models -name '*.qnt' 2>/dev/null | grep -q .; then
+            echo "No .qnt formal models found; skipping quint install."
+            exit 0
+          fi
+          arch="$(uname -m)"
+          case "$arch" in
+            x86_64) qa=amd64; sha="97168714b661bda7383383f1104e1482d2fc5bda245ac8f49d292c17464c0b39" ;;
+            aarch64|arm64) qa=arm64; sha="2f0cb3f6715303114b2a36f8c1fbe99bf7163929fd4caea754f5518249bd8ee4" ;;
+            *) echo "unsupported arch: $arch"; exit 1 ;;
+          esac
+          tmp="$(mktemp -d)"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 5 --retry-all-errors \
+            "https://github.com/quint-co/quint/releases/download/v${QUINT_VERSION}/quint-linux-${qa}" \
+            -o "$tmp/quint"
+          echo "$sha  $tmp/quint" | sha256sum -c -
+          sudo install -m 0755 "$tmp/quint" /usr/local/bin/quint
+          rm -rf "$tmp"
+          quint --version
 {%- if include_iac %}
 
       - name: Install OpenTofu, TFLint, Trivy, Conftest
@@ -229,6 +273,17 @@ jobs:
 
       - name: Test
         run: just ci-test
+
+      - name: Complexity-coverage gate (CRAP)
+        env:
+          CRAP_BASE: ${% raw %}{{ github.event.pull_request.base.sha }}{% endraw %}
+        run: just ci-crap
+
+      - name: Diff mutation gate
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${% raw %}{{ github.event.pull_request.base.sha }}{% endraw %}
+        run: uv run python scripts/mutate_diff.py --base "$BASE_SHA"
 
       - name: Docs
         run: just ci-docs

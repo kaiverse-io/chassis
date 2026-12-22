@@ -33,9 +33,12 @@ last_reviewed: "2026-12-07"
 |---|---|
 | Architecture layers, `_private` boundaries, vendor-free `core/` (even `TYPE_CHECKING`) | `importlinter:layered-architecture`, `importlinter:pure-core-no-vendor-sdks`, `just:ci-arch` |
 | Anti-slop: real assertions, <=8% prose comments, no stray `.md`, rationale on suppressions | `script:scripts/check_anti_slop.py`, `opengrep:agent-no-bare-noqa`, `opengrep:agent-no-bare-type-ignore` |
-| Prompts >=200 chars stored in `prompts/` (12FA F2) | `opengrep:no-inline-prompt-literals` |
+| Active `OUTCOMES.md` + `docs/explanation/customers.md` & PR gate | `just:_ci-outcomes`, `script:scripts/check_outcomes.py` |
+| Parity floor (`ruff`, `mypy`, `banned-api`, `protected_paths`) & `DRY < 0.8` | `script:scripts/check_chassis_parity.py`, `just:ci-dry` |
+| Complexity/coverage (`CRAP < 10`), diff mutation kill & SAST/Dockerfile lint | `just:ci-crap`, `just:ci-mutate-diff`, `opengrep:python-no-unsafe-xml-parsing` |
+| Prompts >=200 chars stored in `prompts/` (12FA F2) & MCP/skill poisoning scan | `opengrep:no-inline-prompt-literals`, `script:scripts/check_mcp_and_skills.py` |
 | Conventional Commits, zero `Co-authored-by` trailers, no direct `main` push, no `--no-verify` | `just:_ci-commits`, `script:scripts/check-no-push-main.sh`, `script:scripts/workflow_guard.py`, `opengrep:agent-no-skip-verify` |
-| Feature map, doc-to-code truthfulness & formal `sync_commit` freshness | `just:_ci-feature-map`, `script:scripts/check_doc_truth.py`, `script:scripts/check_formal_models.py` |
+| Feature map, doc-to-code truthfulness & formal `covers_sha256`/Quint freshness | `just:_ci-feature-map`, `script:scripts/check_doc_truth.py`, `script:scripts/check_formal_models.py` |
 | Coverage floor & workflow gate parity | `just:_ci-gate-integrity` |
 | Significant architectural trade-offs recorded in `docs/decisions/adrs/` before code | [judgment] |
 

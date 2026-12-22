@@ -285,14 +285,20 @@ def _validate_object(
     return errors
 
 
+def _validate_tuple_items(payload: list[Any], schemas: list[Any], path: str) -> list[str]:
+    errors: list[str] = []
+    for idx, sub in enumerate(schemas):
+        if idx < len(payload) and isinstance(sub, Mapping):
+            errors.extend(validate_against_schema(payload[idx], sub, path=f"{path}[{idx}]"))
+    return errors
+
+
 def _validate_array(payload: list[Any], schema: Mapping[str, Any], path: str) -> list[str]:
     errors: list[str] = []
     prefix_items = schema.get("prefixItems")
     start_idx = 0
     if isinstance(prefix_items, list):
-        for idx, sub in enumerate(prefix_items):
-            if idx < len(payload) and isinstance(sub, Mapping):
-                errors.extend(validate_against_schema(payload[idx], sub, path=f"{path}[{idx}]"))
+        errors.extend(_validate_tuple_items(payload, prefix_items, path))
         start_idx = len(prefix_items)
     items = schema.get("items")
     if items is False and len(payload) > start_idx:
@@ -301,9 +307,7 @@ def _validate_array(payload: list[Any], schema: Mapping[str, Any], path: str) ->
         for idx in range(start_idx, len(payload)):
             errors.extend(validate_against_schema(payload[idx], items, path=f"{path}[{idx}]"))
     elif isinstance(items, list) and not isinstance(prefix_items, list):
-        for idx, sub in enumerate(items):
-            if idx < len(payload) and isinstance(sub, Mapping):
-                errors.extend(validate_against_schema(payload[idx], sub, path=f"{path}[{idx}]"))
+        errors.extend(_validate_tuple_items(payload, items, path))
     return errors
 
 

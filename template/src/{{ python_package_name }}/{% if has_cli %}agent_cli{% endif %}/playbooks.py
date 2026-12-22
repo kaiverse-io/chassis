@@ -162,6 +162,20 @@ def _read_playbook_file(cand: Path, fallback: str) -> Playbook | None:
         return None
 
 
+def _scan_dir_entry(root: Path, base: Path, cand: Path) -> Playbook | None:
+    try:
+        rel_parts = cand.relative_to(root).parts
+        resolved = cand.resolve()
+    except (OSError, ValueError):
+        return None
+    if cand.is_symlink() or not resolved.is_relative_to(base):
+        return None
+    if any(part in ("references", "templates") for part in rel_parts[:-1]):
+        return None
+    fallback = cand.parent.name if cand.name == "SKILL.md" else cand.stem
+    return _read_playbook_file(resolved, fallback)
+
+
 def _scan_filesystem(paths: Sequence[Path]) -> list[Playbook]:
     found: list[Playbook] = []
     for root in paths:
@@ -173,19 +187,28 @@ def _scan_filesystem(paths: Sequence[Path]) -> list[Playbook]:
                 found.append(item)
             continue
         for cand in sorted(root.rglob("*.md")):
-            try:
-                rel_parts = cand.relative_to(root).parts
-                resolved = cand.resolve()
-            except (OSError, ValueError):
-                continue
-            if cand.is_symlink() or not resolved.is_relative_to(base):
-                continue
-            if any(part in ("references", "templates") for part in rel_parts[:-1]):
-                continue
-            fallback = cand.parent.name if cand.name == "SKILL.md" else cand.stem
-            if item := _read_playbook_file(resolved, fallback):
+            if item := _scan_dir_entry(root, base, cand):
                 found.append(item)
     return found
+
+
+def _read_resource_entry(entry: Any, *, package_name: str, subdir: str) -> Playbook | None:
+    if entry.is_dir():
+        skill = entry.joinpath("SKILL.md")
+        if not skill.is_file():
+            return None
+        return _parse_playbook(
+            skill.read_bytes().decode("utf-8", errors="replace"),
+            fallback_name=entry.name,
+            source=f"{package_name}/{subdir}/{entry.name}/SKILL.md",
+        )
+    if entry.is_file() and entry.name.endswith(".md"):
+        return _parse_playbook(
+            entry.read_bytes().decode("utf-8", errors="replace"),
+            fallback_name=entry.name[:-3],
+            source=f"{package_name}/{subdir}/{entry.name}",
+        )
+    return None
 
 
 def _scan_resources(package_name: str) -> list[Playbook]:
@@ -199,24 +222,8 @@ def _scan_resources(package_name: str) -> list[Playbook]:
         if not branch.is_dir():
             continue
         for entry in sorted(branch.iterdir(), key=lambda p: p.name):
-            if entry.is_dir():
-                skill = entry.joinpath("SKILL.md")
-                if skill.is_file():
-                    pb = _parse_playbook(
-                        skill.read_bytes().decode("utf-8", errors="replace"),
-                        fallback_name=entry.name,
-                        source=f"{package_name}/{subdir}/{entry.name}/SKILL.md",
-                    )
-                    if pb is not None:
-                        found.append(pb)
-            elif entry.is_file() and entry.name.endswith(".md"):
-                pb = _parse_playbook(
-                    entry.read_bytes().decode("utf-8", errors="replace"),
-                    fallback_name=entry.name[:-3],
-                    source=f"{package_name}/{subdir}/{entry.name}",
-                )
-                if pb is not None:
-                    found.append(pb)
+            if pb := _read_resource_entry(entry, package_name=package_name, subdir=subdir):
+                found.append(pb)
     return found
 
 

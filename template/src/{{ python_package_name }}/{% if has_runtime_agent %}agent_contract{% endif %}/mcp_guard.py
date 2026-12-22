@@ -98,6 +98,18 @@ def _strings(value: Any) -> list[str]:
     return []
 
 
+def _check_tool_pin(tool: Mapping[str, Any], name: str, pins: Mapping[str, str]) -> str | None:
+    if name not in pins:
+        return f"unpinned tool: {name}"
+    try:
+        digest = tool_digest(tool)
+    except (TypeError, ValueError) as exc:
+        return f"invalid tool definition for {name}: {exc}"
+    if not hmac.compare_digest(digest, pins[name]):
+        return f"changed since review: {name}"
+    return None
+
+
 def check_tools(tools: Sequence[Mapping[str, Any]], pins: Mapping[str, str]) -> list[str]:
     """Problems with current tools versus the reviewed pins; empty means safe to use."""
     problems: list[str] = []
@@ -116,16 +128,8 @@ def check_tools(tools: Sequence[Mapping[str, Any]], pins: Mapping[str, str]) -> 
             if name in seen:
                 problems.append(f"duplicate tool: {name}")
             seen.add(name)
-            if name not in pins:
-                problems.append(f"unpinned tool: {name}")
-            else:
-                try:
-                    digest = tool_digest(tool)
-                except (TypeError, ValueError) as exc:
-                    problems.append(f"invalid tool definition for {name}: {exc}")
-                else:
-                    if not hmac.compare_digest(digest, pins[name]):
-                        problems.append(f"changed since review: {name}")
+            if pin_err := _check_tool_pin(tool, name, pins):
+                problems.append(pin_err)
         hidden = hidden_characters("".join(_strings(tool)))
         if hidden:
             problems.append(f"hidden characters in {name}: {', '.join(hidden)}")

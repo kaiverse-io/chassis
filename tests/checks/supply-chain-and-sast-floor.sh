@@ -24,7 +24,7 @@ fi
 ci_yaml="$tmpdir/.github/workflows/ci.yaml"
 test -f "$ci_yaml" || { echo "FAIL: missing $ci_yaml"; exit 1; }
 
-for needle in "fetch-depth: 0" "persist-credentials: false" "uv sync --locked" "sha256sum -c -" "zizmor" "osv-scanner"; do
+for needle in "fetch-depth: 0" "persist-credentials: false" "uv sync --locked" "sha256sum -c -" "zizmor" "osv-scanner" "hadolint" "quint"; do
   grep -qF "$needle" "$ci_yaml" || {
     echo "FAIL: $ci_yaml missing $needle"
     exit 1
@@ -76,7 +76,10 @@ for rule_id in \
   python-no-yaml-unsafe-load \
   python-no-eval-or-exec \
   python-no-pickle-loads \
-  python-no-ssl-verify-false; do
+  python-no-ssl-verify-false \
+  python-no-unsafe-xml-parsing \
+  python-no-unsafe-tarfile-extractall \
+  python-no-tempfile-mktemp; do
   grep -q "id: $rule_id" "$sec_rules" || {
     echo "FAIL: $sec_rules missing $rule_id"
     exit 1
@@ -94,20 +97,28 @@ if command -v opengrep >/dev/null 2>&1; then
 import pickle
 import requests
 import subprocess
+import tarfile
+import tempfile
+import xml.etree.ElementTree
 import yaml
 
 
-def unsafe(cmd: list[str], data: bytes, url: str) -> None:
+def unsafe(cmd: list[str], data: bytes, url: str, archive: str, xml_str: str) -> None:
     subprocess.run(cmd, shell=True, check=False)
     yaml.load(data, Loader=yaml.Loader)
     eval("1 + 1")
     pickle.loads(data)
     requests.get(url, verify=False, timeout=5)
+    xml.etree.ElementTree.fromstring(xml_str)
+    with tarfile.open(archive) as tf:
+        tf.extractall(".")
+        tf.extractall(".", filter="fully_trusted")
+    tempfile.mktemp()
 PY
   bad_count=$(cd "$og_bad" && opengrep scan --config "$sec_rules" . --severity ERROR --json 2>/dev/null \
     | python3 -c 'import json,sys; d=json.load(sys.stdin); print(len(d.get("results", [])))' || echo 0)
-  [ "$bad_count" -ge 5 ] || {
-    echo "FAIL: python-security.yaml found $bad_count ERROR findings on 5-violation fixture (expected >= 5)"
+  [ "$bad_count" -ge 9 ] || {
+    echo "FAIL: python-security.yaml found $bad_count ERROR findings on 9-violation fixture (expected >= 9)"
     exit 1
   }
 
@@ -118,6 +129,9 @@ import ast
 import json
 import requests
 import subprocess
+import tarfile
+import tempfile
+import xml.etree.ElementTree
 import yaml
 
 
@@ -126,7 +140,7 @@ class Model:
         pass
 
 
-def safe(cmd: list[str], data: str, url: str) -> None:
+def safe(cmd: list[str], data: str, url: str, archive: str) -> None:
     subprocess.run(cmd, shell=False, check=False)
     yaml.safe_load(data)
     yaml.load(data, Loader=yaml.SafeLoader)
@@ -134,6 +148,10 @@ def safe(cmd: list[str], data: str, url: str) -> None:
     Model().eval()
     json.loads(data)
     requests.get(url, verify=True, timeout=5)
+    xml.etree.ElementTree.Element("root")
+    with tarfile.open(archive) as tf:
+        tf.extractall(".", filter="data")
+    tempfile.NamedTemporaryFile()
 PY
   cat > "$og_ok/tests/test_ok.py" <<'PY'
 import pickle
