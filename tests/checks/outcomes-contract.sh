@@ -126,7 +126,7 @@ for bad_body in \
     exit 1
   fi
 done
-(cd "$act" && PR_TITLE="feat(x): y" PR_BODY="## Customer & Outcome"$'\n'"- **Target Persona:** Developer"$'\n'"- **OUTCOMES.md KPI / Guardrail:** Setup time" python3 scripts/check_outcomes.py --pr-gate >/dev/null) || {
+(cd "$act" && PR_TITLE="feat(x): y" PR_BODY="## Summary"$'\n'"Add x."$'\n\n'"## Customer & Outcome"$'\n'"- **Target Persona:** Developer"$'\n'"- **OUTCOMES.md KPI / Guardrail:** Setup time"$'\n\n'"## Verification & Safety"$'\n'"- [x] just verify passed" python3 scripts/check_outcomes.py --pr-gate >/dev/null) || {
   echo "FAIL: --pr-gate rejected valid feat PR"
   exit 1
 }
