@@ -252,7 +252,7 @@ pg_sandbox = work_dir / "pg_test"
     "| KPI | Persona | HEART | By | Base | Target | Date |\n| --- | --- | --- | --- | --- | --- | --- |\n"
     "| **Lead time** | Platform Engineer | Task | CI | `unknown` | 10m | 2027-01-01 |\n"
     "## Guardrail counter-metrics\n| Guardrail | Floor | By | Breach |\n| --- | --- | --- | --- |\n"
-    "| **Zero CVEs** | 0 | Trivy | Block |\n"
+    "| **Zero CVEs** | 0 fixable | Trivy | Block |\n"
     "## Discovery & assumption log\n| Assumption | Persona | Evidence | Signal | Status |\n| --- | --- | --- | --- | --- |\n"
     "| CI speed | Platform Engineer | `observed` | Logs | Done |\n"
     "## Sunset and prune triggers\n- Prune unused KPIs.\n",

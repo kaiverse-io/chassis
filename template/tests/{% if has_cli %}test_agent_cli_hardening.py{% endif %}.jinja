@@ -259,9 +259,10 @@ def test_plugin_path_traversal_symlink_detection_and_stale_cleanup(
             playbooks=[evil_pb],
         )
 
-    assert playbooks.unquote_frontmatter_scalar("Run #1 workflow # trailing note") == (
+    assert playbooks.unquote_frontmatter_scalar('"Run #1 workflow" # trailing note') == (
         "Run #1 workflow"
     )
+    assert playbooks.unquote_frontmatter_scalar("Run #1 workflow # trailing note") == "Run"
 
     clean = tmp_path / "clean_bundle"
     pb_a = playbooks.Playbook("op-a", "A", "operator", "a.md", "body a")
@@ -420,7 +421,7 @@ def test_schemas_fail_closed_and_cli_wiring_doctor_mcp_descriptions(
         root_parser=ap,
         engine_name="sample",
         package_name="{{ python_package_name }}",
-        version="0.2.0",
+        version="0.1.0",
         repo_root=tmp_path,
     )
     ns_exp = ap.parse_args(
@@ -441,6 +442,6 @@ def test_schemas_fail_closed_and_cli_wiring_doctor_mcp_descriptions(
         package_name="{{ python_package_name }}",
         parser=ap,
         exported_plugin_dirs=[tmp_path / "dist" / "claude"],
-        expected_version="0.2.0",
+        expected_version="0.1.0",
     )
     assert ok_d is True
