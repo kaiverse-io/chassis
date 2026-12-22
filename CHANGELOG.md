@@ -9,6 +9,18 @@ changed, tersely. Anything longer is in git history or an ADR.
 
 ---
 
+## [0.30.0](https://github.com/kaiverse-io/chassis/compare/v0.29.0...v0.30.0) (2026-12-22)
+
+
+### Features
+
+* **ci:** enforce CRAP, diff mutation, hadolint, quint, and parity floors ([#111](https://github.com/kaiverse-io/chassis/issues/111)) ([2c10551](https://github.com/kaiverse-io/chassis/commit/2c10551b26b164c1aec5a55e199c89def1a1a445))
+
+
+### Bug Fixes
+
+* **ci:** close post-merge codex and claude audit findings ([#112](https://github.com/kaiverse-io/chassis/issues/112)) ([c3b3adb](https://github.com/kaiverse-io/chassis/commit/c3b3adb3af07c4c32dc2ec43f117465e53555c46))
+
 ## [0.29.0](https://github.com/kaiverse-io/chassis/compare/v0.28.0...v0.29.0) (2026-12-22)
 
 
