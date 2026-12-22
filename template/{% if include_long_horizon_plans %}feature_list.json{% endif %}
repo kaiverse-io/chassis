@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "features": [
+    {
+      "id": "F-001",
+      "description": "Replace with a concrete, end-to-end verifiable user outcome.",
+      "verification": "just preflight",
+      "passes": false
+    }
+  ]
+}

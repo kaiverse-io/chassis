@@ -1,0 +1,16 @@
+# {{ project_name }} — Execution Plans (`PLANS.md`)
+
+> Living ExecPlan contract for multi-window agent tasks (inspired by OpenAI `PLANS.md` and
+> Anthropic's `feature_list.json` long-horizon harness pattern). Keep tasks scoped to `< 35` turns
+> per session; checkpoint and start a fresh window before context exceeds `100` turns.
+
+## Active Plan
+
+- **Goal:** <!-- One measurable outcome tied to OUTCOMES.md -->
+- **Feature Tracker:** [feature_list.json](feature_list.json) (`passes: true` only after verified CI)
+- **Progress Log:**
+  - [ ] Milestone 1 — <!-- concrete deliverable + verification command -->
+- **Decisions & Surprises:**
+  - <!-- Date: decision [Why: ...] [Revisit if: ...] -->
+- **Verification Floor:**
+  - Run `just preflight` locally and `just ci-remote` (or `just verify`) on every milestone commit.

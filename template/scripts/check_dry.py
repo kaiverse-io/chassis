@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import argparse
 import ast
+import math
 import pathlib
 import sys
+from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -114,6 +116,33 @@ def _collect_shapes(
     return shapes
 
 
+def _match_candidates(
+    shape: _FuncShape,
+    shapes: list[_FuncShape],
+    candidates: set[int],
+    baseline: set[tuple[str, str]],
+    threshold: float,
+) -> list[str]:
+    size_l = len(shape.fingerprints)
+    hits: list[str] = []
+    for cand_idx in sorted(candidates):
+        other = shapes[cand_idx]
+        if len(other.fingerprints) / size_l < threshold:
+            continue
+        if other.rel_path == shape.rel_path and other.lineno == shape.lineno:
+            continue
+        score = _jaccard(other.fingerprints, shape.fingerprints)
+        if score < threshold:
+            continue
+        pair = tuple(sorted((f"{other.rel_path}:{other.name}", f"{shape.rel_path}:{shape.name}")))
+        if pair not in baseline:
+            hits.append(
+                f"::error file={other.rel_path},line={other.lineno}::DRY similarity {score:.2f} >= "
+                f"{threshold:.2f} between {other.name} and {shape.rel_path}:{shape.name}"
+            )
+    return hits
+
+
 def find_duplicates(
     root: pathlib.Path,
     targets: list[str],
@@ -122,23 +151,28 @@ def find_duplicates(
     min_lines: int = 8,
     min_nodes: int = 40,
 ) -> list[str]:
-    shapes = _collect_shapes(root, targets, min_lines=min_lines, min_nodes=min_nodes)
+    shapes = sorted(
+        _collect_shapes(root, targets, min_lines=min_lines, min_nodes=min_nodes),
+        key=lambda s: (len(s.fingerprints), s.rel_path, s.lineno),
+    )
+    doc_freq: Counter[str] = Counter()
+    for shape in shapes:
+        doc_freq.update(shape.fingerprints)
     baseline = _load_baseline(root)
+    index: dict[str, list[int]] = defaultdict(list)
     errors: list[str] = []
-    for idx, left in enumerate(shapes):
-        for right in shapes[idx + 1 :]:
-            if left.rel_path == right.rel_path and left.lineno == right.lineno:
-                continue
-            score = _jaccard(left.fingerprints, right.fingerprints)
-            if score < threshold:
-                continue
-            pair = tuple(sorted((f"{left.rel_path}:{left.name}", f"{right.rel_path}:{right.name}")))
-            if pair in baseline:
-                continue
-            errors.append(
-                f"::error file={left.rel_path},line={left.lineno}::DRY similarity {score:.2f} >= "
-                f"{threshold:.2f} between {left.name} and {right.rel_path}:{right.name}"
-            )
+    for idx, shape in enumerate(shapes):
+        size_l = len(shape.fingerprints)
+        if not size_l:
+            continue
+        ordered = sorted(shape.fingerprints, key=lambda fp: (doc_freq[fp], fp))
+        prefix = ordered[: max(1, size_l - math.ceil(threshold * size_l) + 1)]
+        candidates: set[int] = set()
+        for fp in prefix:
+            candidates.update(index[fp])
+        errors.extend(_match_candidates(shape, shapes, candidates, baseline, threshold))
+        for fp in prefix:
+            index[fp].append(idx)
     return errors
 
 

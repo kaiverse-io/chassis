@@ -1,0 +1,1 @@
+../template/scripts/ablate_skills.py

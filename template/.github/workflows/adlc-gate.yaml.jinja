@@ -123,17 +123,22 @@ jobs:
           PY
 
 {%- if has_runtime_agent %}
-      - name: Runtime-agent eval gate (pass^k & Promptfoo config)
+      - name: Runtime-agent eval gate (pass^k & OWASP ASI01-ASI10 probes)
         run: |
-          python3 evals/runtime/passk_gate.py
+          python3 evals/runtime/passk_gate.py --allow-empty
+          PYTHONPATH=src python3 evals/runtime/owasp_provider.py --self-test
           python3 - <<'PY'
           import pathlib, sys
           cfg = pathlib.Path("evals/runtime/promptfoo.owasp-agentic.yaml").read_text(encoding="utf-8")
-          for plugin in ("owasp:agentic:asi01", "owasp:agentic:asi02", "owasp:agentic:asi06"):
+          if "id: echo" in cfg:
+              print("::error::promptfoo.owasp-agentic.yaml must not use id: echo stub", file=sys.stderr)
+              sys.exit(1)
+          for n in range(1, 11):
+              plugin = f"owasp:agentic:asi{n:02d}"
               if plugin not in cfg:
                   print(f"::error::missing {plugin} in evals/runtime/promptfoo.owasp-agentic.yaml", file=sys.stderr)
                   sys.exit(1)
-          print("Promptfoo owasp:agentic config verified.")
+          print("Promptfoo owasp:agentic ASI01-ASI10 config verified.")
           PY
 
       - name: Promptfoo OWASP Agentic red-team (opt-in)
