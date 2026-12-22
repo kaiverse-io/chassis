@@ -1,0 +1,53 @@
+# evals/
+
+> **Bucket D.** Runtime / product evals: does the *agent this product ships* do its job for users?
+
+| | runtime / product evals (`evals/runtime/`) |
+| --- | --- |
+| Question | Does the *agent this product ships* do its job for users? |
+| Subject | the product's own prompts, tools and policies |
+| Runs | the project's own pipeline (`just eval-runtime`); stamped under `evals/runtime/` when `has_runtime_agent` is on |
+| Gate | the project's thresholds, usually `pass^k` |
+
+`metrics.py` is shared: `pass@k`, `pass^k`, and cost per passing trial.
+
+## Runtime / product evals (`evals/runtime/`)
+
+`just eval-runtime` runs `evals/runtime/passk_gate.py` over `evals/runtime/golden/*.json`
+(files named `*.example.json` are ignored, so a fresh stamp is a no-op with a notice, not a silent
+pass).
+
+- **Golden cases are recorded, not authored.** Replay real tasks, store the outcomes. A
+  hand-written pass/fail value proves nothing. Chassis ships no real fixtures because they are
+  project-specific.
+- **Use `k >= 3` where a trial is non-deterministic.** `pass@k` says the agent *can* do it;
+  `pass^k` says it *reliably* does. Gate on `pass^k` for anything a user depends on.
+- **Cost per passing trial** counts every trial's tokens, failures included, so a change that wins
+  by burning 5x the tokens shows up.
+- **Provenance & freshness (Inspect AI rule):** Record a top-level `provenance` block
+  (`service.version`, `vcs.revision`, `vcs.dirty`, `definition_sha256`,
+  `gen_ai.request.model`). `passk_gate.py` rejects `vcs.dirty: true` and fails when the recorded
+  hash no longer matches the file on disk (pass `--allow-stale` to override hash drift during local
+  checks).
+
+## Do not over-build the runner
+
+This directory reduces *recorded* results. For running trials, prefer an OSS runner:
+
+- **[Inspect AI](https://inspect.aisi.org.uk/)** (UK AISI): Python tasks, solvers and scorers;
+  `Epochs(n, reducers)` repeats each sample and reduces the scores (it ships a `pass_at_k` reducer;
+  verify whether a `pass^k` reducer exists in your version before relying on one, or export the
+  per-epoch scores into a fixture here). Best when you want sandboxed agent runs and logs.
+- **[Promptfoo](https://www.promptfoo.dev/)**: YAML config, `--repeat` / `evaluateOptions.repeat`
+  to run each test several times, assertions, and a red-teaming mode. Best for prompt and
+  tool-routing checks that need no custom code.
+
+Chassis adopts neither by default: both are heavy dependencies and the right pick depends on the
+project. Add one when a fixture needs more than recorded booleans, and keep `ablate_skill.py` as
+the gate that reads its exported results.
+
+## Why eval-driven, not eval-at-the-end
+
+The harness should exist at the **start** of the phase that exercises real model calls. An
+unaudited LLM judge self-certifies: audit it (bias-test its error rate) before trusting it as a
+gate. Adding a skill or MCP tool with no ablation is how context rot and tool misrouting start.

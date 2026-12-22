@@ -35,9 +35,9 @@ defends against elsewhere: an agent that can edit the check can make any change 
 the agent reads. A skill is a steering file, so a curator that edits skills unreviewed is the
 same hazard applied to the agent's own instructions.
 
-[docs/explanation/skill-lifecycle-principles.md](../../explanation/skill-lifecycle-principles.md)
-sets out the principles and their grounding; this ADR records the decisions that follow from
-them.
+[docs/explanation/design.md](../../explanation/design.md)
+summarizes the core design principles and their grounding; this ADR records the decisions that
+follow from them.
 
 ## Decision drivers
 

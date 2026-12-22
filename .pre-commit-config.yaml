@@ -1,6 +1,21 @@
 repos:
   - repo: local
     hooks:
+      - id: check-anti-slop
+        name: Check anti-slop guardrails
+        entry: python3 template/scripts/check_anti_slop.py --root . AGENTS.md CONSTITUTION.md scripts/*.py template/scripts/*.py
+        language: system
+        pass_filenames: false
+      - id: check-outcomes
+        name: Verify OUTCOMES.md and customers.md contracts
+        entry: python3 scripts/check_outcomes.py
+        language: system
+        pass_filenames: false
+      - id: check-mcp-and-skills
+        name: Scan MCP and skills for poisoning (MCP03/MCP09)
+        entry: python3 scripts/check_mcp_and_skills.py
+        language: system
+        pass_filenames: false
       - id: no-push-main
         name: Block direct pushes to main
         entry: bash scripts/check-no-push-main.sh

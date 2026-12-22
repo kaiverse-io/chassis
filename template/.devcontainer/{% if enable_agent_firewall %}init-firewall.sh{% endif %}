@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Opt-in default-deny egress firewall for agent devcontainers (iptables + ipset).
+# Follows Anthropic's reference pattern; preserves Docker DNS (127.0.0.11).
+set -euo pipefail
+IFS=$'\n\t'
+
+DOCKER_DNS_RULES="$(iptables-save -t nat | grep "127\.0\.0\.11" || true)"
+
+if command -v ip6tables >/dev/null 2>&1; then
+  ip6tables -F || true
+  ip6tables -P INPUT DROP || true
+  ip6tables -P FORWARD DROP || true
+  ip6tables -P OUTPUT DROP || true
+  ip6tables -A INPUT -i lo -j ACCEPT || true
+  ip6tables -A OUTPUT -o lo -j ACCEPT || true
+fi
+
+iptables -F
+iptables -X
+iptables -t nat -F
+iptables -t nat -X
+iptables -t mangle -F
+iptables -t mangle -X
+ipset destroy allowed-domains 2>/dev/null || true
+
+if [ -n "$DOCKER_DNS_RULES" ]; then
+  iptables -t nat -N DOCKER_OUTPUT 2>/dev/null || true
+  iptables -t nat -N DOCKER_POSTROUTING 2>/dev/null || true
+  printf '%s\n' "$DOCKER_DNS_RULES" | xargs -r -L 1 iptables -t nat
+fi
+
+iptables -A OUTPUT -p udp --dport 53 -j ACCEPT
+iptables -A INPUT -p udp --sport 53 -j ACCEPT
+iptables -A OUTPUT -p tcp --dport 53 -j ACCEPT
+iptables -A INPUT -p tcp --sport 53 -j ACCEPT
+iptables -A OUTPUT -p tcp --dport 22 -j ACCEPT
+iptables -A INPUT -p tcp --sport 22 -m state --state ESTABLISHED -j ACCEPT
+iptables -A INPUT -i lo -j ACCEPT
+iptables -A OUTPUT -o lo -j ACCEPT
+
+ipset create allowed-domains hash:net
+
+gh_ranges="$(curl --proto '=https' --tlsv1.2 -fsSL https://api.github.com/meta)"
+if ! jq -e '.web and .api and .git' >/dev/null <<<"$gh_ranges"; then
+  echo "ERROR: GitHub /meta response missing required keys" >&2
+  exit 1
+fi
+while IFS= read -r cidr; do
+  if [[ "$cidr" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}/[0-9]{1,2}$ ]]; then
+    ipset add allowed-domains "$cidr" -exist
+  fi
+done < <(jq -r '(.web + .api + .git)[]' <<<"$gh_ranges" | grep -E '^[0-9./]+$' | aggregate -q)
+
+domains=(
+  "pypi.org"
+  "files.pythonhosted.org"
+  "api.anthropic.com"
+  "api.openai.com"
+  "generativelanguage.googleapis.com"
+)
+if [ -n "${EXTRA_ALLOWED_DOMAINS:-}" ]; then
+  read -r -a extra <<<"$EXTRA_ALLOWED_DOMAINS"
+  domains+=("${extra[@]}")
+fi
+
+for domain in "${domains[@]}"; do
+  ips="$(dig +noall +answer A "$domain" | awk '$4 == "A" {print $5}')"
+  while IFS= read -r ip; do
+    if [[ "$ip" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]]; then
+      ipset add allowed-domains "$ip" -exist
+    fi
+  done <<<"$ips"
+done
+
+host_net="$(ip -o -4 route show dev eth0 scope link 2>/dev/null | awk '{print $1}' | head -n1 || true)"
+if [ -n "$host_net" ]; then
+  iptables -A INPUT -s "$host_net" -j ACCEPT
+  iptables -A OUTPUT -d "$host_net" -j ACCEPT
+fi
+
+iptables -P INPUT DROP
+iptables -P FORWARD DROP
+iptables -P OUTPUT DROP
+iptables -A INPUT -m state --state ESTABLISHED,RELATED -j ACCEPT
+iptables -A OUTPUT -m state --state ESTABLISHED,RELATED -j ACCEPT
+iptables -A OUTPUT -m set --match-set allowed-domains dst -j ACCEPT
+iptables -A OUTPUT -j REJECT --reject-with icmp-admin-prohibited
+
+if curl --connect-timeout 5 -fsSL https://example.com >/dev/null 2>&1; then
+  echo "ERROR: firewall self-test failed — reached https://example.com" >&2
+  exit 1
+fi
+if ! curl --connect-timeout 5 -fsSL https://api.github.com/zen >/dev/null 2>&1; then
+  echo "ERROR: firewall self-test failed — could not reach https://api.github.com/zen" >&2
+  exit 1
+fi
+echo "Firewall verified: default-deny egress active."

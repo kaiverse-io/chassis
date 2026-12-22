@@ -68,8 +68,9 @@ def load_tool_output_schema(
 
 
 def _tool_name(prefix: str, spec_path: str) -> str:
+    pfx = prefix.strip().replace(" ", "_").replace("-", "_")
     slug = spec_path.strip().replace(" ", "_").replace("-", "_")
-    return f"{prefix}_{slug}" if prefix else slug
+    return f"{pfx}_{slug}" if pfx else slug
 
 
 def _resolve_handler(
@@ -139,13 +140,12 @@ class McpServer:
         return _rpc_error(raw_id, -32601, f"method not found: {method}")
 
     def _handle_initialize(self, ident: Any, params: Any) -> dict[str, Any]:
-        req = params if isinstance(params, Mapping) else {}
-        version = str(req.get("protocolVersion") or PROTOCOL)
+        del params
         return {
             "jsonrpc": "2.0",
             "id": ident,
             "result": {
-                "protocolVersion": version,
+                "protocolVersion": PROTOCOL,
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": self.name, "version": self.version},
             },
@@ -164,38 +164,51 @@ class McpServer:
             tools.append(item)
         return {"jsonrpc": "2.0", "id": ident, "result": {"tools": tools}}
 
-    def _handle_call(self, ident: Any, params: Any) -> dict[str, Any]:
+    def _validate_call_params(
+        self, ident: Any, params: Any
+    ) -> tuple[_ToolEntry, dict[str, Any]] | dict[str, Any]:
         if not isinstance(params, Mapping):
             return _rpc_error(ident, -32602, "params must be an object")
-        tool_name = str(params.get("name") or "")
+        raw_name = params.get("name")
+        if not isinstance(raw_name, str) or not raw_name.strip():
+            return _rpc_error(ident, -32602, "params.name must be a non-empty string")
         raw_args = params.get("arguments")
         args = {} if raw_args is None else raw_args
         if not isinstance(args, Mapping):
             return _rpc_error(ident, -32602, "arguments must be an object")
-        entry = self._tools.get(tool_name)
+        entry = self._tools.get(raw_name)
         if entry is None:
-            return _tool_result(ident, f"unknown tool: {tool_name}", is_error=True)
+            return _tool_result(ident, f"unknown tool: {raw_name}", is_error=True)
         if entry.handler is None:
-            return _tool_result(ident, f"no handler registered for: {tool_name}", is_error=True)
+            return _tool_result(ident, f"no handler registered for: {raw_name}", is_error=True)
         arg_dict = dict(args)
-        in_errors = validate_against_schema(arg_dict, entry.input_schema)
-        if in_errors:
+        if in_errors := validate_against_schema(arg_dict, entry.input_schema):
             return _rpc_error(ident, -32602, f"invalid arguments: {'; '.join(in_errors)}")
+        return entry, arg_dict
+
+    def _handle_call(self, ident: Any, params: Any) -> dict[str, Any]:
+        validated = self._validate_call_params(ident, params)
+        if isinstance(validated, dict):
+            return validated
+        entry, arg_dict = validated
+        if entry.handler is None:
+            return _tool_result(ident, f"no handler registered for: {entry.name}", is_error=True)
         try:
             output = entry.handler(arg_dict)
         except Exception as exc:  # noqa: BLE001 -- MCP tool boundary returns JSON-RPC error text
             return _tool_result(ident, str(exc), is_error=True)
         structured: dict[str, Any] | None = None
         if entry.output_schema is not None:
-            out_errors = validate_against_schema(output, entry.output_schema)
+            normalized = json.loads(json.dumps(output, default=str))
+            out_errors = validate_against_schema(normalized, entry.output_schema)
             if out_errors:
                 return _tool_result(
                     ident,
                     f"tool output failed outputSchema: {'; '.join(out_errors)}",
                     is_error=True,
                 )
-            if isinstance(output, Mapping):
-                structured = dict(output)
+            if isinstance(normalized, Mapping):
+                structured = dict(normalized)
         text = (
             output
             if isinstance(output, str)
@@ -289,16 +302,19 @@ def serve_stdio(
     src = stdin or sys.stdin
     dst = stdout or sys.stdout
     while True:
-        line = src.readline(max_line_bytes + 1)
+        line = src.readline(max_line_bytes + 2)
         if not line:
             break
-        if len(line) > max_line_bytes or len(line.encode("utf-8")) > max_line_bytes:
+        trimmed = line.rstrip("\r\n")
+        if len(trimmed.encode("utf-8")) > max_line_bytes or (
+            not line.endswith("\n") and len(line) > max_line_bytes
+        ):
             _drain_oversized_line(src, line)
             reply: dict[str, Any] | None = _rpc_error(
                 None, -32600, f"request exceeds {max_line_bytes} bytes"
             )
         else:
-            stripped = line.strip()
+            stripped = trimmed.strip()
             if not stripped:
                 continue
             try:
@@ -308,6 +324,6 @@ def serve_stdio(
             else:
                 reply = server.handle(message)
         if reply is not None:
-            dst.write(json.dumps(reply, ensure_ascii=False) + "\n")
+            dst.write(json.dumps(reply, ensure_ascii=False, default=str) + "\n")
             dst.flush()
     return 0

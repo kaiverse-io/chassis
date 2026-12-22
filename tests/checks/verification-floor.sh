@@ -268,10 +268,6 @@ grep -qE '^tests/boundary/[[:space:]]+@kaiverse-io$' "$tmpdir/CODEOWNERS" || {
   echo "FAIL: default CODEOWNERS missing tests/boundary/"
   exit 1
 }
-grep -qE '^evals/dev/golden/[[:space:]]+@kaiverse-io$' "$tmpdir/CODEOWNERS" || {
-  echo "FAIL: default CODEOWNERS missing evals/dev/golden/"
-  exit 1
-}
 
 co_override="$work/co_override"
 copier copy "$repo_root" "$co_override" --vcs-ref=HEAD --defaults --skip-tasks --quiet \
@@ -281,10 +277,6 @@ copier copy "$repo_root" "$co_override" --vcs-ref=HEAD --defaults --skip-tasks -
   --data "codeowners_handle=kaiverse-io/founders" --data "license=Proprietary" --overwrite >/dev/null
 grep -qE '^tests/boundary/[[:space:]]+@kaiverse-io/founders$' "$co_override/CODEOWNERS" || {
   echo "FAIL: overridden CODEOWNERS missing tests/boundary/ @kaiverse-io/founders"
-  exit 1
-}
-grep -qE '^evals/dev/golden/[[:space:]]+@kaiverse-io/founders$' "$co_override/CODEOWNERS" || {
-  echo "FAIL: overridden CODEOWNERS missing evals/dev/golden/ @kaiverse-io/founders"
   exit 1
 }
 grep -qi 'CODEOWNERS' "$tmpdir/tests/boundary/README.md" || {

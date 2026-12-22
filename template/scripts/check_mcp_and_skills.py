@@ -356,6 +356,25 @@ class _Scanner:
         return out
 
 
+def _check_tool_pins(root: pathlib.Path) -> list[str]:
+    pins_file = root / "mcp-tools.pins.json"
+    if not pins_file.is_file():
+        return []
+    try:
+        raw = json.loads(pins_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return [f"mcp-tools.pins.json: invalid JSON ({exc})"]
+    if not isinstance(raw, Mapping):
+        return ["mcp-tools.pins.json: top-level value must be a JSON object"]
+    errs: list[str] = []
+    for k, v in raw.items():
+        if not isinstance(k, str) or not k.strip():
+            errs.append(f"mcp-tools.pins.json: invalid tool name key {k!r}")
+        elif not isinstance(v, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", v):
+            errs.append(f"mcp-tools.pins.json: {k!r} must map to a 64-hex SHA-256 digest")
+    return errs
+
+
 def main(argv: list[str] | None = None) -> int:
     sc = _Scanner(pathlib.Path(argv[0]) if argv else pathlib.Path("."))
     surfaces = (
@@ -376,7 +395,9 @@ def main(argv: list[str] | None = None) -> int:
         ".cursorrules",
         ".github/copilot-instructions.md",
     )
-    if findings := [h for n in surfaces for h in sc.scan(sc.root / n)]:
+    findings = [h for n in surfaces for h in sc.scan(sc.root / n)]
+    findings.extend(_check_tool_pins(sc.root))
+    if findings:
         sys.stderr.writelines(f"::error::{item}\n" for item in findings)
         return 1
     print("MCP & skill poisoning scan passed (0 MCP03/MCP09 findings).")

@@ -1,0 +1,182 @@
+"""Regression tests for Issue #94 Part 2 agent_cli shell, patch, MCP, playbook, schema guards."""
+
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import pathlib
+
+from {{ python_package_name }}.agent_cli import (
+    doctor,
+    guard,
+    manifest,
+    mcp,
+    playbooks,
+    plugin,
+    schemas,
+)
+
+
+def _make_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="mycli")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    dep = sub.add_parser("deploy", aliases=["dep"], help="Deploy service")
+    manifest.declare(dep, effect="person")
+    st = sub.add_parser("status", help="Show status")
+    manifest.declare(st, effect="read", mcp=True)
+    return ap
+
+
+def _cfg() -> guard.GuardConfig:
+    return guard.GuardConfig(
+        protected_paths=("CONSTITUTION.md", "prompts"),
+        cli_names=("mycli",),
+    )
+
+
+def test_shell_guard_blocks_part2_bypasses(tmp_path: pathlib.Path) -> None:
+    specs = manifest.collect_manifest(_make_parser())
+    bypasses = [
+        "true;>CONSTITUTION.md",
+        "true&&>CONSTITUTION.md",
+        "true;(mycli deploy)",
+        "((mycli deploy))",
+        "echo hi >(tee CONSTITUTION.md)",
+        "cat <(rm -f CONSTITUTION.md)",
+        "cat <(mycli deploy)",
+        'eval "mycli deploy"',
+        "uv run sh -c 'mycli deploy'",
+        "uv run python3 -c \"import os; os.system('mycli deploy')\"",
+        'env -S "mycli deploy"',
+        "env --unset FOO mycli deploy",
+        "pipx run mycli deploy",
+        "timeout --signal TERM 5 mycli deploy",
+        "bash -O extglob -c 'mycli deploy'",
+        "cp evil CONSTITUTION.md -S .bak",
+        "mv CONSTITUTION.md /tmp/moved",
+        "install -d prompts/sub /tmp/other",
+        "awk -i inplace '{print}' CONSTITUTION.md",
+        "python3 -W ignore -c \"open('CONSTITUTION.md','w').write('x')\"",
+        "python3 -c \"import os; os.truncate('CONSTITUTION.md', 0)\"",
+        "python3 -c \"open('CONSTI'+'TUTION.md','w').write('x')\"",
+        "python3 -c \"import subprocess; subprocess.run(['mycli', 'deploy'])\"",
+        "$'mycli' deploy",
+        "echo x > $'CONSTITUTION\\x2emd'",
+        "mycli dep",
+    ]
+    for cmd in bypasses:
+        allowed, reason = guard.evaluate_guard(
+            {"tool_input": {"command": cmd}},
+            manifest=specs,
+            config=_cfg(),
+            repo_root=tmp_path,
+        )
+        assert allowed is False, f"bypass allowed: {cmd!r} ({reason})"
+
+
+def test_patch_and_case_folding_guards(tmp_path: pathlib.Path) -> None:
+    specs = manifest.collect_manifest(_make_parser())
+    for patch in (
+        "+++ CONSTITUTION.md\n@@ -1 +1 @@\n+x\n",
+        "+++ b/CONSTITUTION.md\t2026-01-01 00:00:00\n",
+        '+++ "b/CONSTITUTION.md"\n',
+        "rename from CONSTITUTION.md\nrename to other.md\n",
+    ):
+        allowed, _ = guard.evaluate_guard(
+            {"tool_input": {"patch": patch}},
+            manifest=specs,
+            config=_cfg(),
+            repo_root=tmp_path,
+        )
+        assert allowed is False, f"patch bypass allowed: {patch!r}"
+
+    allowed_case, _ = guard.evaluate_guard(
+        {"tool_input": {"file_path": str(tmp_path / "constitution.md")}},
+        manifest=specs,
+        config=_cfg(),
+        repo_root=tmp_path,
+    )
+    assert allowed_case is False
+
+
+def test_plugin_quoting_notebook_matcher_and_doctor_version(tmp_path: pathlib.Path) -> None:
+    del tmp_path
+    payload = plugin._harness_hooks_payload(
+        "claude", engine_name="mycli", cli_command="/opt/Alice Smith/bin/mycli"
+    )
+    hook = payload["hooks"]["PreToolUse"][0]
+    assert "NotebookEdit" in hook["matcher"]
+    assert "'/opt/Alice Smith/bin/mycli'" in hook["hooks"][0]["command"]
+
+    ok_inst, checks_inst = doctor.run_doctor(package_name="pytest", parser=_make_parser())
+    assert ok_inst is True and all(c.ok for c in checks_inst)
+
+    ok, checks = doctor.run_doctor(
+        package_name="pytest",
+        parser=_make_parser(),
+        expected_version="0.0.0-mismatch",
+    )
+    assert ok is False
+    assert any(c.name == "package_version" and not c.ok for c in checks)
+
+
+def test_mcp_protocol_structured_content_and_byte_cap(tmp_path: pathlib.Path) -> None:
+    expected_path = tmp_path / "ok"
+
+    def _status_handler(_args: dict[str, object]) -> dict[str, object]:
+        return {"path": expected_path}
+
+    server = mcp.build_mcp_server(
+        _make_parser(),
+        {"status": _status_handler},
+        name="my-cli",
+        version="1.0.0",
+        output_schemas={"status": {"type": "object", "properties": {"path": {"type": "string"}}}},
+    )
+    assert "my_cli_status" in server.tool_names
+    init = server.handle(
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "bad"}}
+    )
+    assert init is not None and init["result"]["protocolVersion"] == mcp.PROTOCOL
+    bad_name = server.handle(
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": 123}}
+    )
+    assert bad_name is not None and bad_name["error"]["code"] == -32602
+
+    out = io.StringIO()
+    req = json.dumps(
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "my_cli_status"}}
+    )
+    mcp.serve_stdio(server, stdin=io.StringIO(req + "\n"), stdout=out, max_line_bytes=len(req))
+    reply = json.loads(out.getvalue().splitlines()[0])
+    assert reply["result"]["structuredContent"] == {"path": str(expected_path)}
+
+
+def test_playbooks_audience_leaks_and_schemas_validation(tmp_path: pathlib.Path) -> None:
+    pb_dir = tmp_path / "playbooks"
+    pb_dir.mkdir()
+    (pb_dir / "bom.md").write_text("\ufeff---\nname: bom\naudience: developer\n---\n# Secret\n")
+    (pb_dir / "quoted.md").write_text('---\nname: q\naudience: "developer" # note\n---\n# Sec\n')
+    (pb_dir / "indent.md").write_text("---\nname: i\nmetadata:\n audience: developer\n---\n# S\n")
+    nested = pb_dir / "references" / "sub"
+    nested.mkdir(parents=True)
+    (nested / "helper.md").write_text("---\nname: h\n---\n# Helper\n")
+    assert playbooks.list_playbooks(paths=[pb_dir]) == []
+
+    guide = playbooks.render_guide(
+        "mycli",
+        playbooks=[],
+        commands_summary=[{"path": "a", "effect": "read", "summary": "x|y\nz"}],
+    )
+    assert "x\\|y z" in guide
+
+    sdir = tmp_path / "schemas"
+    sdir.mkdir()
+    (sdir / "bad.json").write_text("{not json", encoding="utf-8")
+    assert schemas.validate_schemas_dir(sdir)
+    assert schemas.validate_schema_document({"$schema": "x", "type": "object", "required": "id"})
+    errs = schemas.validate_against_schema(
+        [1, 2], {"type": "array", "prefixItems": [{"type": "integer"}], "items": False}
+    )
+    assert errs

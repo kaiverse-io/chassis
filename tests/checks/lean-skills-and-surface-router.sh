@@ -13,7 +13,7 @@ fake_home="$(mktemp -d)"
 trap 'rm -rf "$fake_home"' EXIT
 export HOME="$fake_home"
 
-for s in adversarial-audit dev-coach open-code-review-delegate research state-machine-audit; do
+for s in adversarial-audit dev-coach open-code-review-delegate research state-machine-audit ub-mode; do
   f="$tmpdir/.agents/skills/$s/SKILL.md"
   test -f "$f" || { echo "FAIL: default lean skill $s missing at $f"; exit 1; }
   test -e "$tmpdir/.claude/skills/$s/SKILL.md" || { echo "FAIL: $s not reachable via .claude/skills"; exit 1; }
@@ -21,7 +21,7 @@ for s in adversarial-audit dev-coach open-code-review-delegate research state-ma
   test "$lines" -le 100 || { echo "FAIL: $s SKILL.md has $lines lines (limit 100)"; exit 1; }
 done
 
-for retired in arch-review example product-discovery statechart ub-mode security-audit; do
+for retired in arch-review example product-discovery statechart security-audit; do
   test ! -e "$tmpdir/.agents/skills/$retired" || { echo "FAIL: retired skill $retired still stamped"; exit 1; }
 done
 
@@ -319,7 +319,7 @@ import json, sys
 data = json.loads(sys.argv[1])
 assert "workflow_friction" in data, data
 skills = data["skills"]
-assert skills["dev_skill_count"] == 5 and skills["over_budget"] is False, skills
+assert skills["dev_skill_count"] == 6 and skills["over_budget"] is False, skills
 bad_signals = {"bloated_skill", "stale_review_90d", "zero_lift_token_tax"}
 assert all(not (bad_signals & set(s["prune_signals"])) for s in skills["skills"]), skills["skills"]
 PY

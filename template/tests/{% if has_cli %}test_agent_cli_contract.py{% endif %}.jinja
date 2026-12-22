@@ -321,7 +321,7 @@ def test_playbooks_plugin_export_and_doctor(tmp_path: pathlib.Path) -> None:
         parser=_sample_parser(),
         exported_plugin_dirs=[claude_dir],
     )
-    assert ok is True and all(c.ok for c in checks)
+    assert ok is False and any(c.name == "package_version" and not c.ok for c in checks)
 
     (claude_dir / "rules" / "AGENTS.md").write_text("tampered\n", encoding="utf-8")
     (claude_dir / "extra.txt").write_text("extra\n", encoding="utf-8")

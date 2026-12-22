@@ -42,6 +42,10 @@ SURFACE_GLOBS: dict[str, tuple[str, ...]] = {
         "scripts/workflow_guard_rules.py",
         "scripts/surface_router.py",
         "scripts/check_anti_slop.py",
+        "scripts/check_outcomes.py",
+        "scripts/check_chassis_parity.py",
+        "scripts/check_crap.py",
+        "scripts/check_dry.py",
         "scripts/check_mcp_and_skills.py",
     ),
     "prompts_agents": (

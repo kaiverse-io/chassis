@@ -1,15 +1,20 @@
 ---
 kind: adr
-status: accepted
+status: superseded
 owner: platform
-last_reviewed: 2026-12-07
+last_reviewed: 2026-12-21
 ---
 
 # ADR-003 — Isolate the agent's user-level `settings.json` per project
 
-- **Status:** Accepted
+- **Status:** Superseded (2026-12-21 by [ADR-017](adr-017-secret-free-hardened-devcontainer.md))
 - **Deciders:** founder
 - **Date:** 2026-07-13
+
+> **SUPERSEDED 2026-12-21 (v0.29.0, ADR-017):** Devcontainers no longer bind-mount `~/.claude`,
+> `~/.claude.json`, `~/.ssh`, `~/.config/gh`, or `.devcontainer/claude-user-settings.json` by
+> default. Remote/cloud workspaces rely on native SSH-agent / Git credential forwarding, optional
+> gitignored `.devcontainer/devcontainer.local.json`, and capability-dropped containers.
 
 > **AMENDED 2026-07-14 (v0.8.1):** the shadow file is now **generated as `{}` and gitignored**,
 > not committed. It doubles as the live user-level `settings.json` the container writes to

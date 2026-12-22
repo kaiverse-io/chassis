@@ -37,6 +37,7 @@ class CommandSpec:
     schema: dict[str, Any] | None
     options: tuple[str, ...]
     output_schema: dict[str, Any] | None = None
+    alias_paths: tuple[str, ...] = ()
 
 
 def declare(
@@ -71,20 +72,31 @@ def _direct_declared(parser: argparse.ArgumentParser) -> _DeclaredSpec | None:
 
 def _subparsers(
     parser: argparse.ArgumentParser,
-) -> dict[str, tuple[str, argparse.ArgumentParser]]:
-    found: dict[str, tuple[str, argparse.ArgumentParser]] = {}
+) -> dict[str, tuple[str, argparse.ArgumentParser, tuple[str, ...]]]:
+    found: dict[str, tuple[str, argparse.ArgumentParser, tuple[str, ...]]] = {}
     for action in parser._actions:
         if isinstance(action, argparse._SubParsersAction):
             choices_actions = getattr(action, "_choices_actions", ())
             canonical = [str(choice.dest) for choice in choices_actions]
             helps = {str(choice.dest): (choice.help or "") for choice in choices_actions}
             ordered = [*canonical, *(str(k) for k in action.choices if str(k) not in helps)]
-            seen_ids: set[int] = set()
+            by_id: dict[int, str] = {}
+            aliases_by_id: dict[int, list[str]] = {}
             for name in ordered:
                 sub = action.choices.get(name)
-                if isinstance(sub, argparse.ArgumentParser) and id(sub) not in seen_ids:
-                    seen_ids.add(id(sub))
-                    found[name] = (helps.get(name, ""), sub)
+                if not isinstance(sub, argparse.ArgumentParser):
+                    continue
+                sid = id(sub)
+                if sid not in by_id:
+                    by_id[sid] = name
+                    aliases_by_id[sid] = []
+                    found[name] = (helps.get(name, ""), sub, ())
+                elif name != by_id[sid] and name not in aliases_by_id[sid]:
+                    aliases_by_id[sid].append(name)
+            for sid, cname in by_id.items():
+                if aliases_by_id[sid]:
+                    htext, sub, _ = found[cname]
+                    found[cname] = (htext, sub, tuple(aliases_by_id[sid]))
     return found
 
 
@@ -101,14 +113,20 @@ def _walk_leaves(
     parser: argparse.ArgumentParser,
     prefix: tuple[str, ...],
     inherited_help: str,
-) -> list[tuple[tuple[str, ...], str, argparse.ArgumentParser]]:
+    prefix_aliases: tuple[tuple[str, ...], ...] = ((),),
+) -> list[tuple[tuple[str, ...], str, argparse.ArgumentParser, tuple[tuple[str, ...], ...]]]:
     subs = _subparsers(parser)
     if not subs:
-        return [(prefix, inherited_help or (parser.description or ""), parser)]
-    leaves: list[tuple[tuple[str, ...], str, argparse.ArgumentParser]] = []
+        leaf_aliases = tuple(dict.fromkeys(ap for ap in prefix_aliases if ap != prefix))
+        return [(prefix, inherited_help or (parser.description or ""), parser, leaf_aliases)]
+    leaves: list[
+        tuple[tuple[str, ...], str, argparse.ArgumentParser, tuple[tuple[str, ...], ...]]
+    ] = []
     for name in sorted(subs):
-        sub_help, sub = subs[name]
-        leaves.extend(_walk_leaves(sub, (*prefix, name), sub_help))
+        sub_help, sub, name_aliases = subs[name]
+        next_names = (name, *name_aliases)
+        next_aliases = tuple((*ap, nm) for ap in prefix_aliases for nm in next_names)
+        leaves.extend(_walk_leaves(sub, (*prefix, name), sub_help, next_aliases))
     return leaves
 
 
@@ -122,14 +140,15 @@ def _format_path(prog: str, parts: tuple[str, ...]) -> str:
 def collect_manifest(parser: argparse.ArgumentParser, *, prog: str = "") -> list[CommandSpec]:
     """Return sorted CommandSpec entries for every declared leaf command under parser."""
     specs: list[CommandSpec] = []
-    for parts, help_text, leaf in _walk_leaves(parser, (), ""):
+    for parts, help_text, leaf, leaf_aliases in _walk_leaves(parser, (), ""):
         declared = _direct_declared(leaf)
         if declared is None:
             continue
         summary = (declared.summary or help_text or "").strip()
+        prog_clean = prog.strip()
         specs.append(
             CommandSpec(
-                path=_format_path(prog.strip(), parts),
+                path=_format_path(prog_clean, parts),
                 summary=summary,
                 effect=declared.effect,
                 json=declared.json,
@@ -139,6 +158,7 @@ def collect_manifest(parser: argparse.ArgumentParser, *, prog: str = "") -> list
                 output_schema=(
                     dict(declared.output_schema) if declared.output_schema is not None else None
                 ),
+                alias_paths=tuple(_format_path(prog_clean, ap) for ap in leaf_aliases),
             )
         )
     return sorted(specs, key=lambda item: item.path)
@@ -147,7 +167,7 @@ def collect_manifest(parser: argparse.ArgumentParser, *, prog: str = "") -> list
 def validate_manifest(parser: argparse.ArgumentParser) -> list[str]:
     """Validate that every leaf command declares an effect and MCP stays read/prepare only."""
     errors: list[str] = []
-    for parts, _help, leaf in _walk_leaves(parser, (), ""):
+    for parts, _help, leaf, _aliases in _walk_leaves(parser, (), ""):
         label = " ".join(parts) or "<root>"
         declared = _direct_declared(leaf)
         if declared is None:

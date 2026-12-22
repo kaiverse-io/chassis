@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import pathlib
 import unicodedata
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -129,3 +130,24 @@ def check_tools(tools: Sequence[Mapping[str, Any]], pins: Mapping[str, str]) -> 
         if hidden:
             problems.append(f"hidden characters in {name}: {', '.join(hidden)}")
     return problems
+
+
+def load_pins(path: pathlib.Path) -> dict[str, str]:
+    """Load reviewed `{tool_name: sha256}` pins from JSON, failing closed on bad schema."""
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, Mapping):
+        raise ValueError(f"{path}: pin manifest must be a JSON object")
+    pins: dict[str, str] = {}
+    for k, v in raw.items():
+        if not isinstance(k, str) or not k.strip() or not isinstance(v, str) or len(v) != 64:
+            raise ValueError(f"{path}: invalid pin entry for {k!r}")
+        int(v, 16)
+        pins[k] = v.lower()
+    return pins
+
+
+def save_pins(path: pathlib.Path, tools: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+    """Compute and write deterministic sorted `{tool_name: sha256}` pins to JSON."""
+    pins = pin_tools(tools)
+    path.write_text(json.dumps(pins, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return pins

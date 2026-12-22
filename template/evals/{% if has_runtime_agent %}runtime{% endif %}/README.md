@@ -1,7 +1,7 @@
 # evals/runtime/
 
-> Runtime / product evals: does the agent *this project ships* do its job for users? (Dev-agent
-> evals, which score the coding agent's skills, live in `evals/dev/`. Shared maths: `evals/metrics.py`.)
+> Runtime / product evals: does the agent *this project ships* do its job for users? (Shared maths:
+> `evals/metrics.py`.)
 
 ## Consistency gate: pass^k
 

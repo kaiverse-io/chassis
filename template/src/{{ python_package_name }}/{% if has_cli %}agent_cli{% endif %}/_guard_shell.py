@@ -3,20 +3,23 @@
 
 from __future__ import annotations
 
-import posixpath
 import re
 import shlex
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+from ._guard_writes import (
+    check_shell_protected_writes as _check_writes_impl,
+)
+from ._guard_writes import (
+    extract_python_c_snippet,
+    extract_python_exec_payloads,
+)
+
 _SHELL_SEPARATORS = frozenset(";\n\r()|&`") | {"&&", "||"}
 _PIPE_SEPARATORS = frozenset({"|", "|&"})
 _STMT_SEPARATORS = frozenset(";\n\r()&`") | {"&&", "||"}
 _SHELL_EXECUTABLES = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
-_REDIRECT_OPS = frozenset({">", ">>", ">|", "&>", "&>>", "1>", "1>>", "<>"})
-_WRITE_ALL_BINS = frozenset({"tee", "truncate", "rm", "unlink"})
-_WRITE_DEST_BINS = frozenset({"cp", "mv", "install", "ln"})
-_INPLACE_EDIT_BINS = frozenset({"sed", "perl", "ruby"})
 _UV_B1 = ("-q", "--quiet", "-v", "--verbose", "--no-sync", "--isolated", "--frozen", "--locked")
 _UV_B2 = ("--offline", "--no-cache", "--managed-python", "--no-managed-python", "--all-extras")
 _UV_BOOL_FLAGS = frozenset((*_UV_B1, *_UV_B2, "--no-dev", "--no-default-groups"))
@@ -25,35 +28,86 @@ _UV_ARG_FLAGS = frozenset(
     (*_UV_A1, "--extra", "--group", "--package", "--env-file", "-C", "--from")
 )
 _PY_ARG_FLAGS = frozenset({"-X", "-W"})
-_SHELL_ARG_FLAGS = frozenset({"-o", "+o"})
+_SHELL_ARG_FLAGS = frozenset({"-o", "+o", "-O", "+O"})
 _ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$")
 _PY_BIN_RE = re.compile(r"^python(?:3(?:\.\d+)?)?$")
-_PY_EXEC_STR_RE = re.compile(r"""(?:os\.system|subprocess\.\w+)\s*\(\s*(['"])(.+?)\1""")
-_PY_WRITE_WORDS = (
-    "write",
-    "open(",
-    "unlink",
-    "replace",
-    "remove",
-    "rename",
-    "copy",
-    "move",
-    "rmtree",
-)
+_PUNCT_SPLIT_RE = re.compile(r"(<<<|&&|\|\||>>|>\||&>>|&>|1>>|1>|<>|[;\n\r|&()`<>])")
+_ANSI_C_ESC = {"n": "\n", "r": "\r", "t": "\t", "\\": "\\", "'": "'", '"': '"'}
+_WRAPPER_FLAGS: dict[str, tuple[set[str], set[str]]] = {
+    "env": ({"-u", "--unset", "-C", "--chdir"}, {"-i", "-0", "-v", "--ignore-environment"}),
+    "sudo": ({"-u", "--user", "-g", "--group", "-C"}, {"-n", "-E", "-H", "-s"}),
+    "exec": ({"-a"}, {"-c", "-l"}),
+    "nice": ({"-n", "--adjustment"}, set()),
+    "stdbuf": ({"-i", "--input", "-o", "--output", "-e", "--error"}, set()),
+}
+
+
+def _consume_ansi_c_escape(command: str, idx: int, n: int) -> tuple[str, int]:
+    nxt = command[idx + 1]
+    if nxt == "x" and idx + 3 < n:
+        try:
+            return chr(int(command[idx + 2 : idx + 4], 16)), idx + 4
+        except ValueError:
+            pass
+    if nxt == "u" and idx + 5 < n:
+        try:
+            return chr(int(command[idx + 2 : idx + 6], 16)), idx + 6
+        except ValueError:
+            pass
+    return _ANSI_C_ESC.get(nxt, nxt), idx + 2
+
+
+def _decode_ansi_c_quotes(command: str) -> str:
+    if "$'" not in command:
+        return command
+    out: list[str] = []
+    idx, n = 0, len(command)
+    while idx < n:
+        if command[idx : idx + 2] == "$'":
+            idx += 2
+            buf: list[str] = []
+            while idx < n and command[idx] != "'":
+                if command[idx] == "\\" and idx + 1 < n:
+                    ch, idx = _consume_ansi_c_escape(command, idx, n)
+                    buf.append(ch)
+                else:
+                    buf.append(command[idx])
+                    idx += 1
+            if idx < n and command[idx] == "'":
+                idx += 1
+            out.append("'" + "".join(buf).replace("'", "'\\''") + "'")
+            continue
+        out.append(command[idx])
+        idx += 1
+    return "".join(out)
+
+
+def _split_merged_token(tok: str) -> list[str]:
+    if not tok or not any(ch in tok for ch in ";|&()`<>"):
+        return [tok]
+    if all(ch in ";|&()`<>" for ch in tok):
+        parts = [p for p in _PUNCT_SPLIT_RE.split(tok) if p and not p.isspace()]
+        return parts or [tok]
+    return [tok]
 
 
 def tokenize_shell(command: str) -> list[str]:
-    """Tokenize a shell string while preserving redirect, pipe, and separator operators."""
+    """Tokenize a shell string while decoding ANSI-C quotes and splitting merged operators."""
+    decoded = _decode_ansi_c_quotes(command)
     try:
-        lexer = shlex.shlex(command, posix=True, punctuation_chars=";|&()`><")
+        lexer = shlex.shlex(decoded, posix=True, punctuation_chars=";|&()`><")
         lexer.whitespace = " \t"
-        return list(lexer)
+        raw = list(lexer)
     except ValueError:
-        return re.sub(r"([;\n\r|&()`><])", r" \1 ", command).split()
+        raw = _PUNCT_SPLIT_RE.sub(r" \1 ", decoded).split()
+    tokens: list[str] = []
+    for tok in raw:
+        tokens.extend(_split_merged_token(tok))
+    return tokens
 
 
 def extract_subshells(text: str) -> list[str]:
-    """Extract balanced `$(...)` and backtick command-substitution bodies from `text`."""
+    """Extract balanced `$(...)`, `>(...)`, `<(...)`, and backtick substitutions from `text`."""
     found: list[str] = []
     idx = 0
     n = len(text)
@@ -62,7 +116,7 @@ def extract_subshells(text: str) -> list[str]:
         if ch == "\\":
             idx += 2
             continue
-        if ch == "$" and idx + 1 < n and text[idx + 1] == "(":
+        if ch in ("$", ">", "<") and idx + 1 < n and text[idx + 1] == "(":
             body, idx = _consume_dollar_parens(text, idx + 2)
             if body.strip():
                 found.append(body)
@@ -116,6 +170,33 @@ def _consume_backticks(text: str, start: int) -> tuple[str, int]:
     return "".join(buf), idx
 
 
+def _extract_env_split_string(tokens: Sequence[str]) -> str | None:
+    idx = 0
+    while idx < len(tokens) and _ENV_ASSIGN_RE.match(tokens[idx]):
+        idx += 1
+    if idx >= len(tokens) or Path(tokens[idx]).name != "env":
+        return None
+    j = idx + 1
+    while j < len(tokens):
+        tok = tokens[j]
+        if tok == "--":
+            return None
+        if tok in ("-S", "--split-string") and j + 1 < len(tokens):
+            return tokens[j + 1]
+        if tok.startswith("--split-string="):
+            return tok.split("=", 1)[1]
+        if tok.startswith("-S") and len(tok) > 2:
+            return tok[2:]
+        if tok in ("-u", "--unset", "-C", "--chdir") and j + 1 < len(tokens):
+            j += 2
+            continue
+        if tok.startswith("-"):
+            j += 1
+            continue
+        return None
+    return None
+
+
 def _extract_piped_shell_inputs(tokens: Sequence[str]) -> list[str]:
     stages: list[list[str]] = []
     cur: list[str] = []
@@ -134,8 +215,8 @@ def _extract_piped_shell_inputs(tokens: Sequence[str]) -> list[str]:
 
     payloads: list[str] = []
     for idx in range(len(stages) - 1):
-        left = unwrap_prefix(stages[idx])
-        right = unwrap_prefix(stages[idx + 1])
+        left = unwrap_uv(stages[idx], set())
+        right = unwrap_uv(stages[idx + 1], set())
         if (
             left
             and right
@@ -149,7 +230,7 @@ def _extract_piped_shell_inputs(tokens: Sequence[str]) -> list[str]:
 
 
 def _extract_herestring_payloads(tokens: Sequence[str]) -> list[str]:
-    core = unwrap_prefix(tokens)
+    core = unwrap_uv(tokens, set())
     if not core or Path(core[0]).name not in _SHELL_EXECUTABLES:
         return []
     return [
@@ -162,13 +243,19 @@ def _collect_nested_payloads(
     raw_tokens: Sequence[str],
     segments: Sequence[Sequence[str]],
 ) -> list[str]:
-    nested = [*extract_subshells(command), *_extract_piped_shell_inputs(raw_tokens)]
+    decoded = _decode_ansi_c_quotes(command)
+    nested = [*extract_subshells(decoded), *_extract_piped_shell_inputs(raw_tokens)]
     for tok in raw_tokens:
         nested.extend(extract_subshells(tok))
     for seg in segments:
         nested.extend(_extract_herestring_payloads(seg))
-        if py_snip := _extract_python_c_snippet(unwrap_prefix(seg)):
-            nested.extend(m.group(2) for m in _PY_EXEC_STR_RE.finditer(py_snip))
+        if env_s := _extract_env_split_string(seg):
+            nested.append(env_s)
+        core = unwrap_uv(seg, set())
+        if core and Path(core[0]).name == "eval" and len(core) > 1:
+            nested.append(" ".join(core[1:]))
+        if py_snip := extract_python_c_snippet(core):
+            nested.extend(extract_python_exec_payloads(py_snip))
     return nested
 
 
@@ -210,15 +297,6 @@ def _skip_flag_run(
     return idx
 
 
-_WRAPPER_FLAGS: dict[str, tuple[set[str], set[str]]] = {
-    "env": ({"-u", "-C", "-S"}, {"-i", "-0", "-v"}),
-    "sudo": ({"-u", "-g", "-C"}, {"-n", "-E", "-H", "-s"}),
-    "exec": ({"-a"}, {"-c", "-l"}),
-    "nice": ({"-n"}, set()),
-    "stdbuf": ({"-i", "-o", "-e"}, set()),
-}
-
-
 def _step_prefix(tokens: Sequence[str], idx: int) -> int | None:
     tok = tokens[idx]
     base = Path(tok).name
@@ -232,7 +310,10 @@ def _step_prefix(tokens: Sequence[str], idx: int) -> int | None:
         return _skip_flag_run(tokens, idx + 1, set(), {"-p"})
     if base == "timeout":
         j = _skip_flag_run(
-            tokens, idx + 1, {"-k", "-s"}, {"-v", "--foreground", "--preserve-status"}
+            tokens,
+            idx + 1,
+            {"-k", "--kill-after", "-s", "--signal"},
+            {"-v", "--foreground", "--preserve-status"},
         )
         return (j + 1) if j < len(tokens) else j
     return None
@@ -260,6 +341,7 @@ def _skip_uv_args(tokens: Sequence[str], idx: int, cli_names: set[str]) -> int:
             idx + 1 < len(tokens)
             and not tokens[idx + 1].startswith("-")
             and Path(tokens[idx + 1]).name not in cli_names
+            and Path(tokens[idx + 1]).name not in _SHELL_EXECUTABLES
             and not _PY_BIN_RE.match(Path(tokens[idx + 1]).name)
         ):
             idx += 2
@@ -269,13 +351,16 @@ def _skip_uv_args(tokens: Sequence[str], idx: int, cli_names: set[str]) -> int:
 
 
 def unwrap_uv(tokens: Sequence[str], cli_names: set[str]) -> list[str]:
-    """Unwrap `uv run ...`, `uv tool run ...`, and `uvx ...` invocations."""
+    """Unwrap `uv run ...`, `uv tool run ...`, `uvx ...`, and `pipx run ...` invocations."""
     core = unwrap_prefix(tokens)
     if not core:
         return []
     head = Path(core[0]).name
     if head == "uvx":
         j = _skip_uv_args(core, 1, cli_names)
+        return list(core[j:]) if j < len(core) else []
+    if head == "pipx" and len(core) >= 2 and core[1] == "run":
+        j = _skip_uv_args(core, 2, cli_names)
         return list(core[j:]) if j < len(core) else []
     if head == "uv" and len(core) >= 2 and core[1] == "run":
         j = _skip_uv_args(core, 2, cli_names)
@@ -316,8 +401,8 @@ def _strip_python_module(tokens: Sequence[str], idx: int, cli_names: set[str]) -
 
 
 def extract_shell_c_payload(tokens: Sequence[str]) -> str | None:
-    """Extract `<script>` from `sh -c <script>` / `bash -lc <script>` invocations."""
-    core = unwrap_prefix(tokens)
+    """Extract `<script>` from `sh -c <script>` / `bash -lc <script>` / `uv run sh -c`."""
+    core = unwrap_uv(tokens, set())
     if not core or Path(core[0]).name not in _SHELL_EXECUTABLES:
         return None
     idx = 1
@@ -334,73 +419,6 @@ def extract_shell_c_payload(tokens: Sequence[str]) -> str | None:
     return None
 
 
-def _extract_python_c_snippet(core: Sequence[str]) -> str | None:
-    if not core or not _PY_BIN_RE.match(Path(core[0]).name):
-        return None
-    for idx, tok in enumerate(core[1:], start=1):
-        if tok == "--" or not tok.startswith("-"):
-            return None
-        if tok == "-c" or (not tok.startswith("--") and tok.endswith("c")):
-            return core[idx + 1] if idx + 1 < len(core) else ""
-    return None
-
-
-def _target_dir_candidates(args: Sequence[str]) -> list[str]:
-    targets: list[str] = []
-    for idx, tok in enumerate(args):
-        if tok in ("-t", "--target-directory") and idx + 1 < len(args):
-            targets.append(args[idx + 1])
-        elif tok.startswith("--target-directory="):
-            targets.append(tok.split("=", 1)[1])
-        elif tok.startswith("-t") and not tok.startswith("--") and len(tok) > 2:
-            targets.append(tok[2:])
-    return targets
-
-
-def _check_redirect_tokens(
-    tokens: Sequence[str],
-    matcher: Callable[[str], str | None],
-) -> str | None:
-    for idx, tok in enumerate(tokens):
-        target: str | None = None
-        if tok in _REDIRECT_OPS and idx + 1 < len(tokens):
-            target = tokens[idx + 1]
-        elif tok.startswith((">>", ">")) and len(tok) > 1 and tok not in _REDIRECT_OPS:
-            target = tok.lstrip(">|&")
-        if target and (hit := matcher(target)) is not None:
-            return f"refused shell redirect to protected path '{hit}' ({target})"
-    return None
-
-
-def _has_inplace_flag(args: Sequence[str]) -> bool:
-    return any(
-        a == "--in-place"
-        or a.startswith("--in-place=")
-        or (a.startswith("-") and not a.startswith("--") and "i" in a[1:])
-        for a in args
-    )
-
-
-def _check_python_c_mutation(core: Sequence[str], protected: Sequence[str]) -> str | None:
-    snippet = _extract_python_c_snippet(core)
-    if snippet is None or not any(w in snippet for w in _PY_WRITE_WORDS):
-        return None
-    for entry in protected:
-        norm = posixpath.normpath(entry.strip().replace("\\", "/").lstrip("./").rstrip("/"))
-        if norm and norm in snippet:
-            return f"refused inline python mutation referencing protected path '{entry}'"
-    return None
-
-
-def _first_match(
-    cands: Sequence[str], matcher: Callable[[str], str | None], verb: str
-) -> str | None:
-    for cand in cands:
-        if (hit := matcher(cand)) is not None:
-            return f"refused `{verb}` mutation of protected path '{hit}' ({cand})"
-    return None
-
-
 def check_shell_protected_writes(
     tokens: Sequence[str],
     protected: Sequence[str],
@@ -408,24 +426,4 @@ def check_shell_protected_writes(
     matcher: Callable[[str], str | None],
 ) -> str | None:
     """Return a denial reason if `tokens` mutates, deletes, links, or redirects protected paths."""
-    if not protected or not tokens:
-        return None
-    if redir := _check_redirect_tokens(tokens, matcher):
-        return redir
-    core = unwrap_uv(tokens, cli_names)
-    if not core:
-        return None
-    exe = Path(core[0]).name
-    rest = core[1:]
-    non_flags = [a for a in rest if not a.startswith("-")]
-    if exe in _WRITE_ALL_BINS:
-        return _first_match(non_flags, matcher, exe)
-    if exe in _WRITE_DEST_BINS:
-        tdirs = _target_dir_candidates(rest)
-        return _first_match(tdirs if tdirs else non_flags[-1:], matcher, exe)
-    if exe == "dd":
-        dd_targets = [arg[3:] for arg in rest if arg.startswith("of=")]
-        return _first_match(dd_targets, matcher, "dd")
-    if exe in _INPLACE_EDIT_BINS and _has_inplace_flag(rest):
-        return _first_match(non_flags, matcher, f"{exe} -i")
-    return _check_python_c_mutation(core, protected)
+    return _check_writes_impl(tokens, protected, cli_names, matcher, unwrap_uv)

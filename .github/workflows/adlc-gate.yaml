@@ -20,7 +20,6 @@ on:
       - "template/.codex/**"
       - "template/.opengrep/**"
       - "template/scripts/**"
-      - "evals/**"
 
 concurrency:
   group: adlc-gate-pr-${{ github.event.pull_request.number }}

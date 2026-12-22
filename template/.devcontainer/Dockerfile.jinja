@@ -13,7 +13,6 @@ RUN set -eux; \
     rm -rf /src /tmp/gitleaks.tar.gz
 
 # Layer 1: headless runtime/sandbox image (no host mounts, no IDE cockpit).
-# Reused by CI, cloud agent sandboxes, and Layer 2 (.devcontainer).
 FROM python:{{ python_version }}-slim-bookworm AS runtime
 
 ARG BUILD_GIT_SHA=""
@@ -81,9 +80,31 @@ RUN if [ -f uv.lock ]; then uv sync --locked --no-install-project; fi \
 
 USER appuser
 
-# Layer 2: human devcontainer (vscode user, IDE features, host mounts, cockpit tools).
+# Layer 2: secret-free, capability-dropped devcontainer (vscode user).
 FROM mcr.microsoft.com/devcontainers/python:1-{{ python_version }}-bookworm AS devcontainer
 
-RUN rm -f /etc/apt/sources.list.d/yarn.list
+ARG PRE_COMMIT_VERSION=4.7.0
+
+RUN rm -f /etc/apt/sources.list.d/yarn.list \
+    && rm -f /etc/sudoers.d/vscode
 
 COPY --from=runtime /usr/local/bin/uv /usr/local/bin/uvx /usr/local/bin/just /usr/local/bin/gitleaks /usr/local/bin/opengrep /usr/local/bin/lychee /usr/local/bin/ocr /usr/local/bin/
+{%- if enable_docker_outside_of_docker %}
+COPY --from=docker:28.1.1-cli /usr/local/bin/docker /usr/local/bin/docker
+{%- endif %}
+
+RUN UV_TOOL_BIN_DIR=/usr/local/bin UV_TOOL_DIR=/opt/uv-tools uv tool install "pre-commit==${PRE_COMMIT_VERSION}" \
+    && mkdir -p /home/vscode/.cache/uv /home/vscode/.cache/pre-commit \
+    && chown -R vscode:vscode /home/vscode/.cache
+{%- if enable_agent_firewall %}
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      iptables ipset iproute2 dnsutils aggregate jq \
+    && rm -rf /var/lib/apt/lists/*
+COPY .devcontainer/init-firewall.sh /usr/local/bin/init-firewall.sh
+RUN chmod 0755 /usr/local/bin/init-firewall.sh \
+    && chown root:root /usr/local/bin/init-firewall.sh \
+    && printf 'vscode ALL=(root) NOPASSWD: /usr/local/bin/init-firewall.sh\n' > /etc/sudoers.d/vscode-firewall \
+    && chmod 0440 /etc/sudoers.d/vscode-firewall \
+    && visudo -cf /etc/sudoers.d/vscode-firewall
+{%- endif %}

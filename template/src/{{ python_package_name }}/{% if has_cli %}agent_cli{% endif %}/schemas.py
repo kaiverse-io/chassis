@@ -110,6 +110,28 @@ def _validate_type_field(raw_type: Any, source: str, *, required: bool) -> list[
     return [f"{source}: invalid 'type' declaration {raw_type!r}"]
 
 
+def _validate_items_schema(items: Any, source: str) -> list[str]:
+    if items is None or isinstance(items, bool):
+        return []
+    if isinstance(items, Mapping):
+        item_src = f"{source}.items"
+        return [
+            *_validate_type_field(items.get("type"), item_src, required=False),
+            *_validate_subschemas(items, item_src),
+        ]
+    if isinstance(items, list):
+        errors: list[str] = []
+        for idx, sub in enumerate(items):
+            idx_src = f"{source}.items[{idx}]"
+            if not isinstance(sub, Mapping):
+                errors.append(f"{idx_src}: item schema must be an object")
+            else:
+                errors.extend(_validate_type_field(sub.get("type"), idx_src, required=False))
+                errors.extend(_validate_subschemas(sub, idx_src))
+        return errors
+    return [f"{source}: 'items' must be a boolean, object, or array"]
+
+
 def _validate_subschemas(schema: Mapping[str, Any], source: str) -> list[str]:
     errors: list[str] = []
     props = schema.get("properties")
@@ -125,25 +147,23 @@ def _validate_subschemas(schema: Mapping[str, Any], source: str) -> list[str]:
                     errors.extend(_validate_type_field(sub.get("type"), child_src, required=False))
                     errors.extend(_validate_subschemas(sub, child_src))
 
+    req = schema.get("required")
+    if req is not None and (not isinstance(req, list) or not all(isinstance(k, str) for k in req)):
+        errors.append(f"{source}: 'required' must be an array of strings")
+
+    enum_vals = schema.get("enum")
+    if enum_vals is not None and (not isinstance(enum_vals, list) or not enum_vals):
+        errors.append(f"{source}: 'enum' must be a non-empty array")
+
     addl = schema.get("additionalProperties")
-    if isinstance(addl, Mapping):
+    if addl is not None and not isinstance(addl, bool | Mapping):
+        errors.append(f"{source}: 'additionalProperties' must be a boolean or object")
+    elif isinstance(addl, Mapping):
         addl_src = f"{source}.additionalProperties"
         errors.extend(_validate_type_field(addl.get("type"), addl_src, required=False))
         errors.extend(_validate_subschemas(addl, addl_src))
 
-    items = schema.get("items")
-    if isinstance(items, Mapping):
-        item_src = f"{source}.items"
-        errors.extend(_validate_type_field(items.get("type"), item_src, required=False))
-        errors.extend(_validate_subschemas(items, item_src))
-    elif isinstance(items, list):
-        for idx, sub in enumerate(items):
-            idx_src = f"{source}.items[{idx}]"
-            if not isinstance(sub, Mapping):
-                errors.append(f"{idx_src}: item schema must be an object")
-            else:
-                errors.extend(_validate_type_field(sub.get("type"), idx_src, required=False))
-                errors.extend(_validate_subschemas(sub, idx_src))
+    errors.extend(_validate_items_schema(schema.get("items"), source))
     return errors
 
 
@@ -163,11 +183,13 @@ def validate_schema_document(
 
 
 def validate_schemas_dir(schemas_dir: Path = Path("schemas/cli")) -> list[str]:
-    """Validate every `*.schema.json` under `schemas_dir`."""
+    """Validate every `*.json` / `*.schema.json` under `schemas_dir`."""
     if not schemas_dir.is_dir():
         return []
     errors: list[str] = []
-    for path in sorted(schemas_dir.glob("*.schema.json")):
+    for path in sorted(schemas_dir.rglob("*.json")):
+        if not path.is_file():
+            continue
         try:
             doc = load_answer_schema(path, schemas_dir=schemas_dir)
         except (OSError, ValueError) as exc:
@@ -264,12 +286,21 @@ def _validate_object(
 
 
 def _validate_array(payload: list[Any], schema: Mapping[str, Any], path: str) -> list[str]:
-    items = schema.get("items")
     errors: list[str] = []
-    if isinstance(items, Mapping):
-        for idx, item in enumerate(payload):
-            errors.extend(validate_against_schema(item, items, path=f"{path}[{idx}]"))
-    elif isinstance(items, list):
+    prefix_items = schema.get("prefixItems")
+    start_idx = 0
+    if isinstance(prefix_items, list):
+        for idx, sub in enumerate(prefix_items):
+            if idx < len(payload) and isinstance(sub, Mapping):
+                errors.extend(validate_against_schema(payload[idx], sub, path=f"{path}[{idx}]"))
+        start_idx = len(prefix_items)
+    items = schema.get("items")
+    if items is False and len(payload) > start_idx:
+        errors.append(f"{path}: unexpected array item at index {start_idx}")
+    elif isinstance(items, Mapping):
+        for idx in range(start_idx, len(payload)):
+            errors.extend(validate_against_schema(payload[idx], items, path=f"{path}[{idx}]"))
+    elif isinstance(items, list) and not isinstance(prefix_items, list):
         for idx, sub in enumerate(items):
             if idx < len(payload) and isinstance(sub, Mapping):
                 errors.extend(validate_against_schema(payload[idx], sub, path=f"{path}[{idx}]"))

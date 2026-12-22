@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 from collections.abc import Sequence
 from pathlib import Path
@@ -114,7 +115,7 @@ def _default_rules(
 
 
 def _harness_hooks_payload(harness: str, *, engine_name: str, cli_command: str) -> dict[str, Any]:
-    cmd = f"{cli_command} guard --harness {harness}"
+    cmd = f"{shlex.quote(cli_command)} guard --harness {harness}"
     if harness == "antigravity":
         return {
             f"{engine_name}-guard": {
@@ -146,7 +147,7 @@ def _harness_hooks_payload(harness: str, *, engine_name: str, cli_command: str) 
         "hooks": {
             "PreToolUse": [
                 {
-                    "matcher": "Bash|Write|Edit|MultiEdit",
+                    "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit",
                     "hooks": [{"type": "command", "command": cmd}],
                 }
             ]

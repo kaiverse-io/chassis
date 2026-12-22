@@ -15,6 +15,7 @@ pyproject.toml                 @{{ codeowners_handle }}
 .claude/hooks/                 @{{ codeowners_handle }}
 .codex/                        @{{ codeowners_handle }}
 .mcp.json                      @{{ codeowners_handle }}
+*mcp-tools.pins.json           @{{ codeowners_handle }}
 .agents/hooks.json             @{{ codeowners_handle }}
 .agents/skills/                @{{ codeowners_handle }}
 AGENTS.md                      @{{ codeowners_handle }}
@@ -26,20 +27,22 @@ scripts/workflow_guard.py      @{{ codeowners_handle }}
 scripts/surface_router.py      @{{ codeowners_handle }}
 scripts/check_anti_slop.py     @{{ codeowners_handle }}
 scripts/check_doc_truth.py     @{{ codeowners_handle }}
+scripts/check_outcomes.py      @{{ codeowners_handle }}
+scripts/check_chassis_parity.py @{{ codeowners_handle }}
+scripts/check_crap.py          @{{ codeowners_handle }}
+scripts/check_dry.py           @{{ codeowners_handle }}
 scripts/check_mcp_and_skills.py @{{ codeowners_handle }}
 scripts/check_feature_map.py   @{{ codeowners_handle }}
 scripts/check_formal_models.py @{{ codeowners_handle }}
 scripts/mutate_diff.py         @{{ codeowners_handle }}
 scripts/ci-remote              @{{ codeowners_handle }}
-evals/metrics.py               @{{ codeowners_handle }}
-evals/dev/ablate_skill.py      @{{ codeowners_handle }}
-evals/dev/golden/              @{{ codeowners_handle }}
 tests/boundary/                @{{ codeowners_handle }}
 specs/                         @{{ codeowners_handle }}
 docs/models/                   @{{ codeowners_handle }}
 prompts/                       @{{ codeowners_handle }}
 {%- if has_runtime_agent %}
 src/{{ python_package_name }}/agent_contract/  @{{ codeowners_handle }}
+evals/metrics.py               @{{ codeowners_handle }}
 evals/runtime/                 @{{ codeowners_handle }}
 {%- endif %}
 {%- if has_cli %}

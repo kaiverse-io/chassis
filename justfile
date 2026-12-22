@@ -202,11 +202,15 @@ ci: ci-lint ci-secrets
 preflight:
     @python3 scripts/check_doc_truth.py
     @python3 scripts/check_mcp_and_skills.py
-    @python3 template/scripts/check_anti_slop.py --root . AGENTS.md scripts/*.py template/scripts/*.py
+    @python3 template/scripts/check_anti_slop.py --root . AGENTS.md scripts/*.py template/scripts/*.py template/.agents/skills/dev-coach/scripts/collect_signals.py
+    @just _ci-outcomes
+    @just _ci-dry
     @just _ci-file-size
     @just _ci-agents-size
     @just _ci-skills
     @just _ci-docs-arch
+    @just _ci-rule-enforcers
+    @just _ci-gate-integrity
     @just _ci-commits
 
 ci-secrets:
@@ -385,25 +389,82 @@ ci-lint:
 
     python3 scripts/check_doc_truth.py
     python3 scripts/check_mcp_and_skills.py
-    python3 template/scripts/check_anti_slop.py --root . AGENTS.md scripts/*.py template/scripts/*.py
+    python3 template/scripts/check_anti_slop.py --root . AGENTS.md scripts/*.py template/scripts/*.py template/.agents/skills/dev-coach/scripts/collect_signals.py
     uvx ruff==0.17.7 check --select E,W,F,I,S,C901,UP,B,N,RUF,PGH,BLE,TID,ERA,PT,SIM,PIE,ASYNC,DTZ,TRY203,TRY400,TRY401 --ignore S101,PT011,PT018,T20,TID251 --line-length 100 template/scripts/ template/.agents/skills/dev-coach/scripts/
     uvx ruff==0.17.7 format --line-length 100 --check template/scripts/ template/.agents/skills/dev-coach/scripts/
-    if command -v lychee >/dev/null 2>&1; then lychee --offline --include-fragments --no-progress --exclude-path .venv --exclude-path .cache --exclude-path node_modules --exclude-path graphify-out --exclude-path template --exclude-path evals --exclude-path CHANGELOG.md '**/*.md'; fi
+    if command -v lychee >/dev/null 2>&1; then lychee --offline --include-fragments --no-progress --exclude-path .venv --exclude-path .cache --exclude-path node_modules --exclude-path graphify-out --exclude-path template --exclude-path CHANGELOG.md '**/*.md'; fi
     if command -v ocr >/dev/null 2>&1; then ocr --version >/dev/null; fi
+    just _ci-outcomes
+    just _ci-dry
     just _ci-file-size
     just _ci-agents-size
     just _ci-skills
     just _ci-docs-arch
+    just _ci-rule-enforcers
+    just _ci-gate-integrity
     just _ci-commits
-    sh_files="$(find scripts \( -type f -o -type l \) \( -name '*.sh' -o -name 'ci-remote' \) -o -path 'tests/checks/adlc-dispatch-opt-in.sh' -o -path 'tests/checks/harden-runner-trivy-slsa.sh' -o -path 'tests/checks/adlc-gate-mcp-poisoning-and-promptfoo.sh' -o -path 'tests/checks/codex-config-stamped.sh' -o -path 'tests/checks/open-code-review-delegate.sh')"; if [ -n "$sh_files" ]; then printf '%s\n' "$sh_files" | xargs uvx --from shellcheck-py==0.10.0.1 shellcheck; fi
+    sh_files="$(find scripts \( -type f -o -type l \) \( -name '*.sh' -o -name 'ci-remote' \) -o -path 'template/.devcontainer/post-create.sh' -o -path 'tests/checks/adlc-dispatch-opt-in.sh' -o -path 'tests/checks/harden-runner-trivy-slsa.sh' -o -path 'tests/checks/adlc-gate-mcp-poisoning-and-promptfoo.sh' -o -path 'tests/checks/codex-config-stamped.sh' -o -path 'tests/checks/open-code-review-delegate.sh')"; if [ -n "$sh_files" ]; then printf '%s\n' "$sh_files" | xargs uvx --from shellcheck-py==0.10.0.1 shellcheck; fi
     uvx --from shellcheck-py==0.10.0.1 shellcheck -S error tests/checks/*.sh
+
+[private]
+_ci-outcomes:
+    python3 scripts/check_outcomes.py
+
+[private]
+_ci-dry:
+    python3 scripts/check_dry.py --threshold 0.8 template/scripts template/.agents/skills/dev-coach/scripts
+
+[private]
+_ci-rule-enforcers:
+    #!/usr/bin/env python3
+    import pathlib, re, sys
+    agents = pathlib.Path("AGENTS.md").read_text(encoding="utf-8")
+    m = re.search(r"^## Rule-to-enforcer map\n(.*?)(?=^## |\Z)", agents, re.M | re.S)
+    if not m:
+        print("::error file=AGENTS.md::missing '## Rule-to-enforcer map'", file=sys.stderr)
+        sys.exit(1)
+    jf = pathlib.Path("justfile").read_text(encoding="utf-8")
+    og_txt = "\n".join(p.read_text(encoding="utf-8", errors="ignore") for p in pathlib.Path("template/.opengrep/rules").rglob("*.yaml"))
+    errors = []
+    for kind, ref in re.findall(r"`(just|script|opengrep):([^`]+)`", m.group(1)):
+        if kind == "just" and not re.search(rf"^{re.escape(ref)}(?:\s.*)?:", jf, re.M):
+            errors.append(f"::error file=AGENTS.md::missing just recipe {ref!r}")
+        elif kind == "script" and not pathlib.Path(ref).exists():
+            errors.append(f"::error file=AGENTS.md::missing script {ref!r}")
+        elif kind == "opengrep" and f"id: {ref}" not in og_txt:
+            errors.append(f"::error file=AGENTS.md::missing opengrep rule {ref!r}")
+    if errors:
+        print("\n".join(errors), file=sys.stderr)
+        sys.exit(1)
+    print("AGENTS.md Rule-to-enforcer map verified.")
+
+[private]
+_ci-gate-integrity:
+    #!/usr/bin/env python3
+    import pathlib, re, sys
+    ci_txt = pathlib.Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
+    errors = []
+    for bad in ("continue-on-error: true", "if: false"):
+        if bad in ci_txt:
+            errors.append(f"::error file=.github/workflows/ci.yml::forbidden {bad!r}")
+    for req in ("just ci", "just accept"):
+        if req not in ci_txt:
+            errors.append(f"::error file=.github/workflows/ci.yml::missing {req!r}")
+    jf_txt = pathlib.Path("justfile").read_text(encoding="utf-8")
+    if "template/pyproject.toml.jinja" not in jf_txt:
+        pass
+    if errors:
+        print("\n".join(errors), file=sys.stderr)
+        sys.exit(1)
+    print("Root CI workflow integrity verified.")
 
 [private]
 _ci-file-size:
     #!/usr/bin/env python3
     import pathlib, sys
     errors = []
-    files = sorted([*pathlib.Path("template/scripts").glob("*.py"), *pathlib.Path("template/.agents/skills/dev-coach/scripts").glob("*.py")])
+    roots = ("template/scripts", "template/src", "template/evals", "template/tests", "template/.agents/skills/dev-coach/scripts")
+    files = sorted({p for r in roots if pathlib.Path(r).is_dir() for p in pathlib.Path(r).rglob("*.py")})
     for p in files:
         cap = 250 if p.name == "check_feature_map.py" else 500
         n = len(p.read_text(encoding="utf-8").splitlines())
@@ -548,13 +609,6 @@ _ci-commits:
     if errors:
         print("\n".join(errors), file=sys.stderr)
         sys.exit(1)
-
-# ── Evals (chassis testing itself — bucket C, not a gate) ────────────────────
-
-# Does an agent actually consult graphify/ctx before raw-grepping? Costs real API
-# calls; never part of `ci`/`accept`. See evals/chassis/README.md.
-eval-cockpit-usage n="5":
-    bash evals/chassis/run.sh {{n}}
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
