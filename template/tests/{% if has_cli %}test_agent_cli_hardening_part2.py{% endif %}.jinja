@@ -275,8 +275,11 @@ def test_shell_escapes_backticks_resource_entries_and_schema_branches() -> None:
         "---\nname: secret\nmetadata: {audience: developer, note: 'a,b'}\n---\n# Body\n"
     )
     assert inline_meta["audience"] == "developer"
-    assert playbooks._parse_playbook(
-        "---\nname: secret\nmetadata: {audience: developer}\n---\n# Body\n",
-        fallback_name="secret",
-        source="test.md",
-    ) is None
+    assert (
+        playbooks._parse_playbook(
+            "---\nname: secret\nmetadata: {audience: developer}\n---\n# Body\n",
+            fallback_name="secret",
+            source="test.md",
+        )
+        is None
+    )
