@@ -465,6 +465,8 @@ _ci-commits:
     if res.returncode != 0:
         res = subprocess.run([git_exe, "log", "-n", "1", "--format=%H%x1f%s%x1f%b%x1e", "HEAD"], capture_output=True, text=True, check=False)
     conv_re = re.compile(r"^(?:Merge |Revert |(feat|fix|docs|chore|refactor|test|perf|build|ci|revert|style)(\([^)]+\))?!?: \S)")
+    release_subj_re = re.compile(r"^chore\([^)]+\): release \d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?(?:\s+\(#\d+\))?$")
+    gh_bot_trailer_re = re.compile(r"^co-authored-by:\s*github-actions\[bot\]\s+<41898282\+github-actions\[bot\]@users\.noreply\.github\.com>\s*$", re.IGNORECASE)
     errors = []
     for rec in res.stdout.split("\x1e"):
         rec = rec.strip()
@@ -475,7 +477,8 @@ _ci-commits:
             continue
         sha, subj = parts[0][:8], parts[1].strip()
         body = parts[2] if len(parts) > 2 else ""
-        if re.search(r"(?im)^Co-authored-by:", subj + "\n" + body):
+        coauthor_lines = [ln for ln in (subj + "\n" + body).splitlines() if re.match(r"(?i)^co-authored-by:", ln)]
+        if coauthor_lines and not (release_subj_re.match(subj) and all(gh_bot_trailer_re.match(ln) for ln in coauthor_lines)):
             errors.append(f"::error::commit {sha} contains forbidden Co-authored-by trailer")
         if subj != "Initial commit" and not conv_re.match(subj):
             errors.append(f"::error::commit {sha} subject {subj!r} does not follow Conventional Commits")
