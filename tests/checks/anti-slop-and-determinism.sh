@@ -214,6 +214,26 @@ if BASE_SHA="$base_sha" just _ci-commits >/dev/null 2>&1; then
 fi
 git reset -q --hard "$base_sha"
 
+# 4b. _ci-commits must allow GitHub's auto-appended github-actions[bot] trailer on release-please commits.
+printf 'y\n' > docs/note.md
+git add docs/note.md
+git commit -q -m $'chore(main): release 1.0.0 (#10)\n\nCo-authored-by: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>'
+if ! just _ci-commits >/dev/null 2>&1; then
+  echo "FAIL: _ci-commits rejected github-actions[bot] trailer on release-please commit"
+  exit 1
+fi
+git reset -q --hard "$base_sha"
+
+# 4c. _ci-commits must still reject non-bot Co-authored-by trailers on release-please commits.
+printf 'z\n' > docs/note.md
+git add docs/note.md
+git commit -q -m $'chore(main): release 1.0.0 (#10)\n\nCo-authored-by: Bot <bot@example.com>'
+if just _ci-commits >/dev/null 2>&1; then
+  echo "FAIL: _ci-commits accepted non-bot Co-authored-by trailer on release-please commit"
+  exit 1
+fi
+git reset -q --hard "$base_sha"
+
 # 5. mutate_diff.py must fail weak tests and pass strong boundary assertions.
 cat > "src/$pkg/pricing.py" <<'PY'
 """Pricing boundary check."""
