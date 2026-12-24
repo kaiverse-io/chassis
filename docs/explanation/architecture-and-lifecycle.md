@@ -107,5 +107,6 @@ sequenceDiagram
 - [ADR-016 — Delegated Code Review (OCR) and Root Self-Dogfooding Parity](../decisions/adrs/adr-016-delegated-code-review-and-self-dogfooding.md)
 - [ADR-017 — Secret-Free Hardened DevContainer](../decisions/adrs/adr-017-secret-free-hardened-devcontainer.md)
 - [ADR-018 — OTel GenAI `v0.1.0` Parity, OWASP `ASI01`–`ASI10` Probes, and Non-`feat:` PR Hygiene](../decisions/adrs/adr-018-otel-genai-v010-owasp-asi-and-governance-parity.md)
+- [ADR-020 — Research-First Issues and the Release PR Exemption](../decisions/adrs/adr-020-research-first-issues-and-release-pr-gate.md)
 - [ADR-006 — Harness-neutral governance adapters](../decisions/adrs/adr-006-harness-neutral-governance-adapters.md)
 - [ADR-015 — Opt-in Agent-CLI Contract](../decisions/adrs/adr-015-agent-cli-contract.md)

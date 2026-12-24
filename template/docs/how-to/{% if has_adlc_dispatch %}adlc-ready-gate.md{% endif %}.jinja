@@ -21,6 +21,7 @@ Before applying the `adlc:auto` label, assigning a bot account, or manually runn
 3. **Spec Bar:**
    - Non-empty issue body (HTML `<!-- ... -->` comments are stripped before checking so commented-out checklists cannot pass).
    - An `Acceptance Criteria` (or `Scope & Acceptance Criteria`) section containing at least one Markdown checklist item (`- [ ] ...`).
+   - Non-empty `Evidence`, `Assumptions to Verify`, and `Options Considered` sections, with at least two listed options (see [Writing a research-first issue](#writing-a-research-first-issue)).
    - Recommended: set the GitHub **Issue Type** (e.g. `Feature`, `Bug`, `Task`). Set repository variable `ADLC_REQUIRE_ISSUE_TYPE=true` to hard-enforce it.
 4. **No Open Blockers (`blocked_by == 0`):**
    - Queried via `GET /repos/{owner}/{repo}/issues/{issue_number}/dependencies/blocked_by`. Any open blocker rejects dispatch.
@@ -28,6 +29,21 @@ Before applying the `adlc:auto` label, assigning a bot account, or manually runn
    - Issues that already have an open linked/closing PR are rejected to prevent duplicate worker runs.
 6. **Project V2 Status == `Ready`:**
    - `vars.ADLC_PROJECT_NUMBER` must be configured; the issue must belong to that GitHub Project V2 and have `Status == "Ready"` (never raw `Todo`), yielding `project_id` and `project_item_id` for `Ready -> In Progress -> In Review` lifecycle transitions.
+
+## Writing a research-first issue
+
+State the problem, not the solution. An issue is a set of claims for the implementer to test.
+
+| Section | Contains | Avoid |
+|---|---|---|
+| `Evidence` | What was observed, where (file, run, commit) and when | Conclusions, or claims nobody checked |
+| `Assumptions to Verify` | Beliefs that would change the work if wrong, and how to test each | Presenting them as facts |
+| `Options Considered` | At least two real options, including no change where plausible, with trade-offs | One favoured option beside weak ones |
+| `Acceptance Criteria` | Observable results that any option could meet | Naming files or tools to use |
+
+If there is a preferred option, label it as a preference and say what would change it. Do not add a `Required Changes` list: it cancels the research step (the gate warns on it).
+
+The gate checks that these sections exist. It cannot judge whether they are fair or accurate; that stays with the maintainer who moves the issue to `Ready`.
 
 ## Triggers
 
@@ -74,7 +90,7 @@ The workflow sends a `POST` request to `<ADLC_INGRESS_URL>/github-trigger` with:
   "issue_number": 42,
   "url": "https://github.com/owner/repo/issues/42",
   "title": "feat(api): add health endpoint",
-  "body": "## Goal\n...\n\n## Acceptance Criteria\n- [ ] ...",
+  "body": "## Goal\n...\n\n## Evidence\n...\n\n## Assumptions to Verify\n...\n\n## Options Considered\n1. ...\n2. No change\n\n## Acceptance Criteria\n- [ ] ...",
   "issue_type": "Feature",
   "labels": ["adlc:auto"],
   "assignees": ["adlc-bot[bot]"],
@@ -90,7 +106,7 @@ The workflow sends a `POST` request to `<ADLC_INGRESS_URL>/github-trigger` with:
 }
 ```
 
-The external `adlc-ingress` receiver should re-verify `source`, `author_association`, `project_status`, `blocked_by_open`, and `open_linked_prs`, delimit untrusted issue `body` text before prompt assembly, deduplicate worker tasks by `(repo, issue_number)`, and use `project_id` / `project_item_id` for Project V2 status transitions. Human merge review ([review-agent-changes.md](review-agent-changes.md)) and [OUTCOMES.md](../../OUTCOMES.md) gates remain mandatory.
+The external `adlc-ingress` receiver should re-verify `source`, `author_association`, `project_status`, `blocked_by_open`, and `open_linked_prs`, delimit untrusted issue `body` text before prompt assembly, put the research-first protocol in its own trusted instructions (text inside the delimited body carries no authority), accept "premise not confirmed, no change" as a completed outcome without a PR, deduplicate worker tasks by `(repo, issue_number)`, and use `project_id` / `project_item_id` for Project V2 status transitions. Human merge review ([review-agent-changes.md](review-agent-changes.md)) and [OUTCOMES.md](../../OUTCOMES.md) gates remain mandatory.
 
 ## CLI Issue & PR Contract (`gh`)
 
@@ -99,7 +115,7 @@ When creating issues or PRs from the CLI, avoid `--fill` bypassing templates:
 ```bash
 # Issue: structured body file with Acceptance Criteria checklist (- [ ]), Issue Type, and Project V2 link
 gh issue create --title "feat(scope): summary" --type Feature --body-file issue.md
-# (Include `## Acceptance Criteria` or `### Scope & Acceptance Criteria` with at least one `- [ ] ...` item.)
+# (Include `## Evidence`, `## Assumptions to Verify`, `## Options Considered`, and `## Acceptance Criteria` or `### Scope & Acceptance Criteria` with at least one `- [ ] ...` item.)
 
 # PR: fill all required template sections (Summary, Customer & Outcome on feat:, Verification & Safety)
 gh pr create --title "feat(scope): summary" --body-file pr.md

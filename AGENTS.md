@@ -41,6 +41,7 @@ Zero-project-content cockpit/config files at chassis root are symlinks into `tem
 
 ## Workflow & memory
 
+- **Research before implementing an issue:** treat its claims and proposed solution as hypotheses. Re-check them on `HEAD`, compare options including no change, and post the findings on the issue before coding. If the premise fails, stop and report; that is a valid result.
 - **Thin & self-dogfooding:** Use `just preflight` (<1s local gate) and `just review-preview` (Alibaba OCR delegation mode); create PRs with `gh pr create --body-file` matching `.github/PULL_REQUEST_TEMPLATE.md` (`## Summary`, `## Customer & Outcome`, `## Verification & Safety`). CI validates `just ci`, `adlc-gate.yaml`, `product-gate.yaml`, `devcontainer build`, `runtime-image` Trivy smoke, and `just accept`.
 - **Agent memory & friction:** `.agents/memory/` is git-tracked and **public** (one file per insight + `MEMORY.md` index). Log recurring friction to `.agents/memory/papercuts.md` for `/dev-coach`.
 
