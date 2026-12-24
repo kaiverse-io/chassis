@@ -9,6 +9,13 @@ changed, tersely. Anything longer is in git history or an ADR.
 
 ---
 
+## [0.30.2](https://github.com/kaiverse-io/chassis/compare/v0.30.1...v0.30.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* **ci:** allow github-actions[bot] squash trailer on release-please commits ([#117](https://github.com/kaiverse-io/chassis/issues/117)) ([fb6f7bb](https://github.com/kaiverse-io/chassis/commit/fb6f7bb79d3bfc2d63b4743b44c35dca755ab9f8))
+
 ## [0.30.1](https://github.com/kaiverse-io/chassis/compare/v0.30.0...v0.30.1) (2026-12-22)
 
 
