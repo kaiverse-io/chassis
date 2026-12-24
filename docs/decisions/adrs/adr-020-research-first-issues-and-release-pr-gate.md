@@ -24,7 +24,7 @@ deciders: ["kaiverse-io/founders"]
 - The Ready gate requires non-empty `Evidence`, `Assumptions to Verify`, and `Options Considered` (two or more options), and warns on `Required Changes` headings. The behavioural rule lives in `AGENTS.md`, which agents trust.
 - `[Why: structure is cheap to check deterministically; option (c) doubles runs before there is evidence that it helps.]`
 - `[Revisit if: agents still implement disproved premises, which would justify a separate research run.]`
-- `check_outcomes.py --pr-gate` skips a PR only when its author is `github-actions[bot]`, its title is a release title, and its branch starts with `release-please--`.
+- `check_outcomes.py --pr-gate` (via `pr_gate_skips.py`) skips a release PR only when its author is `github-actions[bot]`, its title is a release title, and its branch starts with `release-please--`.
 - `[Why: any workflow can open a PR as github-actions[bot], so exempting the author alone would bypass the gate.]`
 - `[Revisit if: release-please moves to a GitHub App identity.]`
 

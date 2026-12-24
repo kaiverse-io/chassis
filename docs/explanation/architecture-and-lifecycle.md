@@ -90,7 +90,7 @@ sequenceDiagram
 |---|---|---|---|
 | `AGENTS.md`, `CLAUDE.md`, `CONSTITUTION.md`, `.codex/` | Stamped | Symlinked to `template/` | Protected by root `CODEOWNERS` |
 | 6 lean skills + `.claude/skills` | Stamped | Symlinked to `template/.agents/skills/` | `dev_skill_count == 6 <= 6` (includes `/ub-mode`) |
-| `workflow_guard.py`, `workflow_guard_rules.py`, `surface_router.py`, `check_anti_slop.py`, `check_doc_truth.py`, `check_outcomes.py`, `check_chassis_parity.py`, `check_crap.py`, `check_dry.py`, `ablate_skills.py`, `check_mcp_and_skills.py`, `ci-remote`, `check-no-push-main.sh` | Stamped | Symlinked to `template/scripts/` | Single source of truth |
+| `workflow_guard.py`, `workflow_guard_rules.py`, `surface_router.py`, `check_anti_slop.py`, `check_doc_truth.py`, `check_outcomes.py`, `pr_gate_skips.py`, `check_chassis_parity.py`, `check_crap.py`, `check_dry.py`, `ablate_skills.py`, `check_mcp_and_skills.py`, `ci-remote`, `check-no-push-main.sh` | Stamped | Symlinked to `template/scripts/` | Single source of truth |
 | `OUTCOMES.md` + `customers.md` + `product-gate.yaml` + `PULL_REQUEST_TEMPLATE.md` | Stamped | Active at root & enforced in CI | Non-`feat:` hygiene + no `N/A` on `feat:` |
 | `docs/how-to/host-credential-broker.md` | Stamped | Symlinked to `template/docs/how-to/` | Vendor-neutral broker & sandbox guide |
 | Full `ruff` rules + `ruff format --check` + `lychee` + `_ci-outcomes` + `_ci-dry` + `_ci-file-size` + `_ci-skills` + `_ci-rule-enforcers` + `_ci-gate-integrity` + `_ci-commits` + `shellcheck` | `just ci` | Root `just ci` & `just preflight` | Exact ruleset parity |
