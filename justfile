@@ -110,10 +110,12 @@ accept:
         echo "FAIL: enable_release_automation=true did not stamp .github/workflows/release-please.yaml"
         exit 1
     }
-    ! grep -qE '^[[:space:]]*release-type:' "$tmpdir_release/.github/workflows/release-please.yaml" || {
-        echo "FAIL: release-please.yaml sets release-type, so the action ignores release-please-config.json"
-        exit 1
-    }
+    for release_workflow in "$tmpdir_release/.github/workflows/release-please.yaml" .github/workflows/release-please.yml; do
+        ! grep -qE '^[[:space:]]*release-type:' "$release_workflow" || {
+            echo "FAIL: $release_workflow sets release-type, so the action ignores release-please-config.json"
+            exit 1
+        }
+    done
     grep -q 'googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7' "$tmpdir_release/.github/workflows/release-please.yaml" || {
         echo "FAIL: release-please.yaml not SHA-pinned to googleapis/release-please-action v5"
         exit 1
