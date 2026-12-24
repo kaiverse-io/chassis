@@ -3,7 +3,8 @@ name: release-please
 # Replaces manually computing a version and tagging by hand. Merges to main accumulate
 # into a standing "chore(main): release X.Y.Z" PR; merging that PR bumps pyproject.toml's
 # version, updates CHANGELOG.md, and pushes the tag + GitHub Release automatically. See
-# CONTRIBUTING.md's "Releasing a version" section.
+# CONTRIBUTING.md's "Releasing a version" section. Settings live in release-please-config.json:
+# passing `release-type` to the action would make it ignore that file.
 
 on:
   push:
@@ -24,5 +25,3 @@ jobs:
           egress-policy: audit
 
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
-        with:
-          release-type: python

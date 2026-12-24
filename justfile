@@ -110,8 +110,8 @@ accept:
         echo "FAIL: enable_release_automation=true did not stamp .github/workflows/release-please.yaml"
         exit 1
     }
-    grep -q 'release-type: python' "$tmpdir_release/.github/workflows/release-please.yaml" || {
-        echo "FAIL: release-please.yaml missing release-type: python"
+    ! grep -qE '^[[:space:]]*release-type:' "$tmpdir_release/.github/workflows/release-please.yaml" || {
+        echo "FAIL: release-please.yaml sets release-type, so the action ignores release-please-config.json"
         exit 1
     }
     grep -q 'googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7' "$tmpdir_release/.github/workflows/release-please.yaml" || {
@@ -124,6 +124,10 @@ accept:
     }
     grep -q '"release-type": "python"' "$tmpdir_release/release-please-config.json" || {
         echo "FAIL: release-please-config.json missing release-type: python"
+        exit 1
+    }
+    grep -qF "@.name.value=='release-project'" "$tmpdir_release/release-please-config.json" || {
+        echo "FAIL: release-please-config.json does not target the project's normalized name in uv.lock"
         exit 1
     }
     test -f "$tmpdir_release/.release-please-manifest.json" || {

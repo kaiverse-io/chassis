@@ -95,6 +95,7 @@ import ast
 import pathlib
 import re
 import sys
+import textwrap
 
 import yaml
 
@@ -206,6 +207,43 @@ if "::notice::Org membership endpoint returned" in wf_text:
     print("FAIL: adlc-dispatch.yaml still contains non-failing notice fallback for org membership", file=sys.stderr)
     sys.exit(1)
 
+# 4b. Execute the shipped research-first bar against complete and deficient issue bodies.
+bar = re.search(r"^ *# Research-first bar:.*?(?=^ *issue_type = )", wf_text, re.DOTALL | re.MULTILINE)
+if not bar:
+    print("FAIL: adlc-dispatch.yaml missing research-first bar", file=sys.stderr)
+    sys.exit(1)
+bar_code = compile(textwrap.dedent(bar.group(0)), "research-first-bar", "exec")
+
+
+def bar_accepts(body: str) -> bool:
+    def fail(msg: str) -> None:
+        raise ValueError(msg)
+
+    try:
+        exec(bar_code, {"re": re, "body": body, "issue_number": 1, "fail": fail})
+    except ValueError:
+        return False
+    return True
+
+
+good = (
+    "### Evidence\n\nRun 12 failed at step 3.\n\n### Assumptions to Verify\n\n- The cache is stale.\n\n"
+    "### Options Considered\n\n1. Rebuild the cache\n2. No change\n\n### Acceptance Criteria\n\n- [ ] Run passes\n"
+)
+cases = {
+    "complete body": (good, True),
+    "options as sub-headings": (good.replace("1. Rebuild", "#### Rebuild").replace("2. No change", "#### No change"), True),
+    "one sub-heading option": (good.replace("1. Rebuild the cache\n2. No change", "#### Rebuild the cache"), False),
+    "missing Evidence": (good.replace("### Evidence", "### Notes"), False),
+    "blank form field": (good.replace("- The cache is stale.", "_No response_"), False),
+    "single option": (good.replace("2. No change\n", ""), False),
+    "empty section": (good.replace("Run 12 failed at step 3.", ""), False),
+}
+for label, (issue_body, expected) in cases.items():
+    if bar_accepts(issue_body) is not expected:
+        print(f"FAIL: research-first bar on {label}: expected accepted={expected}", file=sys.stderr)
+        sys.exit(1)
+
 # 5. Verify Ready-gate doc content and local relative links.
 for needle in [
     "/github-trigger",
@@ -230,6 +268,8 @@ for needle in [
     "blocked_by",
     "Acceptance Criteria",
     "Scope & Acceptance Criteria",
+    "Assumptions to Verify",
+    "Options Considered",
     "gh issue create",
     "gh pr create",
 ]:

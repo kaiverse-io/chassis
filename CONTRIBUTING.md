@@ -41,7 +41,7 @@ Conventional commits are enforced (`feat:`, `fix:`, `docs:`, `chore:`, `refactor
   `_subdirectory: template` (see [ADR-001](docs/decisions/adrs/adr-001-copier-subdirectory.md)).
 - Some root files (`.devcontainer/post-create.sh`, `.claude/settings.json`, `.claude/skills`,
   `.claude/hooks/*`, `.codex`, `CONSTITUTION.md`, `.agents/hooks.json`, all 6 lean skills in
-  `.agents/skills/`, `scripts/{workflow_guard,workflow_guard_rules,surface_router,check_anti_slop,check_doc_truth,check_outcomes,check_chassis_parity,check_crap,check_dry,ablate_skills,check_mcp_and_skills}.py`,
+  `.agents/skills/`, `scripts/{workflow_guard,workflow_guard_rules,surface_router,check_anti_slop,check_doc_truth,check_outcomes,pr_gate_skips,check_chassis_parity,check_crap,check_dry,ablate_skills,check_mcp_and_skills}.py`,
   `scripts/{ci-remote,check-no-push-main.sh}`, `docs/decisions/adrs/adr-000-madr-template.md`,
   `docs/how-to/host-credential-broker.md`, and `docs/explanation/harness-and-cockpit.md`) are
   **symlinks** into `template/` so chassis dogfoods the exact file it ships — edit the target in

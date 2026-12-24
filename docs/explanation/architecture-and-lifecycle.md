@@ -90,7 +90,7 @@ sequenceDiagram
 |---|---|---|---|
 | `AGENTS.md`, `CLAUDE.md`, `CONSTITUTION.md`, `.codex/` | Stamped | Symlinked to `template/` | Protected by root `CODEOWNERS` |
 | 6 lean skills + `.claude/skills` | Stamped | Symlinked to `template/.agents/skills/` | `dev_skill_count == 6 <= 6` (includes `/ub-mode`) |
-| `workflow_guard.py`, `workflow_guard_rules.py`, `surface_router.py`, `check_anti_slop.py`, `check_doc_truth.py`, `check_outcomes.py`, `check_chassis_parity.py`, `check_crap.py`, `check_dry.py`, `ablate_skills.py`, `check_mcp_and_skills.py`, `ci-remote`, `check-no-push-main.sh` | Stamped | Symlinked to `template/scripts/` | Single source of truth |
+| `workflow_guard.py`, `workflow_guard_rules.py`, `surface_router.py`, `check_anti_slop.py`, `check_doc_truth.py`, `check_outcomes.py`, `pr_gate_skips.py`, `check_chassis_parity.py`, `check_crap.py`, `check_dry.py`, `ablate_skills.py`, `check_mcp_and_skills.py`, `ci-remote`, `check-no-push-main.sh` | Stamped | Symlinked to `template/scripts/` | Single source of truth |
 | `OUTCOMES.md` + `customers.md` + `product-gate.yaml` + `PULL_REQUEST_TEMPLATE.md` | Stamped | Active at root & enforced in CI | Non-`feat:` hygiene + no `N/A` on `feat:` |
 | `docs/how-to/host-credential-broker.md` | Stamped | Symlinked to `template/docs/how-to/` | Vendor-neutral broker & sandbox guide |
 | Full `ruff` rules + `ruff format --check` + `lychee` + `_ci-outcomes` + `_ci-dry` + `_ci-file-size` + `_ci-skills` + `_ci-rule-enforcers` + `_ci-gate-integrity` + `_ci-commits` + `shellcheck` | `just ci` | Root `just ci` & `just preflight` | Exact ruleset parity |
@@ -107,5 +107,6 @@ sequenceDiagram
 - [ADR-016 — Delegated Code Review (OCR) and Root Self-Dogfooding Parity](../decisions/adrs/adr-016-delegated-code-review-and-self-dogfooding.md)
 - [ADR-017 — Secret-Free Hardened DevContainer](../decisions/adrs/adr-017-secret-free-hardened-devcontainer.md)
 - [ADR-018 — OTel GenAI `v0.1.0` Parity, OWASP `ASI01`–`ASI10` Probes, and Non-`feat:` PR Hygiene](../decisions/adrs/adr-018-otel-genai-v010-owasp-asi-and-governance-parity.md)
+- [ADR-020 — Research-First Issues and the Release PR Exemption](../decisions/adrs/adr-020-research-first-issues-and-release-pr-gate.md)
 - [ADR-006 — Harness-neutral governance adapters](../decisions/adrs/adr-006-harness-neutral-governance-adapters.md)
 - [ADR-015 — Opt-in Agent-CLI Contract](../decisions/adrs/adr-015-agent-cli-contract.md)

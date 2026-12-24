@@ -10,6 +10,8 @@ import pathlib
 import re
 import sys
 
+from pr_gate_skips import pr_gate_skip_reason
+
 _VALID_EVIDENCE = frozenset({"observed", "inferred", "hypothesis", "unknown"})
 _VALID_STATUS = frozenset({"draft", "active"})
 _PLACEHOLDERS = frozenset(
@@ -33,7 +35,6 @@ _PLACEHOLDERS = frozenset(
     }
 )
 _SEP_RE = re.compile(r"^\s*\|[\s:|-]+\|\s*$")
-_BOT_AUTHORS = frozenset({"dependabot[bot]", "renovate[bot]", "release-please[bot]"})
 _HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 _NUM_PREFIX_RE = re.compile(r"^\d+\.\s*")
 _OUTCOMES_SECTIONS = (
@@ -433,13 +434,7 @@ def _check_required_section(body: str, heading: str, errors: list[str]) -> None:
         errors.append(f"::error::'## {heading}' section has no real non-placeholder content.")
 
 
-def validate_pr_gate(
-    root: pathlib.Path, title: str, body: str, *, author: str = "", is_draft: bool = False
-) -> list[str]:
-    if author.strip().lower() in _BOT_AUTHORS or is_draft:
-        reason = "draft PR" if is_draft else f"bot author {author!r}"
-        print(f"Product gate: skipping {reason}.")
-        return []
+def validate_pr_gate(root: pathlib.Path, title: str, body: str) -> list[str]:
     errors: list[str] = []
     _check_required_section(body, "Summary", errors)
     _check_required_section(body, "Verification & Safety", errors)
@@ -478,9 +473,10 @@ def main(argv: list[str] | None = None) -> int:
     root = args.root.resolve()
     if args.pr_gate:
         title, body = os.environ.get("PR_TITLE", ""), os.environ.get("PR_BODY", "")
-        author = os.environ.get("PR_AUTHOR", "")
-        is_draft = os.environ.get("PR_DRAFT", "").strip().lower() == "true"
-        errors = validate_pr_gate(root, title, body, author=author, is_draft=is_draft)
+        if reason := pr_gate_skip_reason(os.environ):
+            print(f"Product gate: skipping {reason}.")
+            return 0
+        errors = validate_pr_gate(root, title, body)
         if errors:
             print("\n".join(errors), file=sys.stderr)
             return 1
