@@ -1,7 +1,7 @@
 name: ADLC Dispatch
 
 # Opt-in Ready-gated dispatcher (chassis#54). Enforces actor authorization (OWNER/MEMBER),
-# Issue Spec Bar (Acceptance Criteria checklist, zero open blocked_by issues, zero open
+# Issue Spec Bar (Acceptance Criteria checklist, research-first sections, zero open blocked_by issues, zero open
 # linked PRs), and Project V2 Status == Ready before dispatching to the ADLC ingress.
 
 on:
@@ -347,6 +347,29 @@ jobs:
           ac_section = after_ac[: next_heading.start()] if next_heading else after_ac
           if not re.search(r"^\s*[-*]\s+\[[ xX]\]\s+\S+", ac_section, re.MULTILINE):
               fail(f"Issue #{issue_number} Acceptance Criteria section must contain at least one checklist item ('- [ ] ...')")
+
+          # Research-first bar: facts, unverified claims, and alternatives must be separable.
+          def spec_section(name: str) -> str:
+              head = re.search(rf"(?im)^(#+)[ \t]*{name}[ \t]*:?[ \t]*$", body)
+              if not head:
+                  return ""
+              rest = body[head.end():]
+              level = len(head.group(1))
+              following = next((h for h in re.finditer(r"(?m)^(#+)[ \t]+\S", rest) if len(h.group(1)) <= level), None)
+              text = (rest[: following.start()] if following else rest).strip()
+              return "" if text.lower() in {"_no response_", "n/a", "none", "tbd", "todo", "-"} else text
+
+          missing = [
+              name
+              for name in ("Evidence", "Assumptions to Verify", "Options Considered")
+              if not spec_section(name)
+          ]
+          if missing:
+              fail(f"Issue #{issue_number} is missing research-first section(s): {', '.join(missing)}")
+          if len(re.findall(r"(?m)^(?:[ \t]*(?:[-*]|\d+[.)])|#+)[ \t]+\S", spec_section("Options Considered"))) < 2:
+              fail(f"Issue #{issue_number} Options Considered must list at least two options (one may be 'no change')")
+          if re.search(r"(?im)^#{1,6}\s*(?:Required Changes|Implementation Steps)\b", body):
+              print(f"::warning::Issue #{issue_number} prescribes a solution; state the problem and options instead.")
 
           issue_type = ((issue.get("issueType") or {}).get("name") or "").strip()
           require_issue_type = os.environ.get("ADLC_REQUIRE_ISSUE_TYPE", "").strip().lower() == "true"

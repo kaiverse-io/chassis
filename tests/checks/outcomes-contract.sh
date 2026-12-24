@@ -115,6 +115,19 @@ fi
 for bot in "dependabot[bot]" "renovate[bot]" "release-please[bot]"; do
   (cd "$act" && PR_TITLE="chore(deps): bump" PR_AUTHOR="$bot" PR_BODY="" python3 scripts/check_outcomes.py --pr-gate >/dev/null) || { echo "FAIL: --pr-gate blocked bot $bot"; exit 1; }
 done
+# release-please PRs opened with GITHUB_TOKEN pass; author, title and branch must all match.
+release_gate() {
+  (cd "$act" && PR_AUTHOR="$1" PR_TITLE="$2" PR_HEAD_REF="$3" PR_BODY="" python3 scripts/check_outcomes.py --pr-gate >/dev/null 2>&1)
+}
+rp_branch="release-please--branches--main"
+release_gate "github-actions[bot]" "chore(main): release 1.2.3" "$rp_branch" || { echo "FAIL: --pr-gate blocked a release-please PR"; exit 1; }
+if release_gate "github-actions[bot]" "chore(main): release 1.2.3" "feature/x" ||
+  release_gate "github-actions[bot]" "fix(x): y" "$rp_branch" ||
+  release_gate "octocat" "chore(main): release 1.2.3" "$rp_branch"; then
+  echo "FAIL: --pr-gate release-please exemption is too broad"
+  exit 1
+fi
+grep -q 'PR_HEAD_REF:' "$tmpdir/.github/workflows/product-gate.yaml" || { echo "FAIL: product-gate.yaml does not pass PR_HEAD_REF"; exit 1; }
 (cd "$act" && PR_TITLE="fix(x): y" PR_DRAFT="true" PR_BODY="" python3 scripts/check_outcomes.py --pr-gate >/dev/null) || { echo "FAIL: --pr-gate blocked draft PR"; exit 1; }
 (cd "$act" && PR_TITLE="fix(x): y" PR_BODY="## Summary"$'\n'"Fix bug."$'\n\n'"## Verification & Safety"$'\n'"- [x] just verify passed" python3 scripts/check_outcomes.py --pr-gate >/dev/null) || { echo "FAIL: --pr-gate failed filled non-feat PR"; exit 1; }
 for bad_body in \

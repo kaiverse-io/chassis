@@ -17,7 +17,7 @@ last_reviewed: 2026-12-22
 ## Template symlinks vs standalone files
 
 Zero-project-content cockpit/config files at chassis root are symlinks into `template/` so bugfixes apply simultaneously to chassis and every future stamp:
-`.devcontainer/post-create.sh`, `.hadolint.yaml`, `.claude/settings.json`, `.claude/skills`, `.claude/hooks/session-start-cockpit.sh`, `.codex`, `CONSTITUTION.md`, `.agents/hooks.json`, `.agents/skills/{adversarial-audit,open-code-review-delegate,research,state-machine-audit,ub-mode}`, `.agents/skills/dev-coach/{SKILL.md,scripts}`, `scripts/{workflow_guard,workflow_guard_rules,surface_router,check_anti_slop,check_doc_truth,check_outcomes,check_chassis_parity,check_crap,check_dry,check_formal_models,ablate_skills,check_mcp_and_skills}.py`, `docs/decisions/adrs/adr-000-madr-template.md`, `docs/how-to/host-credential-broker.md`, and `docs/explanation/harness-and-cockpit.md`.
+`.devcontainer/post-create.sh`, `.hadolint.yaml`, `.claude/settings.json`, `.claude/skills`, `.claude/hooks/session-start-cockpit.sh`, `.codex`, `CONSTITUTION.md`, `.agents/hooks.json`, `.agents/skills/{adversarial-audit,open-code-review-delegate,research,state-machine-audit,ub-mode}`, `.agents/skills/dev-coach/{SKILL.md,scripts}`, `scripts/{workflow_guard,workflow_guard_rules,surface_router,check_anti_slop,check_doc_truth,check_outcomes,pr_gate_skips,check_chassis_parity,check_crap,check_dry,check_formal_models,ablate_skills,check_mcp_and_skills}.py`, `docs/decisions/adrs/adr-000-madr-template.md`, `docs/how-to/host-credential-broker.md`, and `docs/explanation/harness-and-cockpit.md`.
 `.devcontainer/{Dockerfile,devcontainer.json,docker-compose.yml}` stay concrete root mirrors matching `template/.devcontainer/` (verified in CI), and `.agents/memory/MEMORY.md` holds chassis's own accumulated memory.
 
 ## Rule-to-enforcer map
@@ -41,6 +41,7 @@ Zero-project-content cockpit/config files at chassis root are symlinks into `tem
 
 ## Workflow & memory
 
+- **Research before implementing an issue:** treat its claims and proposed solution as hypotheses. Re-check them on `HEAD`, compare options including no change, and post the findings on the issue before coding. If the premise fails, stop and report; that is a valid result.
 - **Thin & self-dogfooding:** Use `just preflight` (<1s local gate) and `just review-preview` (Alibaba OCR delegation mode); create PRs with `gh pr create --body-file` matching `.github/PULL_REQUEST_TEMPLATE.md` (`## Summary`, `## Customer & Outcome`, `## Verification & Safety`). CI validates `just ci`, `adlc-gate.yaml`, `product-gate.yaml`, `devcontainer build`, `runtime-image` Trivy smoke, and `just accept`.
 - **Agent memory & friction:** `.agents/memory/` is git-tracked and **public** (one file per insight + `MEMORY.md` index). Log recurring friction to `.agents/memory/papercuts.md` for `/dev-coach`.
 

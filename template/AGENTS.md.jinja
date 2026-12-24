@@ -44,6 +44,7 @@ last_reviewed: "2026-12-07"
 
 ## Workflow & memory
 
+- **Research before implementing an issue:** treat its claims and proposed solution as hypotheses. Re-check them on `HEAD`, compare options including no change, and post the findings on the issue before coding. If the premise fails, stop and report; that is a valid result.
 - **Inner loop**: `just test-fast <paths>` + `uv run ruff check <paths>` + `just preflight` (<1s local static gate).
 - **Pre-handoff**: `just verify` (or `just ci-remote` on cloud runners). Create PRs via `gh pr create --body-file` matching `.github/PULL_REQUEST_TEMPLATE.md` (`## Summary`, `## Customer & Outcome`, `## Verification & Safety`); never claim done on red/cancelled CI.
 {%- if include_docs_drafter %}
