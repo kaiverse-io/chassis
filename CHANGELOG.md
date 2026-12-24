@@ -9,6 +9,20 @@ changed, tersely. Anything longer is in git history or an ADR.
 
 ---
 
+## [0.31.0](https://github.com/kaiverse-io/chassis/compare/v0.30.1...v0.31.0) (2026-12-24)
+
+
+### Features
+
+* **gates:** require research-first issues and pass release-please PRs ([#122](https://github.com/kaiverse-io/chassis/issues/122)) ([6edc76c](https://github.com/kaiverse-io/chassis/commit/6edc76c315d0098d8dd0e700a456e9468c429150))
+
+
+### Bug Fixes
+
+* **ci:** allow github-actions[bot] squash trailer on release-please commits ([#117](https://github.com/kaiverse-io/chassis/issues/117)) ([fb6f7bb](https://github.com/kaiverse-io/chassis/commit/fb6f7bb79d3bfc2d63b4743b44c35dca755ab9f8))
+* **release:** take chassis's last version from the manifest ([#131](https://github.com/kaiverse-io/chassis/issues/131)) ([d24d8d0](https://github.com/kaiverse-io/chassis/commit/d24d8d0a5e33b7324a1afc691e34c0fec9f5c3c2))
+* **scripts:** hide credentials from mutation tests and report CI status ([#124](https://github.com/kaiverse-io/chassis/issues/124)) ([5e76b15](https://github.com/kaiverse-io/chassis/commit/5e76b1587bd59a5530d4762f625ced9b52805727))
+
 ## [0.30.1](https://github.com/kaiverse-io/chassis/compare/v0.30.0...v0.30.1) (2026-12-22)
 
 
