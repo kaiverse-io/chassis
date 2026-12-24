@@ -20,6 +20,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 _HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+_SECRET_ENV_RE = re.compile(
+    r"(?i)TOKENS?(?:_|$)|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|ACCESS_KEY|PRIVATE_KEY|COOKIE"
+    r"|(?:^|_)O?AUTH(?:_|$)"
+)
 _CMP_SWAPS: dict[type[ast.cmpop], type[ast.cmpop]] = {
     ast.Lt: ast.LtE,
     ast.LtE: ast.Lt,
@@ -236,6 +240,15 @@ def _mutate_at_index(tree: ast.Module, target_idx: int) -> tuple[str, ast.Module
     return None
 
 
+def _scrubbed_test_env(extra_pythonpath: Path | None = None) -> dict[str, str]:
+    """Copy the environment for pytest subprocesses without credential-named variables."""
+    env = {k: v for k, v in os.environ.items() if not _SECRET_ENV_RE.search(k)}
+    if extra_pythonpath is not None:
+        inherited = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(extra_pythonpath), inherited)))
+    return env
+
+
 def _run_baseline_pytest(root: Path, py_exe: str, *, timeout_s: float) -> tuple[str | None, float]:
     tests_dir = root / "tests"
     if not tests_dir.is_dir():
@@ -245,6 +258,7 @@ def _run_baseline_pytest(root: Path, py_exe: str, *, timeout_s: float) -> tuple[
         res = subprocess.run(  # noqa: S603 -- argv list, shell=False
             [py_exe, "-m", "pytest", "-x", "-q", "--no-cov", str(tests_dir)],
             cwd=root,
+            env=_scrubbed_test_env(),
             capture_output=True,
             text=True,
             timeout=timeout_s,
@@ -281,11 +295,7 @@ def _run_mutant(root: Path, mutant: Mutant, *, py_exe: str, timeout_s: float) ->
         rel_under_src = Path(mutant.rel_path).relative_to("src")
         (shadow_src / rel_under_src).write_text(mutant.mutated_source, encoding="utf-8")
 
-        env = os.environ.copy()
-        existing_pp = env.get("PYTHONPATH", "")
-        env["PYTHONPATH"] = (
-            f"{shadow_src}{os.pathsep}{existing_pp}" if existing_pp else str(shadow_src)
-        )
+        env = _scrubbed_test_env(shadow_src)
         stem = Path(mutant.rel_path).stem
         direct_test = root / "tests" / f"test_{stem}.py"
         pytest_cmd = [py_exe, "-m", "pytest", "-x", "-q", "--no-cov"]
