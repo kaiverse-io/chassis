@@ -350,11 +350,12 @@ jobs:
 
           # Research-first bar: facts, unverified claims, and alternatives must be separable.
           def spec_section(name: str) -> str:
-              head = re.search(rf"(?im)^#+[ \t]*{name}[ \t]*:?[ \t]*$", body)
+              head = re.search(rf"(?im)^(#+)[ \t]*{name}[ \t]*:?[ \t]*$", body)
               if not head:
                   return ""
               rest = body[head.end():]
-              following = re.search(r"(?m)^#{1,6}\s+\S", rest)
+              level = len(head.group(1))
+              following = next((h for h in re.finditer(r"(?m)^(#+)[ \t]+\S", rest) if len(h.group(1)) <= level), None)
               text = (rest[: following.start()] if following else rest).strip()
               return "" if text.lower() in {"_no response_", "n/a", "none", "tbd", "todo", "-"} else text
 
@@ -365,7 +366,7 @@ jobs:
           ]
           if missing:
               fail(f"Issue #{issue_number} is missing research-first section(s): {', '.join(missing)}")
-          if len(re.findall(r"(?m)^[ \t]*(?:[-*]|\d+[.)])[ \t]+\S", spec_section("Options Considered"))) < 2:
+          if len(re.findall(r"(?m)^(?:[ \t]*(?:[-*]|\d+[.)])|#+)[ \t]+\S", spec_section("Options Considered"))) < 2:
               fail(f"Issue #{issue_number} Options Considered must list at least two options (one may be 'no change')")
           if re.search(r"(?im)^#{1,6}\s*(?:Required Changes|Implementation Steps)\b", body):
               print(f"::warning::Issue #{issue_number} prescribes a solution; state the problem and options instead.")

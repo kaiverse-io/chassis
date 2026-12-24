@@ -232,6 +232,8 @@ good = (
 )
 cases = {
     "complete body": (good, True),
+    "options as sub-headings": (good.replace("1. Rebuild", "#### Rebuild").replace("2. No change", "#### No change"), True),
+    "one sub-heading option": (good.replace("1. Rebuild the cache\n2. No change", "#### Rebuild the cache"), False),
     "missing Evidence": (good.replace("### Evidence", "### Notes"), False),
     "blank form field": (good.replace("- The cache is stale.", "_No response_"), False),
     "single option": (good.replace("2. No change\n", ""), False),
