@@ -13,7 +13,7 @@ deciders: ["kaiverse-io/founders"]
 1. **Issues that ask for research were not enforced.** Issues `#93`–`#102` and `#116` open with a "challenge every claim" preamble. It was copied by hand, and several then list "Required Changes", which steers the reader to one answer. The Ready gate checked only for Acceptance Criteria.
 2. **Issue text has no authority over a dispatched agent.** The ingress contract requires the issue body to be delimited as untrusted data, so a research instruction written there can be ignored by design.
 3. **release-please PRs failed the PR gate.** With `GITHUB_TOKEN`, their author is `github-actions[bot]`, not `release-please[bot]`, and their generated body has no `## Summary` or `## Verification & Safety` (observed on `#119`).
-4. **release-please PRs also left `uv.lock` behind.** It bumped `pyproject.toml` only, so `uv sync --locked` failed until someone updated the lockfile. The stamped workflow passed `release-type`, which makes the action build its settings from inputs and ignore `release-please-config.json` (read in the source of the pinned action).
+4. **release-please PRs also left `uv.lock` behind.** It bumped `pyproject.toml` only, so `uv sync --locked` failed until someone updated the lockfile. The stamped workflow passed `release-type`, which makes the action build its settings from inputs and ignore `release-please-config.json` (read in the source of the pinned action). Chassis's own workflow had the same input. After 0.30.2 was merged but never published, it took 0.30.2 from the merged PR title, found no matching tag, and proposed 1.0.0 from the whole history.
 
 ## Options Considered
 
