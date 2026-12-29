@@ -1,33 +1,74 @@
 #!/usr/bin/env bash
-# Sync canonical machine-global posture, lean chassis skills, and optional cockpit CLIs
-# across Antigravity, Claude Code, and Codex on Darwin or Linux without sudo or Docker.
+# Sync canonical machine-global posture, lean chassis skills, optional operator overlay,
+# and optional cockpit CLIs across Antigravity, Claude Code, Codex, and Cursor on Darwin
+# or Linux without sudo or Docker.
 set -euo pipefail
 
 WITH_COCKPIT=0
-for arg in "$@"; do
-  case "$arg" in
-    --with-cockpit) WITH_COCKPIT=1 ;;
+CHECK_ONLY=0
+OVERLAY_DIR=""
+
+usage() {
+  cat <<EOF
+Usage: $(basename "$0") [--overlay <dir>] [--check] [--with-cockpit]
+  Syncs ~/.agents/AGENTS.md, the 6 lean chassis skills, and optional operator overlay
+  files (AGENTS.md or AGENTS.overlay.md, skills/, bin/, hooks/) across Antigravity,
+  Claude Code, Codex, and Cursor (when ~/.cursor exists), writing ~/.agents/.sync-manifest.json.
+  --overlay <dir>  Layer a git-versioned operator overlay directory on top of chassis defaults.
+  --check          Read-only drift verification against ~/.agents/.sync-manifest.json and sources.
+  --with-cockpit   Also idempotently install pinned graphify, ctx, abtop, codeburn, and ocr into ~/.local/bin.
+EOF
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --with-cockpit)
+      WITH_COCKPIT=1
+      shift
+      ;;
+    --check)
+      CHECK_ONLY=1
+      shift
+      ;;
+    --overlay)
+      if [ "$#" -lt 2 ]; then
+        echo "Missing directory argument for --overlay" >&2
+        exit 2
+      fi
+      OVERLAY_DIR="$2"
+      shift 2
+      ;;
+    --overlay=*)
+      OVERLAY_DIR="${1#--overlay=}"
+      shift
+      ;;
     -h|--help)
-      echo "Usage: $(basename "$0") [--with-cockpit]"
-      echo "  Syncs ~/.agents/AGENTS.md and the 5 lean chassis skills across Antigravity, Claude Code, and Codex."
-      echo "  --with-cockpit  Also idempotently install pinned graphify, ctx, abtop, codeburn, and ocr into ~/.local/bin."
+      usage
       exit 0
       ;;
     *)
-      echo "Unknown option: $arg (use --help)" >&2
+      echo "Unknown option: $1 (use --help)" >&2
       exit 2
       ;;
   esac
 done
 
+if [ -n "${OVERLAY_DIR}" ]; then
+  if [ ! -d "${OVERLAY_DIR}" ]; then
+    echo "Overlay directory not found: ${OVERLAY_DIR}" >&2
+    exit 2
+  fi
+  OVERLAY_DIR="$(cd "${OVERLAY_DIR}" && pwd)"
+fi
+
 CHASSIS_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 AGENTS_HOME="${HOME}/.agents"
 SKILLS_HOME="${AGENTS_HOME}/skills"
+MANIFEST_PATH="${AGENTS_HOME}/.sync-manifest.json"
+SKILLS=(adversarial-audit open-code-review-delegate research state-machine-audit dev-coach ub-mode)
 
-mkdir -p "${AGENTS_HOME}" "${SKILLS_HOME}" "${HOME}/.gemini/config/skills" "${HOME}/.claude/skills" "${HOME}/.codex/skills"
-
-if [ ! -f "${AGENTS_HOME}/AGENTS.md" ]; then
-  cat > "${AGENTS_HOME}/AGENTS.md" <<'EOF'
+base_agents_md() {
+  cat <<'EOF'
 # Global Agent Context
 
 Apply this lightweight default across repositories; repository `AGENTS.md` overrides conflicts.
@@ -37,21 +78,461 @@ Apply this lightweight default across repositories; repository `AGENTS.md` overr
 - **Verified facts only:** Never state file paths, symbols, behavior, or test passes without directly observing them in tool output after the final edit; separate verified facts from inferences and include `## Unknowns` when uncertainty remains.
 - **Primary-source research:** Cite primary docs, specs, locked versions, or papers; state `[Why: ...]` and `[Revisit if: ...]` on non-trivial choices.
 - **Adversarial self-review & minimal blast radius:** Check trust boundaries, silent error swallowing, concurrency races, and temp cleanup; keep diffs tight and run targeted fast checks (or `just ci-remote` when available).
-- **Global skills:** `/adversarial-audit`, `/open-code-review-delegate`, `/research`, `/state-machine-audit`, and `/dev-coach` in `~/.agents/skills/`.
+- **Global skills:** `/adversarial-audit`, `/open-code-review-delegate`, `/research`, `/state-machine-audit`, `/dev-coach`, and `/ub-mode` in `~/.agents/skills/`.
 EOF
+}
+
+run_python_sync_helper() {
+  local mode="$1"
+  local base_agents_content
+  base_agents_content="$(base_agents_md)"
+  CHASSIS_ROOT="${CHASSIS_ROOT}" \
+  OVERLAY_DIR="${OVERLAY_DIR}" \
+  BASE_AGENTS_MD="${base_agents_content}" \
+  BASE_SKILLS="${SKILLS[*]}" \
+  python3 - "${mode}" <<'PY'
+import hashlib
+import json
+import os
+import pathlib
+import stat
+import subprocess
+import sys
+import tempfile
+from typing import Any
+
+mode = sys.argv[1]
+home = pathlib.Path(os.environ["HOME"]).resolve()
+chassis_root = pathlib.Path(os.environ["CHASSIS_ROOT"]).resolve()
+overlay_raw = os.environ.get("OVERLAY_DIR", "").strip()
+overlay_dir = pathlib.Path(overlay_raw).resolve() if overlay_raw else None
+base_agents = os.environ["BASE_AGENTS_MD"]
+if not base_agents.endswith("\n"):
+    base_agents += "\n"
+base_skills = [s for s in os.environ["BASE_SKILLS"].split() if s]
+
+agents_home = home / ".agents"
+skills_home = agents_home / "skills"
+manifest_path = agents_home / ".sync-manifest.json"
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_path(path: pathlib.Path) -> str:
+    return sha256_bytes(path.read_bytes())
+
+
+def git_short_rev(repo_dir: pathlib.Path | None) -> str | None:
+    if repo_dir is None:
+        return None
+    res = subprocess.run(
+        ["git", "-C", str(repo_dir), "rev-parse", "--short", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return res.stdout.strip() if res.returncode == 0 and res.stdout.strip() else None
+
+
+def substitute_home(obj: Any, home_str: str) -> Any:
+    if isinstance(obj, str):
+        return obj.replace("__HOME__", home_str)
+    if isinstance(obj, list):
+        return [substitute_home(item, home_str) for item in obj]
+    if isinstance(obj, dict):
+        return {k: substitute_home(v, home_str) for k, v in obj.items()}
+    return obj
+
+
+def atomic_write_text(path: pathlib.Path, content: str, default_mode: int = 0o644) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    existing_mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else default_mode
+    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.tmp.")
+    tmp_path = pathlib.Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(content)
+        os.chmod(tmp_path, existing_mode)
+        os.replace(tmp_path, path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def iter_skill_files(skill_dir: pathlib.Path) -> list[pathlib.Path]:
+    out: list[pathlib.Path] = []
+    for root_str, dirs, files in os.walk(skill_dir):
+        dirs[:] = sorted(d for d in dirs if d != "__pycache__")
+        cur = pathlib.Path(root_str)
+        for fn in sorted(files):
+            if fn.endswith((".pyc", ".pyo", ".pyd")):
+                continue
+            out.append(cur / fn)
+    return out
+
+
+def discover_overlay_skills() -> list[pathlib.Path]:
+    if overlay_dir is None:
+        return []
+    ov_skills = overlay_dir / "skills"
+    if not ov_skills.is_dir():
+        return []
+    return [
+        entry
+        for entry in sorted(ov_skills.iterdir())
+        if entry.is_dir() and (entry / "SKILL.md").is_file()
+    ]
+
+
+def discover_overlay_bins() -> list[pathlib.Path]:
+    if overlay_dir is None:
+        return []
+    ov_bin = overlay_dir / "bin"
+    if not ov_bin.is_dir():
+        return []
+    return [entry for entry in sorted(ov_bin.iterdir()) if entry.is_file()]
+
+
+def desired_agents_bytes() -> bytes | None:
+    if overlay_dir is not None:
+        full_agents = overlay_dir / "AGENTS.md"
+        if full_agents.is_file():
+            return full_agents.read_bytes()
+        ov_agents = overlay_dir / "AGENTS.overlay.md"
+        if ov_agents.is_file():
+            ov_text = ov_agents.read_text(encoding="utf-8")
+            combined = f"{base_agents.rstrip()}\n\n{ov_text.lstrip()}"
+            if not combined.endswith("\n"):
+                combined += "\n"
+            return combined.encode("utf-8")
+    return None
+
+
+def expected_managed_files(include_base_agents: bool) -> tuple[dict[str, str], list[str], list[str]]:
+    expected: dict[str, str] = {}
+    managed_skills: list[str] = []
+    managed_bins: list[str] = []
+
+    ov_agents = desired_agents_bytes()
+    if ov_agents is not None:
+        expected[".agents/AGENTS.md"] = sha256_bytes(ov_agents)
+    elif include_base_agents:
+        expected[".agents/AGENTS.md"] = sha256_bytes(base_agents.encode("utf-8"))
+
+    for skill in base_skills:
+        src_dir = chassis_root / "template" / ".agents" / "skills" / skill
+        managed_skills.append(skill)
+        for fp in iter_skill_files(src_dir):
+            rel = pathlib.PurePosixPath(".agents/skills", skill, fp.relative_to(src_dir).as_posix())
+            expected[str(rel)] = sha256_path(fp)
+
+    for ov_skill in discover_overlay_skills():
+        skill = ov_skill.name
+        if skill not in managed_skills:
+            managed_skills.append(skill)
+        # Overlay skill replaces base skill entries if the same name is overridden.
+        prefix = f".agents/skills/{skill}/"
+        for k in [key for key in expected if key.startswith(prefix)]:
+            del expected[k]
+        for fp in iter_skill_files(ov_skill):
+            rel = pathlib.PurePosixPath(".agents/skills", skill, fp.relative_to(ov_skill).as_posix())
+            expected[str(rel)] = sha256_path(fp)
+
+    for bin_fp in discover_overlay_bins():
+        managed_bins.append(bin_fp.name)
+        expected[f".local/bin/{bin_fp.name}"] = sha256_path(bin_fp)
+
+    return expected, managed_skills, managed_bins
+
+
+def load_overlay_hook(filename: str) -> dict[str, Any] | None:
+    if overlay_dir is None:
+        return None
+    fp = overlay_dir / "hooks" / filename
+    if not fp.is_file():
+        return None
+    loaded = json.loads(fp.read_text(encoding="utf-8"))
+    if not isinstance(loaded, dict):
+        raise ValueError(f"{fp}: expected JSON object")
+    rendered = substitute_home(loaded, str(home))
+    assert isinstance(rendered, dict)
+    return rendered
+
+
+def rule_commands(rule: Any) -> set[str]:
+    if not isinstance(rule, dict):
+        return set()
+    hooks = rule.get("hooks")
+    if not isinstance(hooks, list):
+        return set()
+    return {
+        h["command"]
+        for h in hooks
+        if isinstance(h, dict) and isinstance(h.get("command"), str)
+    }
+
+
+def merge_hooks() -> tuple[list[str], list[str]]:
+    ag_keys: list[str] = []
+    cl_cmds: list[str] = []
+
+    ag_overlay = load_overlay_hook("antigravity-hooks.json")
+    if ag_overlay is not None:
+        ag_path = home / ".gemini" / "config" / "hooks.json"
+        existing = json.loads(ag_path.read_text(encoding="utf-8")) if ag_path.is_file() else {}
+        if not isinstance(existing, dict):
+            raise ValueError(f"{ag_path}: expected JSON object")
+        for key, val in ag_overlay.items():
+            existing[key] = val
+            ag_keys.append(key)
+        atomic_write_text(ag_path, json.dumps(existing, indent=2) + "\n", default_mode=0o644)
+
+    cl_overlay = load_overlay_hook("claude-hooks.json")
+    if cl_overlay is not None:
+        cl_path = home / ".claude" / "settings.json"
+        existing = json.loads(cl_path.read_text(encoding="utf-8")) if cl_path.is_file() else {}
+        if not isinstance(existing, dict):
+            raise ValueError(f"{cl_path}: expected JSON object")
+        hooks_obj = existing.get("hooks")
+        if hooks_obj is None:
+            hooks_obj = {}
+        if not isinstance(hooks_obj, dict):
+            raise ValueError(f"{cl_path}: expected 'hooks' to be a JSON object")
+        for event, desired_rules in cl_overlay.items():
+            if not isinstance(desired_rules, list):
+                raise ValueError(f"claude-hooks.json: event {event!r} must map to a list")
+            cur_rules = list(hooks_obj.get(event, []))
+            for rule in desired_rules:
+                cl_cmds.extend(sorted(rule_commands(rule)))
+                if rule in cur_rules:
+                    continue
+                cmds = rule_commands(rule)
+                replaced = False
+                for idx, existing_rule in enumerate(cur_rules):
+                    if (
+                        isinstance(existing_rule, dict)
+                        and existing_rule.get("matcher") == rule.get("matcher")
+                        and (rule_commands(existing_rule) & cmds)
+                    ):
+                        cur_rules[idx] = rule
+                        replaced = True
+                        break
+                if not replaced:
+                    cur_rules.append(rule)
+            hooks_obj[event] = cur_rules
+        existing["hooks"] = hooks_obj
+        atomic_write_text(cl_path, json.dumps(existing, indent=2) + "\n", default_mode=0o600)
+
+    return sorted(set(ag_keys)), sorted(set(cl_cmds))
+
+
+def skill_target_dirs() -> list[pathlib.Path]:
+    targets = [
+        home / ".gemini" / "config" / "skills",
+        home / ".claude" / "skills",
+        home / ".codex" / "skills",
+    ]
+    if (home / ".cursor").is_dir():
+        targets.append(home / ".cursor" / "skills")
+    return targets
+
+
+if mode == "sync":
+    prev_manifest: dict[str, Any] = {}
+    if manifest_path.is_file():
+        try:
+            loaded_prev = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if isinstance(loaded_prev, dict):
+                prev_manifest = loaded_prev
+        except ValueError:
+            prev_manifest = {}
+
+    prev_files = prev_manifest.get("files") if isinstance(prev_manifest.get("files"), dict) else {}
+    agents_file = agents_home / "AGENTS.md"
+    ov_agents = desired_agents_bytes()
+    manage_base_agents = False
+    if ov_agents is not None:
+        atomic_write_text(agents_file, ov_agents.decode("utf-8"), default_mode=0o644)
+    elif not agents_file.is_file() or ".agents/AGENTS.md" in prev_files:
+        atomic_write_text(agents_file, base_agents, default_mode=0o644)
+        manage_base_agents = True
+
+    ag_keys, cl_cmds = merge_hooks()
+    expected, managed_skills, managed_bins = expected_managed_files(manage_base_agents)
+    manifest = {
+        "schema_version": 1,
+        "chassis_commit": git_short_rev(chassis_root) or "unknown",
+        "overlay_present": overlay_dir is not None,
+        "overlay_commit": git_short_rev(overlay_dir),
+        "managed_skills": managed_skills,
+        "managed_bins": managed_bins,
+        "antigravity_hook_keys": ag_keys,
+        "claude_hook_commands": cl_cmds,
+        "files": dict(sorted(expected.items())),
+    }
+    atomic_write_text(manifest_path, json.dumps(manifest, indent=2, sort_keys=False) + "\n")
+    sys.exit(0)
+
+if mode == "check":
+    errors: list[str] = []
+    if not manifest_path.is_file():
+        print(
+            f"DRIFT: missing manifest {manifest_path} — run bootstrap-global-harness.sh first.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        print(f"DRIFT: unreadable manifest {manifest_path}: {exc}", file=sys.stderr)
+        sys.exit(1)
+    if not isinstance(manifest, dict) or manifest.get("schema_version") != 1:
+        print(f"DRIFT: invalid manifest schema in {manifest_path}", file=sys.stderr)
+        sys.exit(1)
+
+    recorded_files = manifest.get("files")
+    if not isinstance(recorded_files, dict):
+        errors.append("manifest missing 'files' digest map")
+        recorded_files = {}
+
+    for rel, rec_sha in sorted(recorded_files.items()):
+        if not isinstance(rel, str) or rel.startswith("/") or ".." in pathlib.PurePosixPath(rel).parts:
+            errors.append(f"manifest contains non-relative path key: {rel!r}")
+            continue
+        target = home / rel
+        if not target.is_file():
+            errors.append(f"missing managed file: {rel}")
+            continue
+        actual_sha = sha256_path(target)
+        if actual_sha != rec_sha:
+            errors.append(f"local drift in {rel} (digest differs from manifest)")
+
+    include_base_agents = ".agents/AGENTS.md" in recorded_files and desired_agents_bytes() is None
+    expected, managed_skills, managed_bins = expected_managed_files(include_base_agents)
+
+    for rel, src_sha in sorted(expected.items()):
+        target = home / rel
+        if not target.is_file():
+            errors.append(f"missing expected file: {rel}")
+        elif sha256_path(target) != src_sha:
+            errors.append(f"source drift in {rel} (installed file differs from source)")
+        if recorded_files.get(rel) != src_sha:
+            errors.append(f"manifest out of date for {rel}")
+
+    for bin_name in managed_bins:
+        bp = home / ".local" / "bin" / bin_name
+        if bp.is_file() and not os.access(bp, os.X_OK):
+            errors.append(f".local/bin/{bin_name} is not executable")
+
+    agents_file = agents_home / "AGENTS.md"
+    for link_rel in (".codex/AGENTS.md", ".gemini/config/GEMINI.md"):
+        lp = home / link_rel
+        if not lp.is_symlink() or lp.resolve() != agents_file.resolve():
+            errors.append(f"broken or missing symlink: {link_rel} -> .agents/AGENTS.md")
+
+    claude_md = home / ".claude" / "CLAUDE.md"
+    if not claude_md.is_file() or "@~/.agents/AGENTS.md" not in claude_md.read_text(encoding="utf-8").splitlines():
+        errors.append(".claude/CLAUDE.md missing '@~/.agents/AGENTS.md' include line")
+
+    for target_dir in skill_target_dirs():
+        for skill in managed_skills:
+            link_path = target_dir / skill
+            want = (skills_home / skill).resolve()
+            if not link_path.is_symlink() or link_path.resolve() != want:
+                rel_link = link_path.relative_to(home).as_posix()
+                errors.append(f"broken or missing skill symlink: {rel_link} -> .agents/skills/{skill}")
+
+    ag_overlay = load_overlay_hook("antigravity-hooks.json")
+    if ag_overlay is not None:
+        ag_path = home / ".gemini" / "config" / "hooks.json"
+        if not ag_path.is_file():
+            errors.append("missing .gemini/config/hooks.json")
+        else:
+            actual_ag = json.loads(ag_path.read_text(encoding="utf-8"))
+            for key, val in ag_overlay.items():
+                if not isinstance(actual_ag, dict) or actual_ag.get(key) != val:
+                    errors.append(f"antigravity hook group {key!r} drifted in .gemini/config/hooks.json")
+
+    cl_overlay = load_overlay_hook("claude-hooks.json")
+    if cl_overlay is not None:
+        cl_path = home / ".claude" / "settings.json"
+        if not cl_path.is_file():
+            errors.append("missing .claude/settings.json")
+        else:
+            actual_cl = json.loads(cl_path.read_text(encoding="utf-8"))
+            hooks_obj = actual_cl.get("hooks") if isinstance(actual_cl, dict) else None
+            for event, desired_rules in cl_overlay.items():
+                cur_rules = hooks_obj.get(event, []) if isinstance(hooks_obj, dict) else []
+                for rule in desired_rules:
+                    if not isinstance(cur_rules, list) or rule not in cur_rules:
+                        errors.append(f"claude hook rule for event {event!r} drifted in .claude/settings.json")
+
+    if errors:
+        for err in sorted(set(errors)):
+            print(f"DRIFT: {err}", file=sys.stderr)
+        sys.exit(1)
+
+    print(
+        f"Global harness check OK ({len(expected)} managed files, "
+        f"{len(managed_skills)} skills, overlay={'yes' if overlay_dir else 'no'})."
+    )
+    sys.exit(0)
+
+raise ValueError(f"Unsupported mode: {mode}")
+PY
+}
+
+if [ "${CHECK_ONLY}" -eq 1 ]; then
+  run_python_sync_helper check
+  exit 0
 fi
 
-SKILLS=(adversarial-audit open-code-review-delegate research state-machine-audit dev-coach)
-for skill in "${SKILLS[@]}"; do
-  src="${CHASSIS_ROOT}/template/.agents/skills/${skill}"
-  dst="${SKILLS_HOME}/${skill}"
+TARGET_SKILL_DIRS=("${HOME}/.gemini/config/skills" "${HOME}/.claude/skills" "${HOME}/.codex/skills")
+if [ -d "${HOME}/.cursor" ]; then
+  TARGET_SKILL_DIRS+=("${HOME}/.cursor/skills")
+fi
+
+mkdir -p "${AGENTS_HOME}" "${SKILLS_HOME}" "${TARGET_SKILL_DIRS[@]}" "${HOME}/.codex" "${HOME}/.gemini/config" "${HOME}/.claude"
+
+sync_skill_dir() {
+  local src="$1"
+  local skill="$2"
+  local dst="${SKILLS_HOME}/${skill}"
   rm -rf "${dst}"
   cp -R "${src}" "${dst}"
   find "${dst}" \( -name '__pycache__' -o -name '*.py[cod]' \) -exec rm -rf {} +
-  for target_dir in "${HOME}/.gemini/config/skills" "${HOME}/.claude/skills" "${HOME}/.codex/skills"; do
+  local target_dir
+  for target_dir in "${TARGET_SKILL_DIRS[@]}"; do
     ln -sfn "${dst}" "${target_dir}/${skill}"
   done
+}
+
+for skill in "${SKILLS[@]}"; do
+  sync_skill_dir "${CHASSIS_ROOT}/template/.agents/skills/${skill}" "${skill}"
 done
+
+OVERLAY_SKILLS_SYNCED=()
+if [ -n "${OVERLAY_DIR}" ]; then
+  if [ -d "${OVERLAY_DIR}/skills" ]; then
+    for ov_skill in "${OVERLAY_DIR}/skills"/*; do
+      if [ -d "${ov_skill}" ] && [ -f "${ov_skill}/SKILL.md" ]; then
+        ov_name="$(basename "${ov_skill}")"
+        sync_skill_dir "${ov_skill}" "${ov_name}"
+        OVERLAY_SKILLS_SYNCED+=("${ov_name}")
+      fi
+    done
+  fi
+  if [ -d "${OVERLAY_DIR}/bin" ]; then
+    mkdir -p "${HOME}/.local/bin"
+    for ov_bin in "${OVERLAY_DIR}/bin"/*; do
+      if [ -f "${ov_bin}" ]; then
+        install -m 0755 "${ov_bin}" "${HOME}/.local/bin/$(basename "${ov_bin}")"
+      fi
+    done
+  fi
+fi
 
 ln -sfn "${AGENTS_HOME}/AGENTS.md" "${HOME}/.codex/AGENTS.md"
 ln -sfn "${AGENTS_HOME}/AGENTS.md" "${HOME}/.gemini/config/GEMINI.md"
@@ -67,6 +548,8 @@ if [ -f "${claude_md}" ]; then
 else
   printf '@~/.agents/AGENTS.md\n' > "${claude_md}"
 fi
+
+run_python_sync_helper sync
 
 sha256_file() {
   if command -v sha256sum >/dev/null 2>&1; then
@@ -196,4 +679,8 @@ if [ "${WITH_COCKPIT}" -eq 1 ]; then
   fi
 fi
 
-echo "Global harness synced -> ${AGENTS_HOME}/AGENTS.md and ${SKILLS_HOME}/{adversarial-audit,open-code-review-delegate,research,state-machine-audit,dev-coach}"
+extra_msg=""
+if [ "${#OVERLAY_SKILLS_SYNCED[@]}" -gt 0 ]; then
+  extra_msg=" + overlay skills (${OVERLAY_SKILLS_SYNCED[*]})"
+fi
+echo "Global harness synced -> ${AGENTS_HOME}/AGENTS.md, ${MANIFEST_PATH}, and ${SKILLS_HOME}/{adversarial-audit,open-code-review-delegate,research,state-machine-audit,dev-coach,ub-mode}${extra_msg}"
