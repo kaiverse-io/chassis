@@ -3,19 +3,22 @@
 set -euo pipefail
 
 tmpdir="$1"
-work="$(mktemp -d)"
 py="$(cd "$tmpdir" && uv run python -c 'import sys; print(sys.executable)')"
 
-"$py" - "$tmpdir/scripts" "$work" <<'PY'
+"$py" - "$tmpdir/scripts" <<'PY'
+import atexit
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, sys.argv[1])
 import mutate_diff
 
-work = Path(sys.argv[2]).resolve()
+scratch = tempfile.TemporaryDirectory(prefix="mutation_gate_check_")
+atexit.register(scratch.cleanup)
+work = Path(scratch.name).resolve()
 
 APP = """from pathlib import Path
 
