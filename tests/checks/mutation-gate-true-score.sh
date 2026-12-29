@@ -52,16 +52,21 @@ def git(root, *args):
     subprocess.run([*base, "-c", "commit.gpgsign=false", *args], check=True)
 
 
-def make_repo(name, test, app=APP, changed=CHANGED):
-    root = work / name
+def make_repo(name, test, app=APP, changed=CHANGED, more=None, inside=""):
+    top = work / name
+    root = top / inside
     write(root, "src/app.py", app)
     write(root, "prompts/greeting.txt", "hello\n")
     write(root, "tests/test_app.py", test)
     write(root, ".gitignore", "__pycache__/\n")
-    git(root, "init", "-q")
-    git(root, "add", "-A")
-    git(root, "commit", "-q", "-m", "chore: init")
+    for rel, (before, _) in (more or {}).items():
+        write(root, rel, before)
+    git(top, "init", "-q")
+    git(top, "add", "-A")
+    git(top, "commit", "-q", "-m", "chore: init")
     write(root, "src/app.py", changed)
+    for rel, (_, after) in (more or {}).items():
+        write(root, rel, after)
     # Stands in for an editable install: the real src/ stays importable behind the copy.
     os.environ["PYTHONPATH"] = str(root / "src")
     return root
@@ -115,7 +120,11 @@ def real_test_catches_the_mutant():
 
 
 def failing_baseline_names_the_test():
-    root = make_repo("broken", SIBLING_TEST.replace('"hello"', '"goodbye"'))
+    failing_baseline_names_the_test_in("broken")
+
+
+def failing_baseline_names_the_test_in(name):
+    root = make_repo(name, SIBLING_TEST.replace('"hello"', '"goodbye"'))
     rc, report = mutate_diff.evaluate_diff(root, base_ref="HEAD")
     message = str(report.get("error"))
     assert rc == 2, f"expected exit 2, got exit {rc} {report}"
@@ -135,7 +144,7 @@ def baseline_runs_in_the_mirror():
 
 def mirror_copies_src_and_links_the_rest():
     root = make_repo("mirror", SIBLING_TEST)
-    caches = (".pytest_cache", ".mypy_cache", ".ruff_cache", "__pycache__")
+    caches = (".pytest_cache", ".mypy_cache", ".ruff_cache", ".hypothesis", "__pycache__")
     for cache in caches:
         write(root, f"{cache}/marker", "x")
     write(root, "src/__pycache__/marker", "x")
@@ -158,6 +167,7 @@ def mirror_copies_src_and_links_the_rest():
 
 def no_bytecode_reaches_the_repository():
     root = make_repo("bytecode", SIBLING_TEST)
+    os.environ.pop("PYTHONDONTWRITEBYTECODE", None)
     expect(root, 1, total=1, killed=0, score=0.0)
     written = sorted(str(p.relative_to(root)) for p in root.rglob("__pycache__"))
     assert not written, f"the run wrote into the repository: {written}"
@@ -193,6 +203,7 @@ def scores_without(name, test, rc, killed, left_out):
         expect(root, rc, total=1, killed=killed, score=float(killed), left_out=left_out)
     [warning] = [ln for ln in stderr.getvalue().splitlines() if ln.startswith("::warning::")]
     assert all(test_id in warning for test_id in left_out), f"not named: {warning}"
+    assert "comments and layout are dropped" in warning, f"says more than is known: {warning}"
 
 
 def test_reading_src_as_text_causes_no_false_catch():
@@ -255,6 +266,68 @@ def mutant_runs_in_the_mirror():
     assert_inside_mirror(root, runs[1], "tests")
 
 
+def direct_test_that_fails_alone_causes_no_false_catch():
+    prepare = 'import os\n\n\ndef test_prepare():\n    os.environ["PREPARED"] = "1"\n'
+    test = 'import os\n\n\ndef test_prepared():\n    assert os.environ.get("PREPARED") == "1"\n'
+    root = make_repo("alone", test, more={"tests/test_aaa.py": (prepare, prepare)})
+    stderr = io.StringIO()
+    with contextlib.redirect_stderr(stderr):
+        expect(root, 1, total=1, killed=0, score=0.0)
+    warnings = [ln for ln in stderr.getvalue().splitlines() if ln.startswith("::warning::")]
+    assert len(warnings) == 1 and "tests/test_app.py" in warnings[0], f"warnings: {warnings}"
+
+
+def files_compared_as_text_cause_no_false_catch():
+    before = "# Owner: platform\nimport os\n\n\ndef value(n):\n    return n\n"
+    after = before.replace("return n\n", "return n + 1\n")
+    test = """from pathlib import Path
+
+SRC = Path(__file__).parents[1] / "src"
+
+
+def test_same_first_line():
+    first = {(SRC / name).read_text().splitlines()[0] for name in ("app.py", "other.py")}
+    assert len(first) == 1
+"""
+    root = make_repo("compare", test, before, after, more={"src/other.py": (before, after)})
+    expect(root, 1, total=2, killed=0, score=0.0, left_out=[])
+
+
+def examples_are_not_written_into_the_repository():
+    test = """from pathlib import Path
+
+
+def test_saves_an_example():
+    folder = Path(__file__).parents[1] / ".hypothesis"
+    folder.mkdir(exist_ok=True)
+    (folder / "found").write_text("x")
+"""
+    root = make_repo("examples", test, more={".hypothesis/marker": ("x", "x")})
+    expect(root, 1, total=1, killed=0, score=0.0)
+    saved = sorted(os.listdir(root / ".hypothesis"))
+    assert saved == ["marker"], f"written into the repository: {saved}"
+
+
+def forced_colour_does_not_hide_the_test_name():
+    os.environ["PY_COLORS"] = "1"
+    try:
+        failing_baseline_names_the_test_in("colour")
+    finally:
+        del os.environ["PY_COLORS"]
+
+
+def project_in_a_subfolder_is_scored():
+    root = make_repo("nested", SIBLING_TEST, inside="project")
+    expect(root, 1, total=1, killed=0, score=0.0)
+
+
+def file_that_does_not_parse_is_named():
+    root = make_repo("syntax", SIBLING_TEST, changed=APP + "def broken(:\n")
+    rc, report = mutate_diff.evaluate_diff(root, base_ref="HEAD")
+    message = str(report.get("error"))
+    assert rc == 2 and "src/app.py" in message, f"got exit {rc} {report}"
+
+
 cases = (
     sibling_folder_causes_no_false_catch,
     useless_test_scores_below_floor,
@@ -270,6 +343,12 @@ cases = (
     rewrite_failure_with_an_unusable_test_id_is_not_scored,
     logged_error_is_not_taken_for_the_test,
     mutant_runs_in_the_mirror,
+    direct_test_that_fails_alone_causes_no_false_catch,
+    files_compared_as_text_cause_no_false_catch,
+    examples_are_not_written_into_the_repository,
+    forced_colour_does_not_hide_the_test_name,
+    project_in_a_subfolder_is_scored,
+    file_that_does_not_parse_is_named,
 )
 failed = 0
 for number, case in enumerate(cases, start=1):
