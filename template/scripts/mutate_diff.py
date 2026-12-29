@@ -244,6 +244,8 @@ def _mutate_at_index(tree: ast.Module, target_idx: int) -> tuple[str, ast.Module
 def _scrubbed_test_env(extra_pythonpath: Path | None = None) -> dict[str, str]:
     """Copy the environment for pytest subprocesses without credential-named variables."""
     env = {k: v for k, v in os.environ.items() if not _SECRET_ENV_RE.search(k)}
+    # [Why: tests/ is a link, so cached bytecode would land in the real repository]
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
     if extra_pythonpath is not None:
         inherited = env.get("PYTHONPATH", "")
         env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(extra_pythonpath), inherited)))
@@ -259,12 +261,30 @@ def _mirror_repo(root: Path, dst: Path) -> Path:
     return Path(shutil.copytree(root / "src", dst / "src", ignore=ignore))
 
 
-def _run_baseline_pytest(root: Path, py_exe: str, *, timeout_s: float) -> tuple[str | None, float]:
+def _failure_line(stdout: str, stderr: str, returncode: int) -> str:
+    """Name the failing test from pytest's summary, else give the last output line."""
+    lines = f"{stdout}\n{stderr}".splitlines()
+    marks = [i for i, ln in enumerate(lines) if "short test summary info" in ln]
+    summary = lines[marks[-1] :] if marks else []
+    named = next((ln for ln in summary if ln.startswith(("FAILED ", "ERROR "))), None)
+    detail = (stderr.strip() or stdout.strip()).splitlines()
+    return named or (detail[-1] if detail else f"exit code {returncode}")
+
+
+def _run_baseline_pytest(
+    root: Path, py_exe: str, *, timeout_s: float, rewrite: frozenset[str] = frozenset()
+) -> tuple[str | None, float]:
     if not (root / "tests").is_dir():
         return "tests/ directory is missing", 0.0
     with tempfile.TemporaryDirectory(prefix="mutate_diff_") as td:
         mirror = Path(td).resolve()
-        env = _scrubbed_test_env(_mirror_repo(root, mirror))
+        shadow_src = _mirror_repo(root, mirror)
+        # [Why: mutants are ast.unparse output, so the baseline must pass on that form]
+        for rel in rewrite:
+            path = shadow_src / Path(rel).relative_to("src")
+            tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+            path.write_text(ast.unparse(tree) + "\n", encoding="utf-8")
+        env = _scrubbed_test_env(shadow_src)
         t0 = time.monotonic()
         try:
             res = subprocess.run(  # noqa: S603 -- argv list, shell=False
@@ -281,11 +301,9 @@ def _run_baseline_pytest(root: Path, py_exe: str, *, timeout_s: float) -> tuple[
         elapsed = time.monotonic() - t0
     if res.returncode == 0:
         return None, elapsed
-    lines = f"{res.stdout}\n{res.stderr}".splitlines()
-    named = next((ln for ln in lines if ln.startswith(("FAILED ", "ERROR "))), None)
-    detail = (res.stderr.strip() or res.stdout.strip()).splitlines()
-    tail = named or (detail[-1] if detail else f"exit code {res.returncode}")
-    return f"baseline pytest failed with exit code {res.returncode}: {tail}", elapsed
+    note = " on sources as the gate rewrites them (no comments or layout)" if rewrite else ""
+    tail = _failure_line(res.stdout, res.stderr, res.returncode)
+    return f"baseline pytest failed with exit code {res.returncode}{note}: {tail}", elapsed
 
 
 def _check_pytest_rc(rc: int, stderr: str) -> bool:
@@ -394,7 +412,9 @@ def evaluate_diff(
         return 0, {"total": 0, "killed": 0, "survived": [], "score": 1.0, "threshold": threshold}
 
     py_exe = _select_python(root)
-    base_err, baseline_s = _run_baseline_pytest(root, py_exe, timeout_s=baseline_timeout_s)
+    base_err, baseline_s = _run_baseline_pytest(
+        root, py_exe, timeout_s=baseline_timeout_s, rewrite=frozenset(m.rel_path for m in mutants)
+    )
     if base_err:
         print(f"::error::mutate_diff cannot score mutants — {base_err}", file=sys.stderr)
         return 2, {

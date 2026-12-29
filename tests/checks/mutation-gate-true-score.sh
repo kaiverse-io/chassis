@@ -72,6 +72,30 @@ def expect(root, rc, **want):
     assert "error" not in report, f"unexpected error: {report['error']}"
 
 
+def recorded_runs(action):
+    runs = []
+    real_run = subprocess.run
+
+    def spy(cmd, **kwargs):
+        runs.append((cmd, kwargs["cwd"], kwargs["env"]))
+        return real_run(cmd, **kwargs)
+
+    mutate_diff.subprocess.run = spy
+    try:
+        return action(), runs
+    finally:
+        mutate_diff.subprocess.run = real_run
+
+
+def assert_inside_mirror(root, run, target):
+    cmd, cwd, env = run
+    cwd = Path(cwd)
+    assert cwd != root, "pytest ran in the real repository folder"
+    first = env["PYTHONPATH"].split(os.pathsep)[0]
+    assert first == str(cwd / "src"), f"copied src is not first on PYTHONPATH: {first}"
+    assert cmd[-1] == str(cwd / target), f"pytest target is outside the mirror: {cmd[-1]}"
+
+
 def sibling_folder_causes_no_false_catch():
     root = make_repo("sibling", SIBLING_TEST)
     expect(root, 1, total=1, killed=0, score=0.0)
@@ -98,25 +122,12 @@ def failing_baseline_names_the_test():
 
 def baseline_runs_in_the_mirror():
     root = make_repo("baseline", SIBLING_TEST)
-    runs = []
-    real_run = subprocess.run
-
-    def spy(cmd, **kwargs):
-        runs.append((cmd, kwargs["cwd"], kwargs["env"]))
-        return real_run(cmd, **kwargs)
-
-    mutate_diff.subprocess.run = spy
-    try:
-        error, _ = mutate_diff._run_baseline_pytest(root, sys.executable, timeout_s=60)
-    finally:
-        mutate_diff.subprocess.run = real_run
+    (error, _), runs = recorded_runs(
+        lambda: mutate_diff._run_baseline_pytest(root, sys.executable, timeout_s=60)
+    )
     assert error is None, f"baseline failed: {error}"
-    [(cmd, cwd, env)] = runs
-    cwd = Path(cwd)
-    assert cwd != root, "baseline ran in the real repository folder"
-    first = env["PYTHONPATH"].split(os.pathsep)[0]
-    assert first == str(cwd / "src"), f"copied src is not first on PYTHONPATH: {first}"
-    assert cmd[-1] == str(cwd / "tests"), f"baseline tests are outside the mirror: {cmd[-1]}"
+    [run] = runs
+    assert_inside_mirror(root, run, "tests")
 
 
 def mirror_copies_src_and_links_the_rest():
@@ -142,6 +153,58 @@ def mirror_copies_src_and_links_the_rest():
     assert (root / "src" / "app.py").read_text(encoding="utf-8") == CHANGED, "original src was written"
 
 
+def no_bytecode_reaches_the_repository():
+    root = make_repo("bytecode", SIBLING_TEST)
+    expect(root, 1, total=1, killed=0, score=0.0)
+    written = sorted(str(p.relative_to(root)) for p in root.rglob("__pycache__"))
+    assert not written, f"the run wrote into the repository: {written}"
+
+
+def test_reading_src_as_text_causes_no_false_catch():
+    header = "# SPDX-License-Identifier: MIT\n"
+    test = """from pathlib import Path
+
+
+def test_header():
+    source = Path(__file__).parents[1] / "src" / "app.py"
+    assert source.read_text().startswith("# SPDX-License-Identifier")
+"""
+    root = make_repo("as-text", test, app=header + APP, changed=header + CHANGED)
+    rc, report = mutate_diff.evaluate_diff(root, base_ref="HEAD")
+    message = str(report.get("error"))
+    assert (rc, report["killed"]) == (2, 0), f"expected exit 2, got exit {rc} {report}"
+    assert "as the gate rewrites them" in message, f"rewrite not mentioned: {message}"
+    assert "FAILED tests/test_app.py::test_header" in message, f"test not named: {message}"
+
+
+def logged_error_is_not_taken_for_the_test():
+    test = """import logging
+
+
+def test_logs_then_fails():
+    logging.getLogger("app").error("a record, not a test")
+    assert False
+"""
+    rc, report = mutate_diff.evaluate_diff(make_repo("logged", test), base_ref="HEAD")
+    message = str(report.get("error"))
+    assert rc == 2, f"expected exit 2, got exit {rc} {report}"
+    assert "FAILED tests/test_app.py::test_logs_then_fails" in message, f"not named: {message}"
+
+
+def mutant_runs_in_the_mirror():
+    test = "from app import uncovered\n\n\ndef test_value():\n    assert uncovered(1) == 1\n"
+    root = make_repo("mutant", test, changed=APP)
+    source = (root / "src" / "app.py").read_text(encoding="utf-8")
+    mutant = mutate_diff.Mutant("src/app.py", 1, "noop", source)
+    caught, runs = recorded_runs(
+        lambda: mutate_diff._run_mutant(root, mutant, py_exe=sys.executable, timeout_s=60)
+    )
+    assert not caught, "an unchanged source was reported as caught"
+    assert len(runs) == 2, f"expected the direct test and the whole folder, saw {len(runs)} runs"
+    assert_inside_mirror(root, runs[0], "tests/test_app.py")
+    assert_inside_mirror(root, runs[1], "tests")
+
+
 cases = (
     sibling_folder_causes_no_false_catch,
     useless_test_scores_below_floor,
@@ -149,6 +212,10 @@ cases = (
     failing_baseline_names_the_test,
     baseline_runs_in_the_mirror,
     mirror_copies_src_and_links_the_rest,
+    no_bytecode_reaches_the_repository,
+    test_reading_src_as_text_causes_no_false_catch,
+    logged_error_is_not_taken_for_the_test,
+    mutant_runs_in_the_mirror,
 )
 failed = 0
 for number, case in enumerate(cases, start=1):
