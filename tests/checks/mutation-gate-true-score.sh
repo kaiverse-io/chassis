@@ -7,6 +7,8 @@ py="$(cd "$tmpdir" && uv run python -c 'import sys; print(sys.executable)')"
 
 "$py" - "$tmpdir/scripts" <<'PY'
 import atexit
+import contextlib
+import io
 import os
 import subprocess
 import sys
@@ -118,6 +120,7 @@ def failing_baseline_names_the_test():
     message = str(report.get("error"))
     assert rc == 2, f"expected exit 2, got exit {rc} {report}"
     assert "FAILED tests/test_app.py::test_greeting" in message, f"test not named: {message}"
+    assert "rewrit" not in message, f"a test that fails by itself is blamed on the rewrite: {message}"
 
 
 def baseline_runs_in_the_mirror():
@@ -160,21 +163,68 @@ def no_bytecode_reaches_the_repository():
     assert not written, f"the run wrote into the repository: {written}"
 
 
-def test_reading_src_as_text_causes_no_false_catch():
-    header = "# SPDX-License-Identifier: MIT\n"
-    test = """from pathlib import Path
+HEADER = "# SPDX-License-Identifier: MIT\n"
+READS_TEXT = """from pathlib import Path
+
+from app import uncovered
+
+SOURCE = Path(__file__).parents[1] / "src" / "app.py"
 
 
 def test_header():
-    source = Path(__file__).parents[1] / "src" / "app.py"
-    assert source.read_text().startswith("# SPDX-License-Identifier")
+    assert SOURCE.read_text().startswith("# SPDX-License-Identifier")
 """
-    root = make_repo("as-text", test, app=header + APP, changed=header + CHANGED)
+REAL_TEST_SHARING_THE_PREFIX = """
+
+def test_header_value():
+    assert uncovered(1) == 2
+"""
+SECOND_TEXT_TEST = """
+
+def test_layout():
+    assert "\\n\\n\\ndef uncovered" in SOURCE.read_text()
+"""
+
+
+def scores_without(name, test, rc, killed, left_out):
+    root = make_repo(name, test, app=HEADER + APP, changed=HEADER + CHANGED)
+    stderr = io.StringIO()
+    with contextlib.redirect_stderr(stderr):
+        expect(root, rc, total=1, killed=killed, score=float(killed), left_out=left_out)
+    [warning] = [ln for ln in stderr.getvalue().splitlines() if ln.startswith("::warning::")]
+    assert all(test_id in warning for test_id in left_out), f"not named: {warning}"
+
+
+def test_reading_src_as_text_causes_no_false_catch():
+    scores_without("as-text", READS_TEXT, 1, 0, ["tests/test_app.py::test_header"])
+
+
+def only_the_text_test_is_left_out():
+    test = READS_TEXT + REAL_TEST_SHARING_THE_PREFIX
+    scores_without("prefix", test, 0, 1, ["tests/test_app.py::test_header"])
+
+
+def every_text_test_is_left_out():
+    ids = ["tests/test_app.py::test_header", "tests/test_app.py::test_layout"]
+    scores_without("two-text", READS_TEXT + SECOND_TEXT_TEST, 1, 0, ids)
+
+
+def cannot_score(name, test, *wanted):
+    root = make_repo(name, test, app=HEADER + APP, changed=HEADER + CHANGED)
     rc, report = mutate_diff.evaluate_diff(root, base_ref="HEAD")
     message = str(report.get("error"))
     assert (rc, report["killed"]) == (2, 0), f"expected exit 2, got exit {rc} {report}"
-    assert "as the gate rewrites them" in message, f"rewrite not mentioned: {message}"
-    assert "FAILED tests/test_app.py::test_header" in message, f"test not named: {message}"
+    assert all(part in message for part in wanted), f"expected {wanted}: {message}"
+
+
+def rewrite_failure_without_a_test_id_is_not_scored():
+    test = READS_TEXT.replace("def test_header():\n    assert", "assert") + "\n\ndef test_x():\n    pass\n"
+    cannot_score("no-id", test, "no test id")
+
+
+def rewrite_failure_with_an_unusable_test_id_is_not_scored():
+    mark = 'import pytest\n\n\n@pytest.mark.parametrize("n", [1], ids=["a - b"])\ndef test_header(n):'
+    cannot_score("bad-id", READS_TEXT.replace("def test_header():", mark), "still fail")
 
 
 def logged_error_is_not_taken_for_the_test():
@@ -214,6 +264,10 @@ cases = (
     mirror_copies_src_and_links_the_rest,
     no_bytecode_reaches_the_repository,
     test_reading_src_as_text_causes_no_false_catch,
+    only_the_text_test_is_left_out,
+    every_text_test_is_left_out,
+    rewrite_failure_without_a_test_id_is_not_scored,
+    rewrite_failure_with_an_unusable_test_id_is_not_scored,
     logged_error_is_not_taken_for_the_test,
     mutant_runs_in_the_mirror,
 )

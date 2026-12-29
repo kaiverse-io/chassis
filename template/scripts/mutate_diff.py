@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import ast
 import copy
+import functools
 import importlib.util
 import math
 import os
@@ -18,6 +19,7 @@ import time
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 _HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 _SECRET_ENV_RE = re.compile(
@@ -41,6 +43,7 @@ _BOOL_SWAPS: dict[type[ast.boolop], type[ast.boolop]] = {
     ast.Or: ast.And,
 }
 _CACHE_DIRS = frozenset({".pytest_cache", ".mypy_cache", ".ruff_cache", "__pycache__"})
+_LEFT_OUT_ENV = "MUTATE_DIFF_LEFT_OUT"
 
 
 @dataclass(frozen=True)
@@ -92,21 +95,8 @@ def _load_min_score(root: Path) -> float:
 def _add_untracked_src_lines(
     root: Path, git_exe: str, changed: dict[str, set[int]], targets: tuple[str, ...] = ("src",)
 ) -> None:
-    untracked = subprocess.run(  # noqa: S603 -- git resolved via shutil.which
-        [
-            git_exe,
-            "-C",
-            str(root),
-            "ls-files",
-            "--others",
-            "--exclude-standard",
-            "-z",
-            "--",
-            *targets,
-        ],
-        capture_output=True,
-        check=False,
-    )
+    cmd = [git_exe, "-C", str(root), "ls-files", "--others", "--exclude-standard", "-z", "--"]
+    untracked = subprocess.run([*cmd, *targets], capture_output=True, check=False)  # noqa: S603 -- git resolved via shutil.which
     if untracked.returncode != 0:
         return
     for raw in untracked.stdout.split(b"\x00"):
@@ -124,29 +114,9 @@ def changed_lines_by_file(
     root: Path, base_ref: str, *, targets: tuple[str, ...] = ("src",)
 ) -> dict[str, set[int]]:
     git_exe = _resolve_bin("git")
-    res = subprocess.run(  # noqa: S603 -- git resolved via shutil.which
-        [
-            git_exe,
-            "-c",
-            "core.quotepath=false",
-            "-C",
-            str(root),
-            "diff",
-            "-U0",
-            "-M",
-            "--text",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
-            base_ref,
-            "--",
-            *targets,
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    cmd = [git_exe, "-c", "core.quotepath=false", "-C", str(root), "diff", "-U0", "-M", "--text"]
+    cmd += ["--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", base_ref, "--"]
+    res = subprocess.run([*cmd, *targets], capture_output=True, text=True, check=False)  # noqa: S603 -- git resolved via shutil.which
     if res.returncode != 0:
         detail = res.stderr.strip() or f"git diff exit code {res.returncode}"
         raise RuntimeError(f"failed to diff {targets} against {base_ref!r}: {detail}")
@@ -261,21 +231,57 @@ def _mirror_repo(root: Path, dst: Path) -> Path:
     return Path(shutil.copytree(root / "src", dst / "src", ignore=ignore))
 
 
-def _failure_line(stdout: str, stderr: str, returncode: int) -> str:
-    """Name the failing test from pytest's summary, else give the last output line."""
-    lines = f"{stdout}\n{stderr}".splitlines()
+def _summary_lines(stdout: str) -> list[str]:
+    """The FAILED and ERROR lines of pytest's last short test summary."""
+    lines = stdout.splitlines()
     marks = [i for i, ln in enumerate(lines) if "short test summary info" in ln]
     summary = lines[marks[-1] :] if marks else []
-    named = next((ln for ln in summary if ln.startswith(("FAILED ", "ERROR "))), None)
-    detail = (stderr.strip() or stdout.strip()).splitlines()
-    return named or (detail[-1] if detail else f"exit code {returncode}")
+    return [ln for ln in summary if ln.startswith(("FAILED ", "ERROR "))]
 
 
-def _run_baseline_pytest(
-    root: Path, py_exe: str, *, timeout_s: float, rewrite: frozenset[str] = frozenset()
-) -> tuple[str | None, float]:
-    if not (root / "tests").is_dir():
-        return "tests/ directory is missing", 0.0
+def _summary_ids(stdout: str) -> tuple[str, ...]:
+    ids = (ln.split(" ", 1)[1].split(" - ", 1)[0].strip() for ln in _summary_lines(stdout))
+    return tuple(dict.fromkeys(i for i in ids if "::" in i))
+
+
+def pytest_collection_modifyitems(items: list[Any]) -> None:
+    """Pytest hook, active under -p: drop exactly the ids that _leave_out named."""
+    left_out = os.environ.get(_LEFT_OUT_ENV, "").split("\n")
+    items[:] = [item for item in items if item.nodeid not in left_out]
+
+
+def _leave_out(env: dict[str, str], left_out: tuple[str, ...]) -> list[str]:
+    """Load this file as a pytest plugin, because --deselect also drops longer names."""
+    if not left_out:
+        return []
+    env[_LEFT_OUT_ENV] = "\n".join(left_out)
+    scripts = str(Path(__file__).resolve().parent)
+    env["PYTHONPATH"] = os.pathsep.join((env["PYTHONPATH"], scripts))
+    return ["-p", Path(__file__).stem]
+
+
+def _run_pytest(
+    cmd: list[str], cwd: Path, env: dict[str, str], timeout_s: float
+) -> subprocess.CompletedProcess[str] | None:
+    """Run pytest; the result is None when it times out."""
+    try:
+        return subprocess.run(  # noqa: S603 -- argv list, shell=False
+            cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout_s, check=False
+        )
+    except subprocess.TimeoutExpired:
+        return None
+
+
+def _baseline_result(
+    root: Path,
+    py_exe: str,
+    *,
+    timeout_s: float,
+    flags: tuple[str, ...] = ("-x",),
+    rewrite: frozenset[str] = frozenset(),
+    left_out: tuple[str, ...] = (),
+) -> tuple[subprocess.CompletedProcess[str] | None, float]:
+    """One pytest run over a fresh mirror, with its duration."""
     with tempfile.TemporaryDirectory(prefix="mutate_diff_") as td:
         mirror = Path(td).resolve()
         shadow_src = _mirror_repo(root, mirror)
@@ -285,29 +291,61 @@ def _run_baseline_pytest(
             tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
             path.write_text(ast.unparse(tree) + "\n", encoding="utf-8")
         env = _scrubbed_test_env(shadow_src)
+        cmd = [py_exe, "-m", "pytest", *flags, "-q", "--no-cov", *_leave_out(env, left_out)]
         t0 = time.monotonic()
-        try:
-            res = subprocess.run(  # noqa: S603 -- argv list, shell=False
-                [py_exe, "-m", "pytest", "-x", "-q", "--no-cov", str(mirror / "tests")],
-                cwd=mirror,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=timeout_s,
-                check=False,
-            )
-        except subprocess.TimeoutExpired:
-            return f"baseline pytest timed out after {timeout_s:.1f}s", time.monotonic() - t0
-        elapsed = time.monotonic() - t0
-    if res.returncode == 0:
-        return None, elapsed
-    note = " on sources as the gate rewrites them (no comments or layout)" if rewrite else ""
-    tail = _failure_line(res.stdout, res.stderr, res.returncode)
-    return f"baseline pytest failed with exit code {res.returncode}{note}: {tail}", elapsed
+        res = _run_pytest([*cmd, str(mirror / "tests")], mirror, env, timeout_s)
+        return res, time.monotonic() - t0
 
 
-def _check_pytest_rc(rc: int, stderr: str) -> bool:
-    if rc == 0:
+def _baseline_error(
+    res: subprocess.CompletedProcess[str] | None, timeout_s: float, left_out: tuple[str, ...] = ()
+) -> str | None:
+    if res is None:
+        return f"baseline pytest timed out after {timeout_s:.1f}s"
+    if res.returncode == 0 or (res.returncode == 5 and left_out):
+        return None
+    detail = (res.stderr.strip() or res.stdout.strip()).splitlines()
+    named = _summary_lines(res.stdout) or detail[-1:]
+    tail = named[0] if named else f"exit code {res.returncode}"
+    return f"baseline pytest failed with exit code {res.returncode}: {tail}"
+
+
+def _run_baseline_pytest(root: Path, py_exe: str, *, timeout_s: float) -> tuple[str | None, float]:
+    """Run the tests on the sources as they are."""
+    if not (root / "tests").is_dir():
+        return "tests/ directory is missing", 0.0
+    res, elapsed = _baseline_result(root, py_exe, timeout_s=timeout_s)
+    return _baseline_error(res, timeout_s), elapsed
+
+
+def _establish_baseline(
+    root: Path, py_exe: str, *, rewrite: frozenset[str], timeout_s: float
+) -> tuple[str | None, float, tuple[str, ...]]:
+    """Return (error, seconds, tests to leave out) for sources in the form mutants take."""
+    run = functools.partial(_baseline_result, root, py_exe, timeout_s=timeout_s, rewrite=rewrite)
+    rewritten, elapsed = run(flags=("--maxfail=0", "-rfE"))
+    if _baseline_error(rewritten, timeout_s) is None:
+        return None, elapsed, ()
+    error, elapsed = _run_baseline_pytest(root, py_exe, timeout_s=timeout_s)
+    if error:
+        return error, elapsed, ()
+    left_out = _summary_ids(rewritten.stdout) if rewritten else ()
+    if not left_out:
+        why = _baseline_error(rewritten, timeout_s)
+        return f"tests fail only on rewritten sources and no test id can be read: {why}", 0.0, ()
+    confirmed, elapsed = run(left_out=left_out)
+    if error := _baseline_error(confirmed, timeout_s, left_out):
+        return f"rewritten sources still fail with {', '.join(left_out)} left out: {error}", 0.0, ()
+    print(
+        "::warning::mutate_diff left out of the score, because they depend on comments or "
+        f"layout of a changed file: {', '.join(left_out)}",
+        file=sys.stderr,
+    )
+    return None, elapsed, left_out
+
+
+def _check_pytest_rc(rc: int, stderr: str, *, may_be_empty: bool = False) -> bool:
+    if rc == 0 or (rc == 5 and may_be_empty):
         return False
     if rc == 1 and "No module named pytest" not in stderr:
         return True
@@ -316,7 +354,9 @@ def _check_pytest_rc(rc: int, stderr: str) -> bool:
     )
 
 
-def _run_mutant(root: Path, mutant: Mutant, *, py_exe: str, timeout_s: float) -> bool:
+def _run_mutant(
+    root: Path, mutant: Mutant, *, py_exe: str, timeout_s: float, left_out: tuple[str, ...] = ()
+) -> bool:
     with tempfile.TemporaryDirectory(prefix="mutate_diff_") as td:
         mirror = Path(td).resolve()
         shadow_src = _mirror_repo(root, mirror)
@@ -326,36 +366,15 @@ def _run_mutant(root: Path, mutant: Mutant, *, py_exe: str, timeout_s: float) ->
         env = _scrubbed_test_env(shadow_src)
         stem = Path(mutant.rel_path).stem
         direct_test = mirror / "tests" / f"test_{stem}.py"
-        pytest_cmd = [py_exe, "-m", "pytest", "-x", "-q", "--no-cov"]
-        if direct_test.is_file():
-            try:
-                fast = subprocess.run(  # noqa: S603 -- argv list, shell=False
-                    [*pytest_cmd, str(direct_test)],
-                    cwd=mirror,
-                    env=env,
-                    capture_output=True,
-                    text=True,
-                    timeout=timeout_s,
-                    check=False,
-                )
-            except subprocess.TimeoutExpired:
+        pytest_cmd = [py_exe, "-m", "pytest", "-x", "-q", "--no-cov", *_leave_out(env, left_out)]
+        targets = [direct_test] if direct_test.is_file() else []
+        for target in [*targets, mirror / "tests"]:
+            res = _run_pytest([*pytest_cmd, str(target)], mirror, env, timeout_s)
+            if res is None:
                 return False
-            if _check_pytest_rc(fast.returncode, fast.stderr):
+            if _check_pytest_rc(res.returncode, res.stderr, may_be_empty=bool(left_out)):
                 return True
-
-        try:
-            full = subprocess.run(  # noqa: S603 -- argv list, shell=False
-                [*pytest_cmd, str(mirror / "tests")],
-                cwd=mirror,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=timeout_s,
-                check=False,
-            )
-        except subprocess.TimeoutExpired:
-            return False
-        return _check_pytest_rc(full.returncode, full.stderr)
+        return False
 
 
 def _select_mutants(root: Path, changed: dict[str, set[int]], max_mutants: int) -> list[Mutant]:
@@ -381,6 +400,12 @@ def _select_mutants(root: Path, changed: dict[str, set[int]], max_mutants: int) 
     return mutants
 
 
+def _blocked(total: int, threshold: float, error: str) -> tuple[int, dict[str, object]]:
+    """The exit code and report of a run that cannot score."""
+    report = {"total": total, "killed": 0, "survived": [], "score": 0.0, "threshold": threshold}
+    return 2, {**report, "error": error}
+
+
 def evaluate_diff(
     root: Path,
     *,
@@ -398,53 +423,33 @@ def evaluate_diff(
         changed = changed_lines_by_file(root, base_ref)
     except (RuntimeError, ValueError) as exc:
         print(f"::error::mutate_diff failed closed — {exc}", file=sys.stderr)
-        return 2, {
-            "total": 0,
-            "killed": 0,
-            "survived": [],
-            "score": 0.0,
-            "threshold": threshold,
-            "error": str(exc),
-        }
+        return _blocked(0, threshold, str(exc))
     mutants = _select_mutants(root, changed, max_mutants)
 
     if not mutants:
         return 0, {"total": 0, "killed": 0, "survived": [], "score": 1.0, "threshold": threshold}
 
     py_exe = _select_python(root)
-    base_err, baseline_s = _run_baseline_pytest(
-        root, py_exe, timeout_s=baseline_timeout_s, rewrite=frozenset(m.rel_path for m in mutants)
+    targets = frozenset(m.rel_path for m in mutants)
+    base_err, baseline_s, left_out = _establish_baseline(
+        root, py_exe, rewrite=targets, timeout_s=baseline_timeout_s
     )
     if base_err:
         print(f"::error::mutate_diff cannot score mutants — {base_err}", file=sys.stderr)
-        return 2, {
-            "total": len(mutants),
-            "killed": 0,
-            "survived": [],
-            "score": 0.0,
-            "threshold": threshold,
-            "error": base_err,
-        }
+        return _blocked(len(mutants), threshold, base_err)
 
     eff_timeout = max(timeout_s, baseline_s * 2.5 + 1.0)
     killed = 0
     survived: list[str] = []
     try:
         for mut in mutants:
-            if _run_mutant(root, mut, py_exe=py_exe, timeout_s=eff_timeout):
+            if _run_mutant(root, mut, py_exe=py_exe, timeout_s=eff_timeout, left_out=left_out):
                 killed += 1
             else:
                 survived.append(f"{mut.rel_path}:{mut.lineno} ({mut.description})")
     except PytestExecutionError as exc:
         print(f"::error::mutate_diff aborted — {exc}", file=sys.stderr)
-        return 2, {
-            "total": len(mutants),
-            "killed": 0,
-            "survived": [],
-            "score": 0.0,
-            "threshold": threshold,
-            "error": str(exc),
-        }
+        return _blocked(len(mutants), threshold, str(exc))
     score = killed / len(mutants)
     rc = 0 if score >= threshold else 1
     return rc, {
@@ -453,6 +458,7 @@ def evaluate_diff(
         "survived": survived,
         "score": round(score, 4),
         "threshold": threshold,
+        "left_out": list(left_out),
     }
 
 
