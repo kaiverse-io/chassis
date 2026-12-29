@@ -40,6 +40,7 @@ _BOOL_SWAPS: dict[type[ast.boolop], type[ast.boolop]] = {
     ast.And: ast.Or,
     ast.Or: ast.And,
 }
+_CACHE_DIRS = frozenset({".pytest_cache", ".mypy_cache", ".ruff_cache", "__pycache__"})
 
 
 @dataclass(frozen=True)
@@ -249,28 +250,41 @@ def _scrubbed_test_env(extra_pythonpath: Path | None = None) -> dict[str, str]:
     return env
 
 
+def _mirror_repo(root: Path, dst: Path) -> Path:
+    """Shape dst like root: a real copy of src/, links to the other top-level entries."""
+    for entry in root.iterdir():
+        if entry.name != "src" and entry.name not in _CACHE_DIRS:
+            (dst / entry.name).symlink_to(entry.absolute(), target_is_directory=entry.is_dir())
+    ignore = shutil.ignore_patterns("__pycache__", "*.py[cod]")
+    return Path(shutil.copytree(root / "src", dst / "src", ignore=ignore))
+
+
 def _run_baseline_pytest(root: Path, py_exe: str, *, timeout_s: float) -> tuple[str | None, float]:
-    tests_dir = root / "tests"
-    if not tests_dir.is_dir():
+    if not (root / "tests").is_dir():
         return "tests/ directory is missing", 0.0
-    t0 = time.monotonic()
-    try:
-        res = subprocess.run(  # noqa: S603 -- argv list, shell=False
-            [py_exe, "-m", "pytest", "-x", "-q", "--no-cov", str(tests_dir)],
-            cwd=root,
-            env=_scrubbed_test_env(),
-            capture_output=True,
-            text=True,
-            timeout=timeout_s,
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        return f"baseline pytest timed out after {timeout_s:.1f}s", time.monotonic() - t0
-    elapsed = time.monotonic() - t0
+    with tempfile.TemporaryDirectory(prefix="mutate_diff_") as td:
+        mirror = Path(td).resolve()
+        env = _scrubbed_test_env(_mirror_repo(root, mirror))
+        t0 = time.monotonic()
+        try:
+            res = subprocess.run(  # noqa: S603 -- argv list, shell=False
+                [py_exe, "-m", "pytest", "-x", "-q", "--no-cov", str(mirror / "tests")],
+                cwd=mirror,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return f"baseline pytest timed out after {timeout_s:.1f}s", time.monotonic() - t0
+        elapsed = time.monotonic() - t0
     if res.returncode == 0:
         return None, elapsed
+    lines = f"{res.stdout}\n{res.stderr}".splitlines()
+    named = next((ln for ln in lines if ln.startswith(("FAILED ", "ERROR "))), None)
     detail = (res.stderr.strip() or res.stdout.strip()).splitlines()
-    tail = detail[-1] if detail else f"exit code {res.returncode}"
+    tail = named or (detail[-1] if detail else f"exit code {res.returncode}")
     return f"baseline pytest failed with exit code {res.returncode}: {tail}", elapsed
 
 
@@ -286,24 +300,20 @@ def _check_pytest_rc(rc: int, stderr: str) -> bool:
 
 def _run_mutant(root: Path, mutant: Mutant, *, py_exe: str, timeout_s: float) -> bool:
     with tempfile.TemporaryDirectory(prefix="mutate_diff_") as td:
-        shadow_src = Path(td) / "src"
-        shutil.copytree(
-            root / "src",
-            shadow_src,
-            ignore=shutil.ignore_patterns("__pycache__", "*.py[cod]"),
-        )
+        mirror = Path(td).resolve()
+        shadow_src = _mirror_repo(root, mirror)
         rel_under_src = Path(mutant.rel_path).relative_to("src")
         (shadow_src / rel_under_src).write_text(mutant.mutated_source, encoding="utf-8")
 
         env = _scrubbed_test_env(shadow_src)
         stem = Path(mutant.rel_path).stem
-        direct_test = root / "tests" / f"test_{stem}.py"
+        direct_test = mirror / "tests" / f"test_{stem}.py"
         pytest_cmd = [py_exe, "-m", "pytest", "-x", "-q", "--no-cov"]
         if direct_test.is_file():
             try:
                 fast = subprocess.run(  # noqa: S603 -- argv list, shell=False
                     [*pytest_cmd, str(direct_test)],
-                    cwd=root,
+                    cwd=mirror,
                     env=env,
                     capture_output=True,
                     text=True,
@@ -317,8 +327,8 @@ def _run_mutant(root: Path, mutant: Mutant, *, py_exe: str, timeout_s: float) ->
 
         try:
             full = subprocess.run(  # noqa: S603 -- argv list, shell=False
-                [*pytest_cmd, str(root / "tests")],
-                cwd=root,
+                [*pytest_cmd, str(mirror / "tests")],
+                cwd=mirror,
                 env=env,
                 capture_output=True,
                 text=True,
