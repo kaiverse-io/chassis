@@ -24,6 +24,16 @@ lines=$(wc -l < "$dest/CONSTITUTION.md" | tr -d ' ')
     exit 1
 }
 
+grep -q 'Metrics Observe, Never Target' "$dest/CONSTITUTION.md" || {
+    echo "FAIL: CONSTITUTION.md missing 'Metrics Observe, Never Target' invariant"
+    exit 1
+}
+
+grep -q 'Explicit Absence Over Silent Pass' "$dest/CONSTITUTION.md" || {
+    echo "FAIL: CONSTITUTION.md missing 'Explicit Absence Over Silent Pass' invariant"
+    exit 1
+}
+
 # Stamped core invariants must stay secular, concise, and free of literary/scriptural references.
 if grep -qiE 'gita|upanishad|vedic|sanskrit|nyaya|arthashastra|sutra|patanjali|mimamsa|sun tzu' "$dest/CONSTITUTION.md"; then
     echo "FAIL: CONSTITUTION.md must express abstract engineering principles without literary citations"
