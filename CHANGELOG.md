@@ -9,6 +9,15 @@ changed, tersely. Anything longer is in git history or an ADR.
 
 ---
 
+## [0.32.0](https://github.com/kaiverse-io/chassis/compare/v0.31.0...v0.32.0) (2027-01-02)
+
+
+### Features
+
+* **gates,harness:** enforce Scenario UAT & blind witness gate, isolate mutant mirrors, and harden overlay sync ([#143](https://github.com/kaiverse-io/chassis/issues/143)) ([906f4cc](https://github.com/kaiverse-io/chassis/commit/906f4ccabad08803db99e483df831310864100fd))
+* **harness:** add generic overlay sync and drift check ([#137](https://github.com/kaiverse-io/chassis/issues/137)) ([#138](https://github.com/kaiverse-io/chassis/issues/138)) ([b34dca0](https://github.com/kaiverse-io/chassis/commit/b34dca0b587bceca0a40067eac423d1ba2ef7b28))
+* **template:** report true mutation scores and run stamped CI in parallel ([#139](https://github.com/kaiverse-io/chassis/issues/139)) ([2850c50](https://github.com/kaiverse-io/chassis/commit/2850c50a834c4a5299a89d09e0584acde89227a8))
+
 ## [0.31.0](https://github.com/kaiverse-io/chassis/compare/v0.30.1...v0.31.0) (2026-12-24)
 
 
