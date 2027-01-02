@@ -111,10 +111,14 @@ uat_row='| Developer sets up | CLI | exit 0, 12 tests | non-visual: terminal onl
 uat="$uat_head$uat_row"
 
 # --pr-gate checks: draft feat fails, N/A fails, fake Persona fails, empty fix fails, bot/draft skip, filled fix & feat pass.
-if (cd "$tmpdir" && PR_TITLE="feat(x): y" PR_BODY="## Summary"$'\n'"Add x."$'\n\n'"## Customer & Outcome"$'\n'"- **Target Persona:** Developer"$'\n'"- **OUTCOMES.md KPI / Guardrail:** Setup time"$'\n\n'"## Verification & Safety"$'\n'"- [x] just verify passed"$'\n'"$witness" python3 scripts/check_outcomes.py --pr-gate >/dev/null 2>&1); then
+if out="$(cd "$tmpdir" && PR_TITLE="feat(x): y" PR_BODY="## Summary"$'\n'"Add x."$'\n\n'"## Customer & Outcome"$'\n'"- **Target Persona:** Developer"$'\n'"- **OUTCOMES.md KPI / Guardrail:** Setup time"$'\n\n'"## Verification & Safety"$'\n'"- [x] just verify passed"$'\n'"$witness"$'\n\n'"$uat" python3 scripts/check_outcomes.py --pr-gate 2>&1)"; then
   echo "FAIL: --pr-gate allowed feat: PR on draft OUTCOMES.md"
   exit 1
 fi
+case "$out" in
+  *"require active OUTCOMES.md"*) ;;
+  *) echo "FAIL: draft-contract feat PR rejected for the wrong reason: $out"; exit 1 ;;
+esac
 if (cd "$act" && PR_TITLE="fix(x): y" PR_BODY="" python3 scripts/check_outcomes.py --pr-gate >/dev/null 2>&1); then
   echo "FAIL: --pr-gate allowed empty non-feat PR body"
   exit 1
@@ -226,5 +230,24 @@ for cell in "TBD later" "TBD." "N/A - none"; do
   expect_gate fail "prefix placeholder '$cell'" "feat: y" "$(uat_body "$cols"$'\n'"$dashes"$'\n'"| Dev | CLI | exit 0 | log link | $cell |")"
 done
 expect_gate pass "numeric results" "feat: y" "$(uat_body "$cols"$'\n'"$dashes"$'\n'"| Dev | CLI | 0 | 12 passed | Windows hosts |")"
+
+# Indented comments, list-item fences, inline openers, spaced headings and repeated table headers.
+body_of() { local IFS=$'\n'; printf '%s' "$*"; }
+expect_gate fail "indented closed comment" "fix: y" "$(witness_body "$(body_of "$witness" ' <!-- done -->' '- **Blind Witness:** REQUEST_CHANGES 1a2b3c4' '- [ ] nope')")"
+for mark in "$fence" '~~~'; do
+  expect_gate fail "list-item $mark fence hides APPROVE" "fix: y" "$fix_head$(safety "$(body_of "- ${mark}md" "  $witness" "  $mark")")"
+  expect_gate fail "box after list-item $mark fence" "feat: y" "$(body_of "$head_ok$uat" '' "$signed" "1. ${mark}text" '   sample' "   $mark" '- [ ] nope')"
+done
+expect_gate pass "list-item fence in Summary" "fix: y" "$(body_of '## Summary' 'Fix bug.' "- ${fence}text" '  log' "  $fence" '' "$signed")"
+expect_gate fail "inline comment opener across blank line" "fix: y" "$(body_of "$fix_head$signed" '' 'use <!-- to open' '' '- [ ] nope' '' '-->')"
+expect_gate fail "double-space duplicate safety heading" "fix: y" "$(body_of "$fix_head$signed" "${rejected/\#\# /##  }")"
+expect_gate fail "double-space duplicate UAT heading" "feat: y" "$(body_of "$head_ok$uat" '' "${uat/\#\# /##  }" '' "$signed")"
+expect_gate fail "ordered-list multiline witness" "fix: y" "$(witness_body "$(body_of "$witness" '' '1. Blind Witness:' '   REQUEST_CHANGES 1a2b3c4')")"
+for boxes in '> - [ ] nope' '- - [ ] nope'; do
+  expect_gate fail "unchecked box '$boxes'" "fix: y" "$(witness_body "$(body_of "$witness" "$boxes")")"
+done
+expect_gate fail "escaped pipe UAT row" "feat: y" "$(uat_body "$(body_of "$cols" "$dashes" '| Dev | CLI | exit 0 \| log | Windows |')")"
+expect_gate fail "repeated UAT header" "feat: y" "$(uat_body "$(body_of "$cols" "$dashes" "$cols" "$dashes")")"
+expect_gate pass "real phrase starting with a stub word" "feat: y" "$(uat_body "$(body_of "$cols" "$dashes" '| Todo list page | Placeholder text rendering | exit 0 | log link | None of the Windows paths were run |')")"
 
 echo "ok: OUTCOMES.md, customers.md, cross-file Persona, and feat: PR gate verified"

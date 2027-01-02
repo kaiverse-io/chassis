@@ -26,18 +26,22 @@ _PLACEHOLDERS = frozenset(
     }
 )
 _SEP_RE = re.compile(r"^\s*\|[\s:|-]+\|\s*$")
-# One left-to-right scan: whichever of fence, comment or code span opens first wins.
-_HIDDEN_RE = re.compile(
-    r"^ {0,3}(?P<bt>`{3,})[^`\n]*$(?s:.*?)(?:^ {0,3}(?P=bt)`*[ \t]*$|\Z)"
-    r"|^ {0,3}(?P<td>~{3,})[^\n]*$(?s:.*?)(?:^ {0,3}(?P=td)~*[ \t]*$|\Z)"
-    r"|<!--(?:-?>|(?s:.*?)-->)"
-    r"|^ {0,3}<!--(?s:.*)\Z"
-    r"|(?P<span>(?<!`)(?P<tick>`+)(?!`)[^\n]+?(?<!`)(?P=tick)(?!`))",
+_TOKEN_RE = re.compile(r"<!--|`+|\n")
+_TICKS_RE = re.compile(r"`+|\n")
+_FENCE_RE = re.compile(
+    r" {0,3}(?P<list>(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)+)?(?P<fence>`{3,}(?=[^`\n]*$)|~{3,})[^\n]*",
     re.MULTILINE,
 )
-_UNCHECKED_RE = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+\[[ \t]*\]", re.MULTILINE)
+_FENCE_CLOSE_RE = re.compile(r"^(?P<indent>[ \t]*)(?P<fence>`{3,}|~{3,})[ \t]*$", re.MULTILINE)
+_COMMENT_END_RE = re.compile(r"-->")
+_BLANK_LINE_RE = re.compile(r"\n[ \t]*(?=\n)")
+_LINE_START_RE = re.compile(r"(?:^|\n) {0,3}\Z")
+_UNCHECKED_RE = re.compile(
+    r"^[ \t]*(?:>[ \t]*)*(?:(?:[-*+]|\d+[.)])[ \t]+)+\[[ \t]*\]", re.MULTILINE
+)
 _WITNESS_RE = re.compile(
-    r"^([ \t]*)(?:[-*+][ \t]+)?(?:\[[ xX]\][ \t]+)?\**Blind Witness\**:(?:\*\*)?(.*)$",
+    r"^([ \t]*)(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(?:\[[ xX]\][ \t]+)?"
+    r"\**Blind Witness\**:(?:\*\*)?(.*)$",
     re.IGNORECASE,
 )
 _REJECT_RE = re.compile(r"Blind Witness[*_`]*:.*REQUEST[_ ]CHANGES", re.IGNORECASE)
@@ -48,7 +52,9 @@ _SIGNOFF_RE = re.compile(
 )
 _NEXT_BLOCK_RE = re.compile(r"([ \t]*)(?:(?:[-*+]|\d+[.)])[ \t]|#)")
 _UAT_STUB_RE = re.compile(
-    r"(?:tbd|todo|fixme|n/a|na|none|fill me|placeholder|xxx|\?\?\?)(?![a-z0-9])", re.IGNORECASE
+    r"(?:tbd|todo|fixme|n/a|na|none|fill me|placeholder|xxx|\?\?\?)"
+    r"(?=[ \t]*(?:\Z|[.,:;!?()/\-\u2013\u2014])|[ \t]+later\b)",
+    re.IGNORECASE,
 )
 
 
@@ -59,17 +65,106 @@ def is_placeholder(val: str) -> bool:
     return len(re.findall(r"[A-Za-z0-9]", clean)) < 2
 
 
-def _mask(match: re.Match[str]) -> str:
-    return match["span"] or re.sub(r"[^\n]", " ", match[0])
+class _ForwardSearch:
+    """Memoised search for queries that only move forward, so the total work stays linear."""
+
+    def __init__(self, pattern: re.Pattern[str], text: str) -> None:
+        self._pattern, self._text = pattern, text
+        self._found = pattern.search(text)
+
+    def __call__(self, pos: int) -> re.Match[str] | None:
+        if self._found and self._found.start() < pos:
+            self._found = self._pattern.search(self._text, pos)
+        return self._found
+
+
+def _code_span_ends(text: str) -> dict[int, int]:
+    """Map each backtick run that opens an inline code span to the end of that span."""
+    ends: dict[int, int] = {}
+    later: dict[int, int] = {}
+    for run in reversed(list(_TICKS_RE.finditer(text))):
+        if run[0] == "\n":
+            later.clear()
+            continue
+        width = len(run[0])
+        if width in later:
+            ends[run.start()] = later[width]
+        later[width] = run.end()
+    return ends
+
+
+def _closes_fence(closer: re.Match[str], opener: re.Match[str]) -> bool:
+    if not closer["fence"].startswith(opener["fence"]):
+        return False
+    return bool(opener["list"]) or closer["indent"] in ("", " ", "  ", "   ")
+
+
+def _fence_end(text: str, opener: re.Match[str]) -> int:
+    for closer in _FENCE_CLOSE_RE.finditer(text, opener.end()):
+        if _closes_fence(closer, opener):
+            return closer.end()
+    return len(text)
+
+
+def _skip_fence(text: str, pos: int, spans: list[tuple[int, int]]) -> int:
+    opener = _FENCE_RE.match(text, pos)
+    if not opener:
+        return pos
+    end = _fence_end(text, opener)
+    spans.append((pos, end))
+    return end
+
+
+class _Comments:
+    def __init__(self, text: str) -> None:
+        self._text = text
+        self._close = _ForwardSearch(_COMMENT_END_RE, text)
+        self._blank = _ForwardSearch(_BLANK_LINE_RE, text)
+
+    def end(self, start: int) -> int | None:
+        """Return where the comment opened at start stops, or None if it is literal text."""
+        close = self._close(start + 2)
+        if _LINE_START_RE.search(self._text[max(0, start - 4) : start]):
+            return close.end() if close else len(self._text)
+        blank = self._blank(start)
+        if close and (not blank or close.start() < blank.start()):
+            return close.end()
+        return None
+
+
+def _hidden_spans(text: str) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    code_ends, comments = _code_span_ends(text), _Comments(text)
+    pos = _skip_fence(text, 0, spans)
+    while token := _TOKEN_RE.search(text, pos):
+        pos = token.end()
+        if token[0] == "\n":
+            pos = _skip_fence(text, pos, spans)
+        elif token[0] != "<!--":
+            pos = code_ends.get(token.start(), pos)
+        elif end := comments.end(token.start()):
+            spans.append((token.start(), end))
+            pos = end
+    return spans
 
 
 def visible(body: str) -> str:
     """Blank out fenced code and HTML comments, keeping every offset of the LF-normalised body."""
-    return _HIDDEN_RE.sub(_mask, body.replace("\r\n", "\n"))
+    text = body.replace("\r\n", "\n")
+    parts: list[str] = []
+    done = 0
+    for start, end in _hidden_spans(text):
+        parts += [text[done:start], re.sub(r"[^\n]", " ", text[start:end])]
+        done = end
+    return "".join(parts) + text[done:]
+
+
+def _heading_pattern(heading: str) -> str:
+    return rf"^##[ \t]+{re.escape(heading)}(?![A-Za-z0-9])[^\n]*"
 
 
 def _section_match(text: str, heading_prefix: str) -> re.Match[str] | None:
-    pat = rf"^## {re.escape(heading_prefix)}(?:[^\n]*)\n(.*?)(?=^## |\Z)"
+    pat = rf"{_heading_pattern(heading_prefix)}\n(.*?)(?=^##[ \t]|\Z)"
     return re.search(pat, text, re.MULTILINE | re.DOTALL)
 
 
@@ -85,7 +180,7 @@ def raw_section(body: str, heading_prefix: str) -> str | None:
 
 
 def _duplicate_errors(text: str, heading: str) -> list[str]:
-    found = re.findall(rf"^## {re.escape(heading)}", text, re.MULTILINE | re.IGNORECASE)
+    found = re.findall(_heading_pattern(heading), text, re.MULTILINE | re.IGNORECASE)
     return [f"::error::Duplicate '## {heading}' sections."] if len(found) > 1 else []
 
 
@@ -161,6 +256,9 @@ def verification_errors(body: str) -> list[str]:
 
 
 def _cells(line: str) -> list[str]:
+    """Split a UAT row; a row with an escaped pipe has no countable cells."""
+    if r"\|" in line:
+        return []
     return _split_row(line.removeprefix("|").removesuffix("|"))
 
 
@@ -189,10 +287,15 @@ def _is_separator(row: list[str]) -> bool:
     return len(row) == 5 and all(re.fullmatch(r":?-+:?", cell) for cell in row)
 
 
+def _has_data_row(block: list[list[str]]) -> bool:
+    data = (row for row in block[2:] if row != block[0] and not _is_separator(row))
+    return any(_complete_row(row) for row in data)
+
+
 def _valid_uat_table(block: list[list[str]]) -> bool:
     if len(block) < 3 or len(block[0]) != 5:
         return False
-    return _is_separator(block[1]) and any(_complete_row(row) for row in block[2:])
+    return _is_separator(block[1]) and _has_data_row(block)
 
 
 def _has_uat_table(section: str) -> bool:

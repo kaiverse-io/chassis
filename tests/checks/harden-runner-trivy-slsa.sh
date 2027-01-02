@@ -282,7 +282,9 @@ assert res_raw.returncode != 0, "product-gate accepted raw PULL_REQUEST_TEMPLATE
 stripped_blank = re.sub(r"<!--.*?-->", "", pr_tpl, flags=re.DOTALL)
 res_blank = run_pg(stripped_blank)
 assert res_blank.returncode != 0, "product-gate accepted comment-stripped blank PULL_REQUEST_TEMPLATE.md"
-assert run_pg("## Verification & Safety\n\n- [x] ok\n", title="fix(api): typo").returncode != 0, "non-feat missing Summary passed"
+res_nosum = run_pg("## Verification & Safety\n\n- [x] ok\n- **Blind Witness:** APPROVE 1a2b3c4\n", title="fix(api): typo")
+assert res_nosum.returncode != 0, "non-feat missing Summary passed"
+assert "'## Summary'" in res_nosum.stderr, f"missing Summary rejected for the wrong reason: {res_nosum.stderr}"
 filled_tpl = (
     "## Summary\n\nShip feature.\n\n## Customer & Outcome\n\n"
     "- **Target Persona:** Platform Engineer\n- **OUTCOMES.md KPI / Guardrail:** Lead time\n\n"
