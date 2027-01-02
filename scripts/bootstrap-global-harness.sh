@@ -192,6 +192,11 @@ def iter_skill_files(skill_dir: pathlib.Path) -> list[pathlib.Path]:
     return out
 
 
+def visible_entries(folder: pathlib.Path) -> list[pathlib.Path]:
+    # [Why: the bash globs that validate and install overlay entries skip dot names]
+    return [entry for entry in sorted(folder.iterdir()) if not entry.name.startswith(".")]
+
+
 def discover_overlay_skills() -> list[pathlib.Path]:
     if overlay_dir is None:
         return []
@@ -200,7 +205,7 @@ def discover_overlay_skills() -> list[pathlib.Path]:
         return []
     return [
         entry
-        for entry in sorted(ov_skills.iterdir())
+        for entry in visible_entries(ov_skills)
         if entry.is_dir() and (entry / "SKILL.md").is_file()
     ]
 
@@ -211,7 +216,7 @@ def discover_overlay_bins() -> list[pathlib.Path]:
     ov_bin = overlay_dir / "bin"
     if not ov_bin.is_dir():
         return []
-    return [entry for entry in sorted(ov_bin.iterdir()) if entry.is_file()]
+    return [entry for entry in visible_entries(ov_bin) if entry.is_file()]
 
 
 def desired_agents_bytes() -> bytes | None:
@@ -298,10 +303,11 @@ def rule_hooks(rule: Any) -> list[Any]:
     return hooks if isinstance(hooks, list) else []
 
 
-def same_hook(left: Any, right: Any) -> bool:
-    if isinstance(left, dict) and isinstance(right, dict) and "command" in right:
-        return left.get("command") == right["command"]
-    return left == right
+def hook_identity(hook: Any) -> Any:
+    """What makes two handlers the same one: command, args and if, or else the whole hook."""
+    if isinstance(hook, dict) and isinstance(hook.get("command"), str):
+        return {k: hook[k] for k in ("command", "args", "if") if k in hook}
+    return hook
 
 
 def same_matcher(rules: list[Any], matcher: Any) -> list[dict[str, Any]]:
@@ -312,16 +318,17 @@ def merge_rule(cur_rules: list[Any], rule: Any) -> None:
     """Add or update the overlay's hooks one by one; other hooks under the matcher stay."""
     if rule in cur_rules:
         return
-    cmds = rule_commands(rule)
-    peers = same_matcher(cur_rules, rule.get("matcher")) if cmds else []
-    owners = [r for r in peers if rule_commands(r) & cmds]
+    wanted = [hook_identity(hook) for hook in rule_hooks(rule)]
+    peers = same_matcher(cur_rules, rule.get("matcher")) if wanted else []
+    owners = [r for r in peers if any(hook_identity(h) in wanted for h in rule_hooks(r))]
     if not owners:
         cur_rules.append(rule)
         return
     for hook in rule_hooks(rule):
         for peer in peers:
             hooks = rule_hooks(peer)
-            found = [i for i, cur in enumerate(hooks) if same_hook(cur, hook)]
+            want = hook_identity(hook)
+            found = [i for i, cur in enumerate(hooks) if hook_identity(cur) == want]
             if found:
                 hooks[found[0]] = hook
                 break
@@ -340,15 +347,15 @@ def rule_installed(cur_rules: Any, rule: Any) -> bool:
 
 
 def hook_entries(events: Any) -> list[list[Any]]:
-    """[event, matcher, command] for every command hook in a Claude hooks object."""
+    """[event, matcher, identity] for every hook in a Claude hooks object."""
     if not isinstance(events, dict):
         return []
     return [
-        [event, rule.get("matcher"), command]
+        [event, rule.get("matcher"), hook_identity(hook)]
         for event, rules in events.items()
         if isinstance(rules, list)
         for rule in rules
-        for command in sorted(rule_commands(rule))
+        for hook in rule_hooks(rule)
     ]
 
 
@@ -367,9 +374,20 @@ def stale_claude_hooks(manifest: dict[str, Any]) -> list[list[Any]]:
     recorded = manifest.get("claude_hooks")
     if isinstance(recorded, list):
         return [entry for entry in recorded if entry not in desired]
-    # Manifests written before "claude_hooks" recorded only the command strings.
-    gone = set(manifest.get("claude_hook_commands") or []) - {entry[2] for entry in desired}
-    return [entry for entry in installed_claude_hooks() if entry[2] in gone]
+    # Manifests written before "claude_hooks" recorded only command strings, so any installed
+    # copy of one outside the expected places may be an old overlay copy: report, never delete.
+    legacy = set(manifest.get("claude_hook_commands") or [])
+    return [
+        entry
+        for entry in installed_claude_hooks()
+        if entry not in desired and entry_command(entry) in legacy
+    ]
+
+
+def entry_command(entry: list[Any]) -> str | None:
+    identity = entry[2]
+    command = identity.get("command") if isinstance(identity, dict) else None
+    return command if isinstance(command, str) else None
 
 
 def installed_claude_hooks() -> list[list[Any]]:
@@ -409,7 +427,10 @@ def merge_hooks() -> tuple[list[str], list[str]]:
         for event, desired_rules in cl_overlay.items():
             if not isinstance(desired_rules, list):
                 raise ValueError(f"claude-hooks.json: event {event!r} must map to a list")
-            cur_rules = list(hooks_obj.get(event, []))
+            current = hooks_obj.get(event, [])
+            if not isinstance(current, list):
+                raise ValueError(f"{cl_path}: expected hooks event {event!r} to be a list")
+            cur_rules = list(current)
             for rule in desired_rules:
                 cl_cmds.extend(sorted(rule_commands(rule)))
                 merge_rule(cur_rules, rule)
@@ -463,7 +484,7 @@ if mode == "sync":
     if stale_hooks:
         installed = installed_claude_hooks()
         claude_hooks += [entry for entry in stale_hooks if entry in installed]
-    cl_cmds = sorted({*cl_cmds, *(entry[2] for entry in claude_hooks)})
+    cl_cmds = sorted({*cl_cmds, *filter(None, map(entry_command, claude_hooks))})
     stale_keys = stale_antigravity_keys(prev_manifest)
     if stale_keys:
         actual_ag = read_json_object(home / ".gemini" / "config" / "hooks.json")
@@ -530,22 +551,26 @@ if mode == "check":
         if recorded_files.get(rel) != src_sha:
             errors.append(f"manifest out of date for {rel}")
 
-    for rel in sorted(set(recorded_files) - set(expected)):
-        errors.append(
-            f"stale managed file: {rel} is no longer in the sources; remove it, then re-run sync"
-        )
-    for key in stale_antigravity_keys(manifest):
-        errors.append(
-            f"stale antigravity hook group {key!r}: remove it from .gemini/config/hooks.json, "
-            "then re-run sync"
-        )
-    for event, matcher, command in stale_claude_hooks(manifest):
-        errors.append(
-            f"stale claude hook for event {event!r} matcher {matcher!r}: remove {command!r} from "
-            ".claude/settings.json, then re-run sync"
-        )
+    # Without the overlay's sources, everything it installed would look stale.
     if manifest.get("overlay_present") and overlay_dir is None:
         errors.append("installed with an overlay; pass --overlay <dir> to --check")
+    else:
+        for rel in sorted(set(recorded_files) - set(expected)):
+            errors.append(
+                f"stale managed file: {rel} is no longer in the sources; remove it, then re-run sync"
+            )
+        for key in stale_antigravity_keys(manifest):
+            errors.append(
+                f"stale antigravity hook group {key!r}: remove it from .gemini/config/hooks.json, "
+                "then re-run sync"
+            )
+        for event, matcher, identity in stale_claude_hooks(manifest):
+            errors.append(
+                f"stale claude hook for event {event!r} matcher {matcher!r}: remove "
+                f"{json.dumps(identity, sort_keys=True)} from .claude/settings.json (if it is your "
+                "own hook, delete its entry from claude_hooks in .agents/.sync-manifest.json), "
+                "then re-run sync"
+            )
 
     for bin_name in managed_bins:
         bp = home / ".local" / "bin" / bin_name

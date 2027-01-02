@@ -143,13 +143,15 @@ def baseline_runs_in_the_mirror():
     assert_inside_mirror(root, run, "tests")
 
 
-def mirror_copies_src_and_links_the_rest():
+def mirror_copies_src_and_tests_and_links_the_rest():
     root = make_repo("mirror", SIBLING_TEST)
     caches = (".pytest_cache", ".mypy_cache", ".ruff_cache", ".hypothesis", "__pycache__")
     for cache in caches:
         write(root, f"{cache}/marker", "x")
     write(root, "src/__pycache__/marker", "x")
     write(root, "src/stale.pyc", "x")
+    write(root, "tests/__pycache__/marker", "x")
+    write(root, "tests/.pytest_cache/marker", "x")
     dst = work / "mirror-out"
     dst.mkdir()
     src = mutate_diff._mirror_repo(root, dst)
@@ -157,8 +159,13 @@ def mirror_copies_src_and_links_the_rest():
     assert src.is_dir() and not src.is_symlink(), "src is not a real folder"
     assert not (src / "app.py").is_symlink(), "src/app.py is a link"
     assert not (src / "__pycache__").exists() and not (src / "stale.pyc").exists(), "compiled files copied"
-    others = {p.name for p in root.iterdir()} - {"src", *caches}
-    assert {p.name for p in dst.iterdir()} == others | {"src"}, f"entries: {sorted(os.listdir(dst))}"
+    tests = dst / "tests"
+    assert tests.is_dir() and not tests.is_symlink(), "tests is not a real folder"
+    assert sorted(os.listdir(tests)) == ["test_app.py"], f"tests: {sorted(os.listdir(tests))}"
+    assert not (tests / "test_app.py").is_symlink(), "tests/test_app.py is a link"
+    others = {p.name for p in root.iterdir()} - {"src", "tests", *caches}
+    copied = {"src", "tests"}
+    assert {p.name for p in dst.iterdir()} == others | copied, f"entries: {sorted(os.listdir(dst))}"
     for name in others:
         link = dst / name
         assert link.is_symlink() and link.samefile(root / name), f"{name} is not a link to the original"
@@ -277,9 +284,10 @@ def test_writes_a_new_file():
         handle.write("x")
     uncovered(1)
 """
-    root = make_repo("leftovers", test)
-    expect(root, 1, total=1, killed=0, score=0.0)
-    assert not (root / "output.txt").exists(), "the run wrote into the repository"
+    for name, output in (("leftovers", "output.txt"), ("in-tests", "tests/output.txt")):
+        root = make_repo(name, test.replace("output.txt", output))
+        expect(root, 1, total=1, killed=0, score=0.0)
+        assert not (root / output).exists(), f"the run wrote {output} into the repository"
 
 
 def direct_test_that_fails_alone_causes_no_false_catch():
@@ -492,7 +500,7 @@ cases = (
     real_test_catches_the_mutant,
     failing_baseline_names_the_test,
     baseline_runs_in_the_mirror,
-    mirror_copies_src_and_links_the_rest,
+    mirror_copies_src_and_tests_and_links_the_rest,
     no_bytecode_reaches_the_repository,
     test_reading_src_as_text_causes_no_false_catch,
     only_the_text_test_is_left_out,

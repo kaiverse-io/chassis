@@ -7,6 +7,7 @@ import argparse
 import ast
 import copy
 import importlib.util
+import itertools
 import math
 import os
 import re
@@ -244,6 +245,12 @@ def _run_mutant(
     return False
 
 
+def _round_robin(per_file: list[list[Mutant]], cap: int) -> list[Mutant]:
+    """Up to cap mutants, taking one from each file in turn."""
+    turns = itertools.chain.from_iterable(itertools.zip_longest(*per_file))
+    return [mutant for mutant in turns if mutant is not None][: max(cap, 0)]
+
+
 def _select_mutants(root: Path, changed: dict[str, set[int]], max_mutants: int) -> list[Mutant]:
     per_file: list[list[Mutant]] = []
     for rel, lines in sorted(changed.items()):
@@ -257,18 +264,7 @@ def _select_mutants(root: Path, changed: dict[str, set[int]], max_mutants: int) 
             raise RuntimeError(f"cannot parse {rel}: {exc.msg} (line {exc.lineno})") from exc
         if file_muts:
             per_file.append(file_muts)
-    mutants: list[Mutant] = []
-    idx = 0
-    while len(mutants) < max_mutants:
-        added = False
-        for bucket in per_file:
-            if idx < len(bucket) and len(mutants) < max_mutants:
-                mutants.append(bucket[idx])
-                added = True
-        if not added:
-            break
-        idx += 1
-    return mutants
+    return _round_robin(per_file, max_mutants)
 
 
 def _blocked(total: int, threshold: float, error: str) -> tuple[int, dict[str, object]]:
