@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Stamped CI: checks and tests run in parallel, the required `CI` job cannot pass without both,
+# Stamped CI: checks and tests run in parallel, mutation follows tests, the required `CI` job
+# cannot pass without all three,
 # gitleaks scans once per run, and Python output is unbuffered.
 set -euo pipefail
 tmpdir="$1"
@@ -21,25 +22,54 @@ grep -qF '"${GITLEAKS_SCANNED:-}" != "1" ]; then gitleaks detect' justfile || {
 }
 grep -q -- '--durations=25' justfile || { echo "FAIL: the test recipe does not list slow tests"; exit 1; }
 
-python3 - "$ci" <<'PY'
-import pathlib, re, sys
+python3 - "$ci" "$work/gate.sh" <<'PY'
+import pathlib, re, sys, textwrap
 
 text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
 parts = re.split(r"(?m)^  (\w+):\n(?=    name: )", text.split("\njobs:\n", 1)[1])
 jobs = dict(zip(parts[1::2], parts[2::2]))
-assert list(jobs) == ["checks", "tests", "ci"], f"FAIL: jobs are {list(jobs)}"
+assert list(jobs) == ["checks", "tests", "mutation", "ci"], f"FAIL: jobs are {list(jobs)}"
 assert "needs:" not in jobs["checks"] + jobs["tests"], "FAIL: checks and tests are not parallel"
+need = {
+    "checks": ["run: python3 scripts/ocr_preview.py"],
+    "tests": ["        run: just ci-test\n", "        run: just ci-crap\n", "CRAP_BASE: "],
+    "mutation": ["    needs: [tests]\n", "    if: github.event_name == 'pull_request'\n", "--max-wall-seconds 900"],
+    "ci": ["    name: CI\n", "    needs: [checks, tests, mutation]\n", "    if: always()\n"],
+}
+for job, needles in need.items():
+    for needle in needles:
+        assert needle in jobs[job], f"FAIL: {job} job is missing {needle!r}"
+assert jobs["tests"].index("just ci-test") < jobs["tests"].index("just ci-crap")
+assert "-artifact@" not in text, "FAIL: coverage no longer needs an artifact"
 gate = jobs["ci"]
-for needle in (
-    "    name: CI\n",
-    "    needs: [checks, tests]\n",
-    "    if: always()\n",
-    '[ "$CHECKS_RESULT" = success ] && [ "$TESTS_RESULT" = success ]',
-    "--max-wall-seconds 900",
-):
-    assert needle in gate, f"FAIL: CI job is missing {needle!r}"
-assert "actions/upload-artifact@" in jobs["tests"] and "actions/download-artifact@" in gate
+uses = re.findall(r"uses: ([^@\s]+)@", gate)
+assert uses == ["step-security/harden-runner"], f"FAIL: CI job uses {uses}"
+assert len(re.findall(r"(?m)^ +run:", gate)) == 1, "FAIL: CI job must be one shell step"
+for banned in ("checkout", "uv ", "install"):
+    assert banned not in gate.lower(), f"FAIL: CI job mentions {banned!r}"
+for var, expr in (("CHECKS", "needs.checks.result"), ("TESTS", "needs.tests.result"),
+                  ("MUTATION", "needs.mutation.result"), ("EVENT", "github.event_name")):
+    assert f"{var}: ${{{{ {expr} }}}}\n" in gate, f"FAIL: {var} is not wired to {expr}"
+pathlib.Path(sys.argv[2]).write_text(textwrap.dedent(gate.split("        run: |\n", 1)[1]), encoding="utf-8")
 PY
+
+for checks in success failure cancelled skipped; do
+  for tests in success failure cancelled skipped; do
+    for mutation in success failure cancelled skipped; do
+      for event in push pull_request; do
+        want=1
+        if [ "$checks/$tests/$mutation" = success/success/success ]; then want=0; fi
+        if [ "$checks/$tests/$mutation/$event" = success/success/skipped/push ]; then want=0; fi
+        got=0
+        CHECKS=$checks TESTS=$tests MUTATION=$mutation EVENT=$event bash -e "$work/gate.sh" >/dev/null || got=1
+        [ "$got" = "$want" ] || { echo "FAIL: CI gate exit $got for $checks/$tests/$mutation on $event"; exit 1; }
+      done
+    done
+  done
+done
+if command -v zizmor >/dev/null 2>&1; then
+  zizmor --offline --min-severity medium .github/workflows >/dev/null || { echo "FAIL: zizmor rejects the stamped workflows"; exit 1; }
+fi
 
 just _ci-gate-integrity >/dev/null || { echo "FAIL: gate-integrity fails on a fresh stamp"; exit 1; }
 grep -qF 'gitleaks: skipped in ci-lint' justfile || {

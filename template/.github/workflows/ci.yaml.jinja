@@ -283,6 +283,33 @@ jobs:
       - name: Architecture coverage
         run: just ci-arch
 
+      - name: Install open-code-review (ocr)
+        if: github.event_name == 'pull_request'
+        env:
+          # manual-pin (update SHA256 below together with OCR_VERSION)
+          OCR_VERSION: "1.14.17"
+        run: |
+          arch="$(uname -m)"
+          case "$arch" in
+            x86_64) ocr_arch=amd64; sha="6004b50f365deda63ed80fd58989c1e903b8fd707b663673892d4c201754d23a" ;;
+            aarch64|arm64) ocr_arch=arm64; sha="bd8a0d82c20abfb1ef25ae76a79405dbcd597f04c33180902bce5dc70c5670b4" ;;
+            *) echo "unsupported arch: $arch"; exit 1 ;;
+          esac
+          tmp="$(mktemp -d)"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 5 --retry-all-errors \
+            "https://github.com/alibaba/open-code-review/releases/download/v${OCR_VERSION}/opencodereview-linux-${ocr_arch}" \
+            -o "$tmp/ocr"
+          echo "$sha  $tmp/ocr" | sha256sum -c -
+          sudo install -m 0755 "$tmp/ocr" /usr/local/bin/ocr
+          rm -rf "$tmp"
+          ocr --version
+
+      - name: Alibaba OCR delegation preview & rules
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${% raw %}{{ github.base_ref }}{% endraw %}
+        run: python3 scripts/ocr_preview.py
+
   tests:
     name: Tests
     runs-on: ubuntu-latest
@@ -329,33 +356,22 @@ jobs:
       - name: Test
         run: just ci-test
 
-      - name: Upload coverage report
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: coverage-report
-          path: coverage.json
-          if-no-files-found: error
-          overwrite: true
+      - name: Complexity-coverage gate (CRAP)
+        env:
+          CRAP_BASE: ${% raw %}{{ github.event.pull_request.base.sha }}{% endraw %}
+        run: just ci-crap
 
-  ci:
-    name: CI
+  mutation:
+    name: Mutation
+    if: github.event_name == 'pull_request'
+    needs: [tests]
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs: [checks, tests]
-    if: always()
 
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
-
-      - name: Require checks and tests
-        env:
-          CHECKS_RESULT: ${% raw %}{{ needs.checks.result }}{% endraw %}
-          TESTS_RESULT: ${% raw %}{{ needs.tests.result }}{% endraw %}
-        run: |
-          echo "checks=$CHECKS_RESULT tests=$TESTS_RESULT"
-          [ "$CHECKS_RESULT" = success ] && [ "$TESTS_RESULT" = success ]
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -390,45 +406,30 @@ jobs:
       - name: Install deps
         run: uv sync --locked
 
-      - name: Install open-code-review (ocr)
-        if: github.event_name == 'pull_request'
-        env:
-          # manual-pin (update SHA256 below together with OCR_VERSION)
-          OCR_VERSION: "1.14.17"
-        run: |
-          arch="$(uname -m)"
-          case "$arch" in
-            x86_64) ocr_arch=amd64; sha="6004b50f365deda63ed80fd58989c1e903b8fd707b663673892d4c201754d23a" ;;
-            aarch64|arm64) ocr_arch=arm64; sha="bd8a0d82c20abfb1ef25ae76a79405dbcd597f04c33180902bce5dc70c5670b4" ;;
-            *) echo "unsupported arch: $arch"; exit 1 ;;
-          esac
-          tmp="$(mktemp -d)"
-          curl --proto '=https' --tlsv1.2 -fsSL --retry 5 --retry-all-errors \
-            "https://github.com/alibaba/open-code-review/releases/download/v${OCR_VERSION}/opencodereview-linux-${ocr_arch}" \
-            -o "$tmp/ocr"
-          echo "$sha  $tmp/ocr" | sha256sum -c -
-          sudo install -m 0755 "$tmp/ocr" /usr/local/bin/ocr
-          rm -rf "$tmp"
-          ocr --version
-
-      - name: Download coverage report
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: coverage-report
-
-      - name: Complexity-coverage gate (CRAP)
-        env:
-          CRAP_BASE: ${% raw %}{{ github.event.pull_request.base.sha }}{% endraw %}
-        run: just ci-crap
-
       - name: Diff mutation gate
-        if: github.event_name == 'pull_request'
         env:
           BASE_SHA: ${% raw %}{{ github.event.pull_request.base.sha }}{% endraw %}
         run: uv run python scripts/mutate_diff.py --base "$BASE_SHA" --max-wall-seconds 900
 
-      - name: Alibaba OCR delegation preview & rules
-        if: github.event_name == 'pull_request'
+  ci:
+    name: CI
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [checks, tests, mutation]
+    if: always()
+
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Require checks, tests and mutation
         env:
-          BASE_REF: ${% raw %}{{ github.base_ref }}{% endraw %}
-        run: python3 scripts/ocr_preview.py
+          CHECKS: ${% raw %}{{ needs.checks.result }}{% endraw %}
+          TESTS: ${% raw %}{{ needs.tests.result }}{% endraw %}
+          MUTATION: ${% raw %}{{ needs.mutation.result }}{% endraw %}
+          EVENT: ${% raw %}{{ github.event_name }}{% endraw %}
+        run: |
+          echo "checks=$CHECKS tests=$TESTS mutation=$MUTATION event=$EVENT"
+          [ "$CHECKS" = success ] && [ "$TESTS" = success ] &&
+            { [ "$MUTATION" = success ] || { [ "$EVENT" != pull_request ] && [ "$MUTATION" = skipped ]; }; }

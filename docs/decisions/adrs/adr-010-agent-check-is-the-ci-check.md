@@ -95,9 +95,12 @@ devcontainers must always be able to self-verify via `just verify`.
 
 ## Amendment (2027-01-02) — Parallel CI jobs, one secret scan
 
-The stamped `ci.yaml` now runs static checks (`checks`) and tests (`tests`) as parallel jobs. A
-job named `CI` needs both, runs with `if: always()`, fails unless both succeeded, and then runs the
-coverage-dependent gates (CRAP, diff mutation). The required check name is unchanged.
+The stamped `ci.yaml` now runs static checks (`checks`, which includes the OCR preview on pull
+requests) and tests (`tests`, which runs `just ci-crap` straight after `just ci-test`) as parallel
+jobs. The diff mutation gate is its own pull-request job, `mutation`, after `tests` only, so a lint
+failure does not hide mutation results. A job named `CI` needs all three, runs with `if: always()`,
+and is a single shell step: `checks` and `tests` must succeed, and `mutation` must succeed, or be
+skipped on an event other than a pull request. The required check name is unchanged.
 
 - `ci:` lists the static recipes before `ci-test` and `ci-crap`, in the order the jobs declare them,
   so `_ci-gate-integrity` still compares the two lists exactly.
@@ -112,5 +115,6 @@ coverage-dependent gates (CRAP, diff mutation). The required check name is uncha
 - `[Why: a slow or hung test step hid static feedback, and one timeout covered everything.]`
 - `[Revisit if: test time dominates enough to need shards, or tests need tools that only the
   checks job installs.]`
-- Cost: three runners instead of one, each repeating checkout and `uv sync`.
+- Cost: up to four runners instead of one; `checks`, `tests` and `mutation` each repeat
+  checkout and `uv sync`.
 
