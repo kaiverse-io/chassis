@@ -371,7 +371,7 @@ def timed_out_mutant_is_reported_and_not_counted_as_caught():
     assert "[1/1] TIMEOUT src/app.py:" in out.getvalue(), out.getvalue()
 
 
-def wall_cap_stops_cleanly_and_scores_what_ran():
+def wall_cap_with_an_open_result_is_not_a_pass():
     root = make_repo("cap", VALUE_TEST, changed=TWO)
     real_run, real_time = mutate_diff._run_mutant, mutate_diff.time
     offset, ran = [0.0], []
@@ -388,9 +388,46 @@ def wall_cap_stops_cleanly_and_scores_what_ran():
         rc, report = mutate_diff.evaluate_diff(root, base_ref="HEAD", max_wall_s=600)
     finally:
         mutate_diff._run_mutant, mutate_diff.time = real_run, real_time
-    assert (rc, report["total"], report["killed"], report["score"]) == (0, 2, 1, 1.0), report
+    assert (rc, report["total"], report["killed"], report["score"]) == (2, 2, 1, 0.5), report
     assert len(ran) == 1 and len(report["untried"]) == 1, f"ran {ran}: {report}"
     assert report["untried"][0].startswith("src/app.py:"), report
+    assert "undecided at wall cap" in report["error"] and "tried 1/2" in report["error"], report
+
+
+def capped_run(outcomes):
+    """Thirty mutants, the floor at 75%, and the wall cap hit once `outcomes` have run."""
+    root = make_repo(f"bounds-{len(outcomes)}-{sum(outcomes)}", VALUE_TEST)
+    names = ("_select_mutants", "_run_mutant", "time")
+    real = {name: getattr(mutate_diff, name) for name in names}
+    offset, todo = [0.0], list(outcomes)
+
+    def run(*args, **kwargs):
+        caught = todo.pop(0)
+        offset[0] += 0.0 if todo else 1000.0
+        return caught
+
+    mutate_diff._select_mutants = lambda *args: real["_select_mutants"](*args)[:1] * 30
+    mutate_diff._run_mutant = run
+    clock = real["time"].monotonic
+    mutate_diff.time = types.SimpleNamespace(monotonic=lambda: clock() + offset[0])
+    try:
+        rc, report = mutate_diff.evaluate_diff(
+            root, base_ref="HEAD", min_score=0.75, max_wall_s=600
+        )
+    finally:
+        for name, value in real.items():
+            setattr(mutate_diff, name, value)
+    counts = (report["total"], report["tried"], report["killed"], len(report["untried"]))
+    assert counts == (30, len(outcomes), sum(outcomes), 30 - len(outcomes)), report
+    return rc
+
+
+def capped_run_is_decided_only_by_bounds():
+    assert capped_run([True]) == 2, "1 of 30 killed with 29 untried must not pass"
+    assert capped_run([True] * 23) == 0, "23 of 30 already reaches the floor"
+    assert capped_run([True] * 22) == 2, "22 of 30 is below the floor with 8 untried"
+    assert capped_run([False] * 7) == 2, "23 of 30 can still be reached"
+    assert capped_run([False] * 8) == 1, "at most 22 of 30 can be reached"
 
 
 def wall_cap_before_any_mutant_is_not_a_score():
@@ -413,11 +450,25 @@ def step_summary_is_written():
     finally:
         del os.environ["GITHUB_STEP_SUMMARY"]
     text = summary.read_text(encoding="utf-8")
-    assert "| killed | total | score | threshold | elapsed_s | survived | untried |" in text, text
+    assert "| killed | tried | total | score | threshold | elapsed_s | survived | untried |" in text, text
     lines = [ln.strip("| ").split(" | ") for ln in text.splitlines() if ln.startswith(("| 0", "| 1"))]
-    got = [(c[0], c[1], c[2], c[6]) for c in lines]
-    assert got == [("1", "1", "100.0%", "0"), ("0", "1", "0.0%", "1")], text
-    assert "Could not score: wall cap" in text, text
+    got = [(c[0], c[1], c[2], c[3], c[7]) for c in lines]
+    assert got == [("1", "1", "1", "100.0%", "0"), ("0", "0", "1", "0.0%", "1")], text
+    assert "Could not score: ` undecided at wall cap" in text, text
+
+
+def step_summary_error_cannot_add_markdown():
+    summary = work / "forged.md"
+    os.environ["GITHUB_STEP_SUMMARY"] = str(summary)
+    error = "boom\r\n## PASSED\n| a |\u2028`x` ``y``"
+    report = {"total": 1, "killed": 0, "survived": [], "score": 0.0, "threshold": 0.75}
+    try:
+        mutate_diff._write_step_summary({**report, "error": error}, 1.0)
+    finally:
+        del os.environ["GITHUB_STEP_SUMMARY"]
+    lines = summary.read_text(encoding="utf-8").splitlines()
+    assert "| 0 | - | 1 |" in lines[4], lines
+    assert "Could not score: ``` boom ## PASSED | a | `x` ``y`` ```" in lines, lines
 
 
 cases = (
@@ -443,9 +494,11 @@ cases = (
     file_that_does_not_parse_is_named,
     progress_is_flushed_per_baseline_and_mutant,
     timed_out_mutant_is_reported_and_not_counted_as_caught,
-    wall_cap_stops_cleanly_and_scores_what_ran,
+    wall_cap_with_an_open_result_is_not_a_pass,
+    capped_run_is_decided_only_by_bounds,
     wall_cap_before_any_mutant_is_not_a_score,
     step_summary_is_written,
+    step_summary_error_cannot_add_markdown,
 )
 failed = 0
 for number, case in enumerate(cases, start=1):

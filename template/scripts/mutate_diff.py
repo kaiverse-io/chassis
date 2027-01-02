@@ -352,7 +352,8 @@ def evaluate_diff(
         return _blocked(0, threshold, str(exc))
 
     if not mutants:
-        return 0, {"total": 0, "killed": 0, "survived": [], "score": 1.0, "threshold": threshold}
+        empty = {"total": 0, "tried": 0, "killed": 0, "survived": []}
+        return 0, {**empty, "score": 1.0, "threshold": threshold}
 
     py_exe = _select_python(root)
     targets = frozenset(m.rel_path for m in mutants)
@@ -381,22 +382,24 @@ def evaluate_diff(
     except PytestExecutionError as exc:
         print(f"::error::mutate_diff aborted — {exc}", file=sys.stderr)
         return _blocked(len(mutants), threshold, str(exc))
-    tried = len(mutants) - len(untried)
-    if not tried:
-        error = f"wall cap of {max_wall_s:g}s reached before any mutant ran"
-        print(f"::error::mutate_diff cannot score mutants — {error}", file=sys.stderr)
-        rc, report = _blocked(len(mutants), threshold, error)
-        return rc, {**report, "untried": untried}
-    if untried:
-        print(
-            f"::warning::mutate_diff reached the wall cap of {max_wall_s:g}s: "
-            f"{len(untried)} of {len(mutants)} mutants untried, score covers {tried}",
-            file=sys.stderr,
-        )
-    score = killed / tried
+    return _verdict(len(mutants), killed, survived, untried, threshold, baseline, max_wall_s)
+
+
+def _verdict(
+    total: int,
+    killed: int,
+    survived: list[str],
+    untried: list[str],
+    threshold: float,
+    baseline: Baseline,
+    max_wall_s: float,
+) -> tuple[int, dict[str, object]]:
+    """Pass or fail only when the untried mutants could not change the answer."""
+    score = killed / total
     rc = 0 if score >= threshold else 1
-    return rc, {
-        "total": len(mutants),
+    report: dict[str, object] = {
+        "total": total,
+        "tried": total - len(untried),
         "killed": killed,
         "survived": survived,
         "score": round(score, 4),
@@ -404,6 +407,22 @@ def evaluate_diff(
         "left_out": list(baseline.left_out),
         "untried": untried,
     }
+    if rc and (killed + len(untried)) / total >= threshold:
+        ran = f"tried {report['tried']}/{total} mutants"
+        error = f"undecided at wall cap of {max_wall_s:g}s — {ran}"
+        print(f"::error::mutate_diff cannot score mutants — {error}", file=sys.stderr)
+        return 2, {**report, "error": error}
+    if untried:
+        note = f"{len(untried)} of {total} mutants untried, which cannot change the result"
+        print(f"::warning::mutate_diff wall cap of {max_wall_s:g}s: {note}", file=sys.stderr)
+    return rc, report
+
+
+def _code_span(text: str) -> str:
+    """One line of Markdown code, so text taken from a test run cannot add formatting."""
+    line = " ".join(text.split())
+    fence = "`" * (1 + max(map(len, re.findall("`+", line)), default=0))
+    return f"{fence} {line} {fence}"
 
 
 def _write_step_summary(report: dict[str, object], elapsed_s: float) -> None:
@@ -413,6 +432,7 @@ def _write_step_summary(report: dict[str, object], elapsed_s: float) -> None:
         return
     row = (
         report["killed"],
+        report.get("tried", "-"),
         report["total"],
         f"{float(report['score']):.1%}",  # type: ignore[arg-type] -- float set by evaluate_diff
         f"{float(report['threshold']):.0%}",  # type: ignore[arg-type] -- float set by evaluate_diff
@@ -423,13 +443,13 @@ def _write_step_summary(report: dict[str, object], elapsed_s: float) -> None:
     lines = [
         "### Diff mutation gate",
         "",
-        "| killed | total | score | threshold | elapsed_s | survived | untried |",
-        "|---|---|---|---|---|---|---|",
+        "| killed | tried | total | score | threshold | elapsed_s | survived | untried |",
+        "|---|---|---|---|---|---|---|---|",
         "| " + " | ".join(str(cell) for cell in row) + " |",
         "",
     ]
     if "error" in report:
-        lines += [f"Could not score: {report['error']}", ""]
+        lines += [f"Could not score: {_code_span(str(report['error']))}", ""]
     with Path(path).open("a", encoding="utf-8") as fh:
         fh.write("\n".join(lines) + "\n")
 
@@ -461,10 +481,9 @@ def main(argv: list[str] | None = None) -> int:
         max_wall_s=args.max_wall_seconds,
     )
     untried = cast("list[str]", report.get("untried", []))
-    tried = cast("int", report["total"]) - len(untried)
     note = f"; {len(untried)} untried (wall cap)" if untried else ""
     print(
-        f"Diff mutation check: killed {report['killed']}/{tried} "
+        f"Diff mutation check: killed {report['killed']}/{report['total']} "
         f"(score={report['score']:.1%}, floor={float(report['threshold']):.0%}){note}",
         flush=True,
     )

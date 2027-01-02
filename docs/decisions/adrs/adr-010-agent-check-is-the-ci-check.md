@@ -103,7 +103,12 @@ coverage-dependent gates (CRAP, diff mutation). The required check name is uncha
   so `_ci-gate-integrity` still compares the two lists exactly.
 - `gitleaks` runs once. The workflow step scans and sets `GITLEAKS_SCANNED=1` on the lint step;
   `ci-lint` scans itself when that is unset, so local `just ci` is unchanged.
-  `_ci-gate-integrity` fails if the variable is set without a `gitleaks detect` step.
+  `_ci-gate-integrity` fails if the variable is set, unless a step with only a name and the exact
+  `gitleaks detect --source . --verbose --redact` command exists (no `if:`, no `|| true`).
+- The diff mutation gate starts no new mutant after 900 s and decides over all selected mutants,
+  so a capped run fails closed: exit 0 only if the kills already reach the floor, exit 1 if they
+  could not reach it even with every untried mutant killed, otherwise exit 2 (undecided). A large
+  change with a slow suite can therefore be blocked without a surviving mutant below the floor.
 - `[Why: a slow or hung test step hid static feedback, and one timeout covered everything.]`
 - `[Revisit if: test time dominates enough to need shards, or tests need tools that only the
   checks job installs.]`
