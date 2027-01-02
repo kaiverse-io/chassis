@@ -193,4 +193,85 @@ printf '%s\n' "${err_out}" | grep -q '.local/bin/demo-helper' || {
   exit 1
 }
 
+# 7. An unusable overlay skill name is rejected before anything is deleted or synced.
+touch "${FAKE_HOME}/.agents/skills/keep-me"
+for bad_name in $'\n' 'two words' $'tail\n'; do
+  mkdir -p "${FAKE_OVERLAY}/skills/${bad_name}"
+  printf '# bad\n' > "${FAKE_OVERLAY}/skills/${bad_name}/SKILL.md"
+  for mode_flag in "" --check; do
+    rc=0
+    err_out="$(HOME="${FAKE_HOME}" bash "${bootstrap}" --overlay "${FAKE_OVERLAY}" ${mode_flag} 2>&1)" || rc=$?
+    if [ "${rc}" -ne 2 ] || ! printf '%s\n' "${err_out}" | grep -q 'Invalid overlay skill directory name'; then
+      echo "FAIL: bad skill name not rejected (exit ${rc}): ${err_out}" >&2
+      exit 1
+    fi
+  done
+  test -f "${FAKE_HOME}/.agents/skills/keep-me" && test -f "${FAKE_HOME}/.agents/skills/ub-mode/SKILL.md" || {
+    echo "FAIL: rejected skill name still touched the managed skills directory" >&2
+    exit 1
+  }
+  rm -rf "${FAKE_OVERLAY}/skills/${bad_name}"
+done
+
+# 8. Merging into a shared matcher keeps the other commands, and --check accepts the result.
+python3 - "${FAKE_HOME}" <<'PY'
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[1]) / ".claude" / "settings.json"
+cl = json.loads(path.read_text(encoding="utf-8"))
+hooks = cl["hooks"]["PreToolUse"][0]["hooks"]
+hooks[0]["timeout"] = 99
+hooks.append({"type": "command", "command": "unrelated-b"})
+path.write_text(json.dumps(cl), encoding="utf-8")
+PY
+HOME="${FAKE_HOME}" bash "${bootstrap}" --overlay "${FAKE_OVERLAY}" >/dev/null
+python3 - "${FAKE_HOME}" <<'PY'
+import json, pathlib, sys
+cl = json.loads((pathlib.Path(sys.argv[1]) / ".claude" / "settings.json").read_text(encoding="utf-8"))
+[rule] = cl["hooks"]["PreToolUse"]
+commands = [h["command"] for h in rule["hooks"]]
+assert len(commands) == 2 and commands[1] == "unrelated-b", f"shared matcher lost a command: {commands}"
+assert "timeout" not in rule["hooks"][0], "managed command was not updated from the overlay"
+PY
+HOME="${FAKE_HOME}" bash "${bootstrap}" --overlay "${FAKE_OVERLAY}" --check >/dev/null
+
+# 9. Removed overlay sources stay reported, across a re-sync, until the installation is removed.
+expect_drift() {
+  local want="$1" out
+  if out="$(HOME="${FAKE_HOME}" bash "${bootstrap}" --overlay "${FAKE_OVERLAY}" --check 2>&1)"; then
+    echo "FAIL: --check passed, expected drift: ${want}" >&2
+    exit 1
+  fi
+  printf '%s\n' "${out}" | grep -qF -- "${want}" || {
+    echo "FAIL: drift output lacks '${want}': ${out}" >&2
+    exit 1
+  }
+}
+rm "${FAKE_OVERLAY}/bin/demo-helper"
+expect_drift 'stale managed file: .local/bin/demo-helper'
+HOME="${FAKE_HOME}" bash "${bootstrap}" --overlay "${FAKE_OVERLAY}" >/dev/null
+expect_drift 'stale managed file: .local/bin/demo-helper'
+rm "${FAKE_HOME}/.local/bin/demo-helper"
+HOME="${FAKE_HOME}" bash "${bootstrap}" --overlay "${FAKE_OVERLAY}" >/dev/null
+HOME="${FAKE_HOME}" bash "${bootstrap}" --overlay "${FAKE_OVERLAY}" --check >/dev/null
+
+rm "${FAKE_OVERLAY}/hooks/claude-hooks.json" "${FAKE_OVERLAY}/hooks/antigravity-hooks.json"
+for _ in before-resync after-resync; do
+  expect_drift 'stale claude hook for event'
+  expect_drift "stale antigravity hook group 'demo-guard'"
+  HOME="${FAKE_HOME}" bash "${bootstrap}" --overlay "${FAKE_OVERLAY}" >/dev/null
+done
+python3 - "${FAKE_HOME}" <<'PY'
+import json, pathlib, sys
+fh = pathlib.Path(sys.argv[1])
+for rel in (".claude/settings.json", ".gemini/config/hooks.json"):
+    path = fh / rel
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data.pop("demo-guard", None)
+    for rule in data.get("hooks", {}).get("PreToolUse", []):
+        rule["hooks"] = [h for h in rule["hooks"] if "demo-helper" not in h["command"]]
+    path.write_text(json.dumps(data), encoding="utf-8")
+PY
+HOME="${FAKE_HOME}" bash "${bootstrap}" --overlay "${FAKE_OVERLAY}" >/dev/null
+HOME="${FAKE_HOME}" bash "${bootstrap}" --overlay "${FAKE_OVERLAY}" --check >/dev/null
+
 echo "PASS: global-harness-overlay.sh verified base sync, overlay merge, idempotency, and drift check."

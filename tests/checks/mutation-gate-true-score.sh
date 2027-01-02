@@ -265,6 +265,21 @@ def mutant_runs_in_the_mirror():
     assert len(runs) == 2, f"expected the direct test and the whole folder, saw {len(runs)} runs"
     assert_inside_mirror(root, runs[0], "tests/test_app.py")
     assert_inside_mirror(root, runs[1], "tests")
+    assert runs[0][1] != runs[1][1], "the direct test and the whole folder shared a mirror"
+
+
+def leftovers_of_the_direct_run_cause_no_false_catch():
+    test = """from app import uncovered
+
+
+def test_writes_a_new_file():
+    with open("output.txt", "x") as handle:
+        handle.write("x")
+    uncovered(1)
+"""
+    root = make_repo("leftovers", test)
+    expect(root, 1, total=1, killed=0, score=0.0)
+    assert not (root / "output.txt").exists(), "the run wrote into the repository"
 
 
 def direct_test_that_fails_alone_causes_no_false_catch():
@@ -486,6 +501,7 @@ cases = (
     rewrite_failure_with_an_unusable_test_id_is_not_scored,
     logged_error_is_not_taken_for_the_test,
     mutant_runs_in_the_mirror,
+    leftovers_of_the_direct_run_cause_no_false_catch,
     direct_test_that_fails_alone_causes_no_false_catch,
     files_compared_as_text_cause_no_false_catch,
     examples_are_not_written_into_the_repository,
