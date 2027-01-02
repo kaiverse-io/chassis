@@ -47,7 +47,7 @@ class Baseline:
 def _scrubbed_test_env(extra_pythonpath: Path | None = None) -> dict[str, str]:
     """Copy the environment for pytest subprocesses without credential-named variables."""
     env = {k: v for k, v in os.environ.items() if not _SECRET_ENV_RE.search(k)}
-    # [Why: tests/ is a link, so cached bytecode would land in the real repository]
+    # [Why: top-level folders are links, so cached bytecode would land in the real repository]
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     if extra_pythonpath is not None:
         inherited = env.get("PYTHONPATH", "")
@@ -56,11 +56,14 @@ def _scrubbed_test_env(extra_pythonpath: Path | None = None) -> dict[str, str]:
 
 
 def _mirror_repo(root: Path, dst: Path) -> Path:
-    """Shape dst like root: a real copy of src/, links to the other top-level entries."""
+    """Shape dst like root: real copies of src/ and tests/, links to the other entries."""
     for entry in root.iterdir():
-        if entry.name != "src" and entry.name not in _CACHE_DIRS:
+        if entry.name not in ("src", "tests") and entry.name not in _CACHE_DIRS:
             (dst / entry.name).symlink_to(entry.absolute(), target_is_directory=entry.is_dir())
-    ignore = shutil.ignore_patterns("__pycache__", "*.py[cod]")
+    ignore = shutil.ignore_patterns("__pycache__", "*.py[cod]", ".pytest_cache")
+    # [Why: tests write beside themselves, and a leftover would fail the next mutant's run]
+    if (root / "tests").is_dir():
+        shutil.copytree(root / "tests", dst / "tests", ignore=ignore, ignore_dangling_symlinks=True)
     return Path(shutil.copytree(root / "src", dst / "src", ignore=ignore))
 
 

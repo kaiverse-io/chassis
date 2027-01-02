@@ -14,8 +14,10 @@ bootstrap="${repo_root}/scripts/bootstrap-global-harness.sh"
 
 FAKE_HOME="$(mktemp -d)"
 FAKE_OVERLAY="$(mktemp -d)"
+SCRATCH="$(mktemp -d)"
+FIRST_DIRS=("${FAKE_HOME}" "${FAKE_OVERLAY}")
 cleanup() {
-  rm -rf "${FAKE_HOME}" "${FAKE_OVERLAY}"
+  rm -rf "${FIRST_DIRS[@]}" "${SCRATCH}"
 }
 trap cleanup EXIT
 
@@ -273,5 +275,123 @@ for rel in (".claude/settings.json", ".gemini/config/hooks.json"):
 PY
 HOME="${FAKE_HOME}" bash "${bootstrap}" --overlay "${FAKE_OVERLAY}" >/dev/null
 HOME="${FAKE_HOME}" bash "${bootstrap}" --overlay "${FAKE_OVERLAY}" --check >/dev/null
+
+new_sandbox() {
+  FAKE_HOME="${SCRATCH}/$1/home"
+  FAKE_OVERLAY="${SCRATCH}/$1/overlay"
+  mkdir -p "${FAKE_HOME}/.claude" "${FAKE_OVERLAY}/hooks"
+}
+sync_overlay() {
+  HOME="${FAKE_HOME}" bash "${bootstrap}" --overlay "${FAKE_OVERLAY}" "$@" >/dev/null
+}
+overlay_hooks() {
+  printf '{"PreToolUse": [{"matcher": "%s", "hooks": [%s]}]}\n' "$1" "$2" \
+    > "${FAKE_OVERLAY}/hooks/claude-hooks.json"
+}
+# Asserts on the installed handlers, one "matcher|command|args|if|prompt|timeout" line each.
+expect_handlers() {
+  local got
+  got="$(python3 - "${FAKE_HOME}/.claude/settings.json" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as fh:
+    rules = json.load(fh)["hooks"]["PreToolUse"]
+keys = ("command", "args", "if", "prompt", "timeout")
+lines = (
+    "|".join([rule["matcher"], *(str(hook.get(k, "")) for k in keys)])
+    for rule in rules
+    for hook in rule["hooks"]
+)
+print("\n".join(sorted(lines)))
+PY
+)"
+  [ "${got}" = "$1" ] || {
+    printf 'FAIL: installed handlers differ\nwant:\n%s\ngot:\n%s\n' "$1" "${got}" >&2
+    exit 1
+  }
+}
+
+# 10. A handler is command + args + if, or the whole hook when it has no command.
+new_sandbox identity
+cat > "${FAKE_HOME}/.claude/settings.json" <<'JSON'
+{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+  {"type": "command", "command": "node", "args": ["user.js"]}
+]}]}}
+JSON
+node_guard='{"type": "command", "command": "node", "args": ["guard.js"]}'
+git_guard='{"type": "command", "command": "g", "if": "Bash(git *)"}'
+rm_guard='{"type": "command", "command": "g", "if": "Bash(rm *)"}'
+prompt_hook='{"type": "prompt", "prompt": "check"}'
+overlay_hooks Bash "${prompt_hook}"
+sync_overlay
+overlay_hooks Bash "${prompt_hook}, ${node_guard}, ${git_guard}, ${rm_guard}"
+sync_overlay
+sync_overlay --check
+git_timed="${git_guard%\}}, \"timeout\": 5}"
+rm_timed="${rm_guard%\}}, \"timeout\": 5}"
+overlay_hooks Bash "${prompt_hook}, ${node_guard}, ${git_timed}, ${rm_timed}"
+sync_overlay
+sync_overlay --check
+expect_handlers "Bash|g||Bash(git *)||5
+Bash|g||Bash(rm *)||5
+Bash|node|['guard.js']|||
+Bash|node|['user.js']|||
+Bash||||check|"
+overlay_hooks Bash "${node_guard}, ${git_timed}"
+for _ in before-resync after-resync; do
+  expect_drift '{"command": "g", "if": "Bash(rm *)"}'
+  expect_drift '{"prompt": "check", "type": "prompt"}'
+  sync_overlay
+done
+
+# 11. A manifest that recorded only command strings reports a copy that has since moved.
+new_sandbox legacy
+legacy_hook='{"type": "command", "command": "legacy-guard"}'
+overlay_hooks Bash "${legacy_hook}"
+sync_overlay
+python3 - "${FAKE_HOME}/.agents/.sync-manifest.json" <<'PY'
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+manifest = json.loads(path.read_text(encoding="utf-8"))
+del manifest["claude_hooks"]
+path.write_text(json.dumps(manifest), encoding="utf-8")
+PY
+sync_overlay --check
+overlay_hooks Edit "${legacy_hook}"
+expect_drift "matcher 'Bash'"
+sync_overlay
+expect_drift "matcher 'Bash'"
+expect_handlers "Bash|legacy-guard||||
+Edit|legacy-guard||||"
+
+# 12. Without --overlay, --check asks for it and calls nothing stale.
+if out="$(HOME="${FAKE_HOME}" bash "${bootstrap}" --check 2>&1)"; then
+  echo "FAIL: --check passed without the overlay" >&2
+  exit 1
+fi
+if ! printf '%s\n' "${out}" | grep -q 'pass --overlay' || printf '%s\n' "${out}" | grep -q 'stale'; then
+  echo "FAIL: wrong output without --overlay: ${out}" >&2
+  exit 1
+fi
+
+# 13. Dot names in the overlay are neither installed nor expected.
+new_sandbox hidden
+mkdir -p "${FAKE_OVERLAY}/bin" "${FAKE_OVERLAY}/skills/.hidden skill"
+touch "${FAKE_OVERLAY}/bin/.DS_Store" "${FAKE_OVERLAY}/skills/.hidden skill/SKILL.md"
+sync_overlay
+sync_overlay --check
+
+# 14. An event that is not a list is rejected and the settings are left as they were.
+new_sandbox malformed
+overlay_hooks Bash "${legacy_hook}"
+printf '{"hooks": {"PreToolUse": {"matcher": "x"}}}\n' > "${FAKE_HOME}/.claude/settings.json"
+cp "${FAKE_HOME}/.claude/settings.json" "${SCRATCH}/before.json"
+if sync_overlay 2>/dev/null; then
+  echo "FAIL: sync accepted a non-list hooks event" >&2
+  exit 1
+fi
+cmp -s "${SCRATCH}/before.json" "${FAKE_HOME}/.claude/settings.json" || {
+  echo "FAIL: rejected settings.json was rewritten" >&2
+  exit 1
+}
 
 echo "PASS: global-harness-overlay.sh verified base sync, overlay merge, idempotency, and drift check."
