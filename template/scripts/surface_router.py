@@ -44,6 +44,8 @@ SURFACE_GLOBS: dict[str, tuple[str, ...]] = {
         "scripts/check_anti_slop.py",
         "scripts/check_outcomes.py",
         "scripts/pr_gate_skips.py",
+        "scripts/pr_gate_evidence.py",
+        "template/scripts/pr_gate_evidence.py",
         "scripts/check_chassis_parity.py",
         "scripts/check_crap.py",
         "scripts/check_dry.py",

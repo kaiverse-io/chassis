@@ -7,30 +7,23 @@ import argparse
 import ast
 import copy
 import importlib.util
+import itertools
 import math
 import os
 import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
-from mutate_mirror import (
-    Baseline,
-    _direct_test,
-    _establish_baseline,
-    _mirror_repo,
-    _pytest_cmd,
-    _rewrite_sources,
-    _run_pytest,
-    _scrubbed_test_env,
-)
+from mutate_mirror import Baseline, _direct_test, _establish_baseline, _run_on_mirror
+from mutate_mirror import _mirror_repo as _mirror_repo
 from mutate_mirror import _run_baseline_pytest as _run_baseline_pytest
+from mutate_mirror import _scrubbed_test_env as _scrubbed_test_env
 
 _HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 _CMP_SWAPS: dict[type[ast.cmpop], type[ast.cmpop]] = {
@@ -238,25 +231,24 @@ def _run_mutant(
 ) -> bool | None:
     """True when the tests caught the mutant, False when they passed, None on a timeout."""
     baseline = baseline or Baseline()
-    with tempfile.TemporaryDirectory(prefix="mutate_diff_") as td:
-        mirror = Path(td).resolve()
-        shadow_src = _mirror_repo(root, mirror)
-        _rewrite_sources(shadow_src, baseline.rewrite)
-        rel_under_src = Path(mutant.rel_path).relative_to("src")
-        (shadow_src / rel_under_src).write_text(mutant.mutated_source, encoding="utf-8")
+    name = _direct_test(mutant.rel_path)
+    alone = (root / name).is_file() and name not in baseline.failed_alone
+    for target in [name, "tests"] if alone else ["tests"]:
+        res = _run_on_mirror(
+            root, mutant.rel_path, mutant.mutated_source, target, py_exe, timeout_s, baseline
+        )
+        if res is None:
+            return None
+        empty = bool(baseline.left_out)
+        if _check_pytest_rc(res.returncode, res.stderr, may_be_empty=empty):
+            return True
+    return False
 
-        env = _scrubbed_test_env(shadow_src)
-        pytest_cmd = _pytest_cmd(py_exe, env, ("-x",), baseline.left_out)
-        name = _direct_test(mutant.rel_path)
-        alone = (mirror / name).is_file() and name not in baseline.failed_alone
-        for target in [mirror / name, mirror / "tests"] if alone else [mirror / "tests"]:
-            res = _run_pytest([*pytest_cmd, str(target)], mirror, env, timeout_s)
-            if res is None:
-                return None
-            empty = bool(baseline.left_out)
-            if _check_pytest_rc(res.returncode, res.stderr, may_be_empty=empty):
-                return True
-        return False
+
+def _round_robin(per_file: list[list[Mutant]], cap: int) -> list[Mutant]:
+    """Up to cap mutants, taking one from each file in turn."""
+    turns = itertools.chain.from_iterable(itertools.zip_longest(*per_file))
+    return [mutant for mutant in turns if mutant is not None][: max(cap, 0)]
 
 
 def _select_mutants(root: Path, changed: dict[str, set[int]], max_mutants: int) -> list[Mutant]:
@@ -272,18 +264,7 @@ def _select_mutants(root: Path, changed: dict[str, set[int]], max_mutants: int) 
             raise RuntimeError(f"cannot parse {rel}: {exc.msg} (line {exc.lineno})") from exc
         if file_muts:
             per_file.append(file_muts)
-    mutants: list[Mutant] = []
-    idx = 0
-    while len(mutants) < max_mutants:
-        added = False
-        for bucket in per_file:
-            if idx < len(bucket) and len(mutants) < max_mutants:
-                mutants.append(bucket[idx])
-                added = True
-        if not added:
-            break
-        idx += 1
-    return mutants
+    return _round_robin(per_file, max_mutants)
 
 
 def _blocked(total: int, threshold: float, error: str) -> tuple[int, dict[str, object]]:

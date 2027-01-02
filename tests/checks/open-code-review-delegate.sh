@@ -16,7 +16,10 @@ for req in SKILL.md UPSTREAM.md LICENSE SHA256SUMS; do
 done
 
 lines=$(wc -l < "$skill_dir/SKILL.md")
-[ "$lines" -le 100 ] || { echo "FAIL: open-code-review-delegate SKILL.md has $lines lines (limit 100)"; exit 1; }
+[ "$lines" -le 95 ] || { echo "FAIL: open-code-review-delegate SKILL.md has $lines lines (limit 95)"; exit 1; }
+for pattern in '^## Cross-Model Blind Witness' 'APPROVE <sha>' 'REQUEST_CHANGES <sha>' '## Unknowns'; do
+  grep -qF -- "${pattern#^}" "$skill_dir/SKILL.md" || { echo "FAIL: SKILL.md missing '$pattern'"; exit 1; }
+done
 
 if grep -q 'npm install -g' "$skill_dir/SKILL.md"; then
   echo "FAIL: open-code-review-delegate SKILL.md must not instruct unpinned npm install -g"

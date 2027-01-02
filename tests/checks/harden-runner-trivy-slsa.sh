@@ -282,18 +282,19 @@ assert res_raw.returncode != 0, "product-gate accepted raw PULL_REQUEST_TEMPLATE
 stripped_blank = re.sub(r"<!--.*?-->", "", pr_tpl, flags=re.DOTALL)
 res_blank = run_pg(stripped_blank)
 assert res_blank.returncode != 0, "product-gate accepted comment-stripped blank PULL_REQUEST_TEMPLATE.md"
-assert run_pg("## Verification & Safety\n\n- [x] ok\n", title="fix(api): typo").returncode != 0, "non-feat missing Summary passed"
-na_tpl = (
-    "## Summary\n\nShip feature.\n\n## Customer & Outcome\n\n"
-    "- **Target Persona:** Platform Engineer\n- **OUTCOMES.md KPI / Guardrail:** N/A\n\n"
-    "## Verification & Safety\n\n- [x] just verify passed\n"
-)
-assert run_pg(na_tpl).returncode != 0, "product-gate accepted N/A on feat: PR"
+res_nosum = run_pg("## Verification & Safety\n\n- [x] ok\n- **Blind Witness:** APPROVE 1a2b3c4\n", title="fix(api): typo")
+assert res_nosum.returncode != 0, "non-feat missing Summary passed"
+assert "'## Summary'" in res_nosum.stderr, f"missing Summary rejected for the wrong reason: {res_nosum.stderr}"
 filled_tpl = (
     "## Summary\n\nShip feature.\n\n## Customer & Outcome\n\n"
     "- **Target Persona:** Platform Engineer\n- **OUTCOMES.md KPI / Guardrail:** Lead time\n\n"
-    "## Verification & Safety\n\n- [x] just verify passed\n"
+    "## Scenario UAT\n\n| Scenario | Surface | Validation | Proof | Not Tested |\n"
+    "| --- | --- | --- | --- | --- |\n| Add endpoint | API | 200 OK | non-visual: JSON | load |\n\n"
+    "## Verification & Safety\n\n- [x] just verify passed\n- **Blind Witness:** APPROVE 1a2b3c4\n"
 )
+res_na = run_pg(filled_tpl.replace("Lead time", "N/A"))
+assert res_na.returncode != 0, "product-gate accepted N/A on feat: PR"
+assert "requires a real KPI/Guardrail" in res_na.stderr, f"N/A rejected for the wrong reason: {res_na.stderr}"
 res_filled = run_pg(filled_tpl)
 assert res_filled.returncode == 0, f"product-gate rejected filled PR template: {res_filled.stderr}"
 PY

@@ -13,3 +13,4 @@
 2. **Binary pinning (`ADR-004`):** Removed unpinned `npm install -g @alibaba-group/open-code-review` instructions. `ocr` is installed with verified SHA-256 digests in `.devcontainer/Dockerfile` (and the Copier template), CI, and `scripts/bootstrap-global-harness.sh --with-cockpit`.
 3. **Empirical verification (`T1` / Blind Witness):** Added an explicit requirement to verify every candidate finding against source, callers, or tests before reporting or modifying code, discarding false positives silently.
 4. **Frontmatter normalization:** Converted YAML description to a single-line double-quoted scalar and added chassis `audience` / `metadata` keys to satisfy `_ci-skills`.
+5. **Cross-model Blind Witness (ADR-022):** Added the verdict format that `check_outcomes.py --pr-gate` reads from PR bodies.
