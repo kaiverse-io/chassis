@@ -18,12 +18,21 @@ import time
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
+
+from mutate_mirror import (
+    Baseline,
+    _direct_test,
+    _establish_baseline,
+    _mirror_repo,
+    _pytest_cmd,
+    _rewrite_sources,
+    _run_pytest,
+    _scrubbed_test_env,
+)
+from mutate_mirror import _run_baseline_pytest as _run_baseline_pytest
 
 _HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
-_SECRET_ENV_RE = re.compile(
-    r"(?i)TOKENS?(?:_|$)|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|ACCESS_KEY|PRIVATE_KEY|COOKIE"
-    r"|(?:^|_)O?AUTH(?:_|$)"
-)
 _CMP_SWAPS: dict[type[ast.cmpop], type[ast.cmpop]] = {
     ast.Lt: ast.LtE,
     ast.LtE: ast.Lt,
@@ -91,21 +100,8 @@ def _load_min_score(root: Path) -> float:
 def _add_untracked_src_lines(
     root: Path, git_exe: str, changed: dict[str, set[int]], targets: tuple[str, ...] = ("src",)
 ) -> None:
-    untracked = subprocess.run(  # noqa: S603 -- git resolved via shutil.which
-        [
-            git_exe,
-            "-C",
-            str(root),
-            "ls-files",
-            "--others",
-            "--exclude-standard",
-            "-z",
-            "--",
-            *targets,
-        ],
-        capture_output=True,
-        check=False,
-    )
+    cmd = [git_exe, "-C", str(root), "ls-files", "--others", "--exclude-standard", "-z", "--"]
+    untracked = subprocess.run([*cmd, *targets], capture_output=True, check=False)  # noqa: S603 -- git resolved via shutil.which
     if untracked.returncode != 0:
         return
     for raw in untracked.stdout.split(b"\x00"):
@@ -123,28 +119,10 @@ def changed_lines_by_file(
     root: Path, base_ref: str, *, targets: tuple[str, ...] = ("src",)
 ) -> dict[str, set[int]]:
     git_exe = _resolve_bin("git")
+    cmd = [git_exe, "-c", "core.quotepath=false", "-C", str(root), "diff", "-U0", "-M", "--text"]
+    cmd += ["--relative", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"]
     res = subprocess.run(  # noqa: S603 -- git resolved via shutil.which
-        [
-            git_exe,
-            "-c",
-            "core.quotepath=false",
-            "-C",
-            str(root),
-            "diff",
-            "-U0",
-            "-M",
-            "--text",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
-            base_ref,
-            "--",
-            *targets,
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
+        [*cmd, base_ref, "--", *targets], capture_output=True, text=True, check=False
     )
     if res.returncode != 0:
         detail = res.stderr.strip() or f"git diff exit code {res.returncode}"
@@ -240,42 +218,8 @@ def _mutate_at_index(tree: ast.Module, target_idx: int) -> tuple[str, ast.Module
     return None
 
 
-def _scrubbed_test_env(extra_pythonpath: Path | None = None) -> dict[str, str]:
-    """Copy the environment for pytest subprocesses without credential-named variables."""
-    env = {k: v for k, v in os.environ.items() if not _SECRET_ENV_RE.search(k)}
-    if extra_pythonpath is not None:
-        inherited = env.get("PYTHONPATH", "")
-        env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(extra_pythonpath), inherited)))
-    return env
-
-
-def _run_baseline_pytest(root: Path, py_exe: str, *, timeout_s: float) -> tuple[str | None, float]:
-    tests_dir = root / "tests"
-    if not tests_dir.is_dir():
-        return "tests/ directory is missing", 0.0
-    t0 = time.monotonic()
-    try:
-        res = subprocess.run(  # noqa: S603 -- argv list, shell=False
-            [py_exe, "-m", "pytest", "-x", "-q", "--no-cov", str(tests_dir)],
-            cwd=root,
-            env=_scrubbed_test_env(),
-            capture_output=True,
-            text=True,
-            timeout=timeout_s,
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        return f"baseline pytest timed out after {timeout_s:.1f}s", time.monotonic() - t0
-    elapsed = time.monotonic() - t0
-    if res.returncode == 0:
-        return None, elapsed
-    detail = (res.stderr.strip() or res.stdout.strip()).splitlines()
-    tail = detail[-1] if detail else f"exit code {res.returncode}"
-    return f"baseline pytest failed with exit code {res.returncode}: {tail}", elapsed
-
-
-def _check_pytest_rc(rc: int, stderr: str) -> bool:
-    if rc == 0:
+def _check_pytest_rc(rc: int, stderr: str, *, may_be_empty: bool = False) -> bool:
+    if rc == 0 or (rc == 5 and may_be_empty):
         return False
     if rc == 1 and "No module named pytest" not in stderr:
         return True
@@ -284,50 +228,35 @@ def _check_pytest_rc(rc: int, stderr: str) -> bool:
     )
 
 
-def _run_mutant(root: Path, mutant: Mutant, *, py_exe: str, timeout_s: float) -> bool:
+def _run_mutant(
+    root: Path,
+    mutant: Mutant,
+    *,
+    py_exe: str,
+    timeout_s: float,
+    baseline: Baseline | None = None,
+) -> bool | None:
+    """True when the tests caught the mutant, False when they passed, None on a timeout."""
+    baseline = baseline or Baseline()
     with tempfile.TemporaryDirectory(prefix="mutate_diff_") as td:
-        shadow_src = Path(td) / "src"
-        shutil.copytree(
-            root / "src",
-            shadow_src,
-            ignore=shutil.ignore_patterns("__pycache__", "*.py[cod]"),
-        )
+        mirror = Path(td).resolve()
+        shadow_src = _mirror_repo(root, mirror)
+        _rewrite_sources(shadow_src, baseline.rewrite)
         rel_under_src = Path(mutant.rel_path).relative_to("src")
         (shadow_src / rel_under_src).write_text(mutant.mutated_source, encoding="utf-8")
 
         env = _scrubbed_test_env(shadow_src)
-        stem = Path(mutant.rel_path).stem
-        direct_test = root / "tests" / f"test_{stem}.py"
-        pytest_cmd = [py_exe, "-m", "pytest", "-x", "-q", "--no-cov"]
-        if direct_test.is_file():
-            try:
-                fast = subprocess.run(  # noqa: S603 -- argv list, shell=False
-                    [*pytest_cmd, str(direct_test)],
-                    cwd=root,
-                    env=env,
-                    capture_output=True,
-                    text=True,
-                    timeout=timeout_s,
-                    check=False,
-                )
-            except subprocess.TimeoutExpired:
-                return False
-            if _check_pytest_rc(fast.returncode, fast.stderr):
+        pytest_cmd = _pytest_cmd(py_exe, env, ("-x",), baseline.left_out)
+        name = _direct_test(mutant.rel_path)
+        alone = (mirror / name).is_file() and name not in baseline.failed_alone
+        for target in [mirror / name, mirror / "tests"] if alone else [mirror / "tests"]:
+            res = _run_pytest([*pytest_cmd, str(target)], mirror, env, timeout_s)
+            if res is None:
+                return None
+            empty = bool(baseline.left_out)
+            if _check_pytest_rc(res.returncode, res.stderr, may_be_empty=empty):
                 return True
-
-        try:
-            full = subprocess.run(  # noqa: S603 -- argv list, shell=False
-                [*pytest_cmd, str(root / "tests")],
-                cwd=root,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=timeout_s,
-                check=False,
-            )
-        except subprocess.TimeoutExpired:
-            return False
-        return _check_pytest_rc(full.returncode, full.stderr)
+        return False
 
 
 def _select_mutants(root: Path, changed: dict[str, set[int]], max_mutants: int) -> list[Mutant]:
@@ -337,7 +266,11 @@ def _select_mutants(root: Path, changed: dict[str, set[int]], max_mutants: int) 
         if not target.is_file():
             continue
         src = target.read_text(encoding="utf-8", errors="replace")
-        if file_muts := generate_mutants(rel, src, lines, cap=max_mutants):
+        try:
+            file_muts = generate_mutants(rel, src, lines, cap=max_mutants)
+        except SyntaxError as exc:
+            raise RuntimeError(f"cannot parse {rel}: {exc.msg} (line {exc.lineno})") from exc
+        if file_muts:
             per_file.append(file_muts)
     mutants: list[Mutant] = []
     idx = 0
@@ -353,6 +286,47 @@ def _select_mutants(root: Path, changed: dict[str, set[int]], max_mutants: int) 
     return mutants
 
 
+def _blocked(total: int, threshold: float, error: str) -> tuple[int, dict[str, object]]:
+    """The exit code and report of a run that cannot score."""
+    report = {"total": total, "killed": 0, "survived": [], "score": 0.0, "threshold": threshold}
+    return 2, {**report, "error": error}
+
+
+def _progress(done: int, total: int, detail: str, seconds: float, started: float) -> None:
+    elapsed = time.monotonic() - started
+    print(f"[{done}/{total}] {detail} ({seconds:.1f}s, elapsed {elapsed:.1f}s)", flush=True)
+
+
+def _run_mutants(
+    root: Path,
+    mutants: list[Mutant],
+    *,
+    py_exe: str,
+    timeout_s: float,
+    baseline: Baseline,
+    started: float,
+    max_wall_s: float,
+) -> tuple[int, list[str], list[str]]:
+    """Count the catches and list the survivors, and the mutants the wall cap left untried."""
+    killed = 0
+    survived: list[str] = []
+    for number, mut in enumerate(mutants, start=1):
+        if max_wall_s > 0 and time.monotonic() - started > max_wall_s:
+            rest = mutants[number - 1 :]
+            untried = [f"{m.rel_path}:{m.lineno} ({m.description})" for m in rest]
+            return killed, survived, untried
+        t0 = time.monotonic()
+        caught = _run_mutant(root, mut, py_exe=py_exe, timeout_s=timeout_s, baseline=baseline)
+        word = "TIMEOUT" if caught is None else "KILLED" if caught else "SURVIVED"
+        detail = f"{word} {mut.rel_path}:{mut.lineno}"
+        _progress(number, len(mutants), detail, time.monotonic() - t0, started)
+        if caught:
+            killed += 1
+        else:
+            survived.append(f"{mut.rel_path}:{mut.lineno} ({mut.description})")
+    return killed, survived, []
+
+
 def evaluate_diff(
     root: Path,
     *,
@@ -361,69 +335,123 @@ def evaluate_diff(
     min_score: float | None = None,
     timeout_s: float = 10.0,
     baseline_timeout_s: float = 120.0,
+    max_wall_s: float = 0.0,
 ) -> tuple[int, dict[str, object]]:
+    started = time.monotonic()
     threshold: float = min_score if min_score is not None else 0.0
     try:
         threshold = _load_min_score(root) if min_score is None else min_score
         if not math.isfinite(threshold) or not (0.0 < threshold <= 1.0):
             raise ValueError(f"invalid min_score: {threshold!r} (expected finite float in (0, 1])")
+        if not math.isfinite(max_wall_s) or max_wall_s < 0:
+            raise ValueError(f"invalid max_wall_s: {max_wall_s!r} (expected 0 or more seconds)")
         changed = changed_lines_by_file(root, base_ref)
+        mutants = _select_mutants(root, changed, max_mutants)
     except (RuntimeError, ValueError) as exc:
         print(f"::error::mutate_diff failed closed — {exc}", file=sys.stderr)
-        return 2, {
-            "total": 0,
-            "killed": 0,
-            "survived": [],
-            "score": 0.0,
-            "threshold": threshold,
-            "error": str(exc),
-        }
-    mutants = _select_mutants(root, changed, max_mutants)
+        return _blocked(0, threshold, str(exc))
 
     if not mutants:
-        return 0, {"total": 0, "killed": 0, "survived": [], "score": 1.0, "threshold": threshold}
+        empty = {"total": 0, "tried": 0, "killed": 0, "survived": []}
+        return 0, {**empty, "score": 1.0, "threshold": threshold}
 
     py_exe = _select_python(root)
-    base_err, baseline_s = _run_baseline_pytest(root, py_exe, timeout_s=baseline_timeout_s)
-    if base_err:
-        print(f"::error::mutate_diff cannot score mutants — {base_err}", file=sys.stderr)
-        return 2, {
-            "total": len(mutants),
-            "killed": 0,
-            "survived": [],
-            "score": 0.0,
-            "threshold": threshold,
-            "error": base_err,
-        }
+    targets = frozenset(m.rel_path for m in mutants)
 
-    eff_timeout = max(timeout_s, baseline_s * 2.5 + 1.0)
-    killed = 0
-    survived: list[str] = []
+    def on_run(detail: str, seconds: float) -> None:
+        _progress(0, len(mutants), f"BASELINE {detail}", seconds, started)
+
+    baseline = _establish_baseline(
+        root, py_exe, rewrite=targets, timeout_s=baseline_timeout_s, on_run=on_run
+    )
+    if baseline.error:
+        print(f"::error::mutate_diff cannot score mutants — {baseline.error}", file=sys.stderr)
+        return _blocked(len(mutants), threshold, baseline.error)
+
+    eff_timeout = max(timeout_s, baseline.seconds * 2.5 + 1.0)
     try:
-        for mut in mutants:
-            if _run_mutant(root, mut, py_exe=py_exe, timeout_s=eff_timeout):
-                killed += 1
-            else:
-                survived.append(f"{mut.rel_path}:{mut.lineno} ({mut.description})")
+        killed, survived, untried = _run_mutants(
+            root,
+            mutants,
+            py_exe=py_exe,
+            timeout_s=eff_timeout,
+            baseline=baseline,
+            started=started,
+            max_wall_s=max_wall_s,
+        )
     except PytestExecutionError as exc:
         print(f"::error::mutate_diff aborted — {exc}", file=sys.stderr)
-        return 2, {
-            "total": len(mutants),
-            "killed": 0,
-            "survived": [],
-            "score": 0.0,
-            "threshold": threshold,
-            "error": str(exc),
-        }
-    score = killed / len(mutants)
+        return _blocked(len(mutants), threshold, str(exc))
+    return _verdict(len(mutants), killed, survived, untried, threshold, baseline, max_wall_s)
+
+
+def _verdict(
+    total: int,
+    killed: int,
+    survived: list[str],
+    untried: list[str],
+    threshold: float,
+    baseline: Baseline,
+    max_wall_s: float,
+) -> tuple[int, dict[str, object]]:
+    """Pass or fail only when the untried mutants could not change the answer."""
+    score = killed / total
     rc = 0 if score >= threshold else 1
-    return rc, {
-        "total": len(mutants),
+    report: dict[str, object] = {
+        "total": total,
+        "tried": total - len(untried),
         "killed": killed,
         "survived": survived,
         "score": round(score, 4),
         "threshold": threshold,
+        "left_out": list(baseline.left_out),
+        "untried": untried,
     }
+    if rc and (killed + len(untried)) / total >= threshold:
+        ran = f"tried {report['tried']}/{total} mutants"
+        error = f"undecided at wall cap of {max_wall_s:g}s — {ran}"
+        print(f"::error::mutate_diff cannot score mutants — {error}", file=sys.stderr)
+        return 2, {**report, "error": error}
+    if untried:
+        note = f"{len(untried)} of {total} mutants untried, which cannot change the result"
+        print(f"::warning::mutate_diff wall cap of {max_wall_s:g}s: {note}", file=sys.stderr)
+    return rc, report
+
+
+def _code_span(text: str) -> str:
+    """One line of Markdown code, so text taken from a test run cannot add formatting."""
+    line = " ".join(text.split())
+    fence = "`" * (1 + max(map(len, re.findall("`+", line)), default=0))
+    return f"{fence} {line} {fence}"
+
+
+def _write_step_summary(report: dict[str, object], elapsed_s: float) -> None:
+    """Append the result table to the GitHub Actions job summary, when there is one."""
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    row = (
+        report["killed"],
+        report.get("tried", "-"),
+        report["total"],
+        f"{float(report['score']):.1%}",  # type: ignore[arg-type] -- float set by evaluate_diff
+        f"{float(report['threshold']):.0%}",  # type: ignore[arg-type] -- float set by evaluate_diff
+        f"{elapsed_s:.1f}",
+        len(report["survived"]),  # type: ignore[arg-type] -- list[str] set by evaluate_diff
+        len(report.get("untried", [])),  # type: ignore[arg-type] -- list[str] set by evaluate_diff
+    )
+    lines = [
+        "### Diff mutation gate",
+        "",
+        "| killed | tried | total | score | threshold | elapsed_s | survived | untried |",
+        "|---|---|---|---|---|---|---|---|",
+        "| " + " | ".join(str(cell) for cell in row) + " |",
+        "",
+    ]
+    if "error" in report:
+        lines += [f"Could not score: {_code_span(str(report['error']))}", ""]
+    with Path(path).open("a", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -434,8 +462,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--min-score", type=float, default=None)
     ap.add_argument("--timeout", type=float, default=10.0)
     ap.add_argument("--baseline-timeout", type=float, default=120.0)
+    ap.add_argument(
+        "--max-wall-seconds",
+        type=float,
+        default=0.0,
+        help="Start no new mutant after this many seconds (0 = unlimited)",
+    )
     args = ap.parse_args(argv)
 
+    started = time.monotonic()
     rc, report = evaluate_diff(
         args.root.resolve(),
         base_ref=args.base,
@@ -443,13 +478,20 @@ def main(argv: list[str] | None = None) -> int:
         min_score=args.min_score,
         timeout_s=args.timeout,
         baseline_timeout_s=args.baseline_timeout,
+        max_wall_s=args.max_wall_seconds,
     )
+    untried = cast("list[str]", report.get("untried", []))
+    note = f"; {len(untried)} untried (wall cap)" if untried else ""
     print(
         f"Diff mutation check: killed {report['killed']}/{report['total']} "
-        f"(score={report['score']:.1%}, floor={float(report['threshold']):.0%})"
+        f"(score={report['score']:.1%}, floor={float(report['threshold']):.0%}){note}",
+        flush=True,
     )
     for item in report["survived"]:  # type: ignore[union-attr] -- list[str] constructed above
         print(f"  survived: {item}", file=sys.stderr)
+    for item in untried:
+        print(f"  untried: {item}", file=sys.stderr)
+    _write_step_summary(report, time.monotonic() - started)
     return rc
 
 

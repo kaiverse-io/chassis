@@ -13,9 +13,12 @@ concurrency:
   group: ci-${% raw %}{{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.ref }}{% endraw %}
   cancel-in-progress: ${% raw %}{{ github.ref != 'refs/heads/main' }}{% endraw %}
 
+env:
+  PYTHONUNBUFFERED: "1"
+
 jobs:
-  ci:
-    name: CI
+  checks:
+    name: Checks
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -200,26 +203,7 @@ jobs:
           rm -rf "$tmp"
           quint --version
 
-      - name: Install open-code-review (ocr)
-        if: github.event_name == 'pull_request'
-        env:
-          # manual-pin (update SHA256 below together with OCR_VERSION)
-          OCR_VERSION: "1.14.17"
-        run: |
-          arch="$(uname -m)"
-          case "$arch" in
-            x86_64) ocr_arch=amd64; sha="6004b50f365deda63ed80fd58989c1e903b8fd707b663673892d4c201754d23a" ;;
-            aarch64|arm64) ocr_arch=arm64; sha="bd8a0d82c20abfb1ef25ae76a79405dbcd597f04c33180902bce5dc70c5670b4" ;;
-            *) echo "unsupported arch: $arch"; exit 1 ;;
-          esac
-          tmp="$(mktemp -d)"
-          curl --proto '=https' --tlsv1.2 -fsSL --retry 5 --retry-all-errors \
-            "https://github.com/alibaba/open-code-review/releases/download/v${OCR_VERSION}/opencodereview-linux-${ocr_arch}" \
-            -o "$tmp/ocr"
-          echo "$sha  $tmp/ocr" | sha256sum -c -
-          sudo install -m 0755 "$tmp/ocr" /usr/local/bin/ocr
-          rm -rf "$tmp"
-          ocr --version{%- if include_iac %}
+{%- if include_iac %}
 
       - name: Install OpenTofu, TFLint, Trivy, Conftest
         env:
@@ -284,12 +268,90 @@ jobs:
         run: osv-scanner scan source --lockfile=uv.lock
 
       - name: Lint
+        env:
+          GITLEAKS_SCANNED: "1"
         run: just ci-lint
 {%- if include_iac %}
 
       - name: Infrastructure
         run: just ci-infra
 {%- endif %}
+
+      - name: Docs
+        run: just ci-docs
+
+      - name: Architecture coverage
+        run: just ci-arch
+
+      - name: Install open-code-review (ocr)
+        if: github.event_name == 'pull_request'
+        env:
+          # manual-pin (update SHA256 below together with OCR_VERSION)
+          OCR_VERSION: "1.14.17"
+        run: |
+          arch="$(uname -m)"
+          case "$arch" in
+            x86_64) ocr_arch=amd64; sha="6004b50f365deda63ed80fd58989c1e903b8fd707b663673892d4c201754d23a" ;;
+            aarch64|arm64) ocr_arch=arm64; sha="bd8a0d82c20abfb1ef25ae76a79405dbcd597f04c33180902bce5dc70c5670b4" ;;
+            *) echo "unsupported arch: $arch"; exit 1 ;;
+          esac
+          tmp="$(mktemp -d)"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 5 --retry-all-errors \
+            "https://github.com/alibaba/open-code-review/releases/download/v${OCR_VERSION}/opencodereview-linux-${ocr_arch}" \
+            -o "$tmp/ocr"
+          echo "$sha  $tmp/ocr" | sha256sum -c -
+          sudo install -m 0755 "$tmp/ocr" /usr/local/bin/ocr
+          rm -rf "$tmp"
+          ocr --version
+
+      - name: Alibaba OCR delegation preview & rules
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${% raw %}{{ github.base_ref }}{% endraw %}
+        run: python3 scripts/ocr_preview.py
+
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          python-version: "{{ python_version }}"
+          enable-cache: false
+
+      - name: Install just
+        env:
+          # manual-pin (update SHA256 below together with JUST_VERSION)
+          JUST_VERSION: "1.56.0"
+        run: |
+          arch="$(uname -m)"
+          case "$arch" in
+            x86_64) just_arch=x86_64; sha="fa2a8ec1015d9df5330941ade12437488fc40d33f9c9f8cd4eb70a26de11b639" ;;
+            aarch64|arm64) just_arch=aarch64; sha="c8c1d656e9f47569ec1ae2bf8779af2621cdeea6bbbba3b0cacd64f951d25e2b" ;;
+            *) echo "unsupported arch: $arch"; exit 1 ;;
+          esac
+          tmp="$(mktemp -d)"
+          just_asset="just-${JUST_VERSION}-${just_arch}-unknown-linux-musl.tar.gz"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 5 --retry-all-errors \
+            "https://github.com/casey/just/releases/download/${JUST_VERSION}/${just_asset}" -o "$tmp/just.tar.gz"
+          echo "$sha  $tmp/just.tar.gz" | sha256sum -c -
+          sudo tar -xzf "$tmp/just.tar.gz" -C /usr/local/bin just
+          rm -rf "$tmp"
+
+      - name: Install deps
+        run: uv sync --locked
 
       - name: Test
         run: just ci-test
@@ -299,70 +361,75 @@ jobs:
           CRAP_BASE: ${% raw %}{{ github.event.pull_request.base.sha }}{% endraw %}
         run: just ci-crap
 
+  mutation:
+    name: Mutation
+    if: github.event_name == 'pull_request'
+    needs: [tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          python-version: "{{ python_version }}"
+          enable-cache: false
+
+      - name: Install just
+        env:
+          # manual-pin (update SHA256 below together with JUST_VERSION)
+          JUST_VERSION: "1.56.0"
+        run: |
+          arch="$(uname -m)"
+          case "$arch" in
+            x86_64) just_arch=x86_64; sha="fa2a8ec1015d9df5330941ade12437488fc40d33f9c9f8cd4eb70a26de11b639" ;;
+            aarch64|arm64) just_arch=aarch64; sha="c8c1d656e9f47569ec1ae2bf8779af2621cdeea6bbbba3b0cacd64f951d25e2b" ;;
+            *) echo "unsupported arch: $arch"; exit 1 ;;
+          esac
+          tmp="$(mktemp -d)"
+          just_asset="just-${JUST_VERSION}-${just_arch}-unknown-linux-musl.tar.gz"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 5 --retry-all-errors \
+            "https://github.com/casey/just/releases/download/${JUST_VERSION}/${just_asset}" -o "$tmp/just.tar.gz"
+          echo "$sha  $tmp/just.tar.gz" | sha256sum -c -
+          sudo tar -xzf "$tmp/just.tar.gz" -C /usr/local/bin just
+          rm -rf "$tmp"
+
+      - name: Install deps
+        run: uv sync --locked
+
       - name: Diff mutation gate
-        if: github.event_name == 'pull_request'
         env:
           BASE_SHA: ${% raw %}{{ github.event.pull_request.base.sha }}{% endraw %}
-        run: uv run python scripts/mutate_diff.py --base "$BASE_SHA"
+        run: uv run python scripts/mutate_diff.py --base "$BASE_SHA" --max-wall-seconds 900
 
-      - name: Docs
-        run: just ci-docs
+  ci:
+    name: CI
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [checks, tests, mutation]
+    if: always()
 
-      - name: Architecture coverage
-        run: just ci-arch
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
 
-      - name: Alibaba OCR delegation preview & rules
-        if: github.event_name == 'pull_request'
+      - name: Require checks, tests and mutation
         env:
-          BASE_REF: ${% raw %}{{ github.base_ref }}{% endraw %}
+          CHECKS: ${% raw %}{{ needs.checks.result }}{% endraw %}
+          TESTS: ${% raw %}{{ needs.tests.result }}{% endraw %}
+          MUTATION: ${% raw %}{{ needs.mutation.result }}{% endraw %}
+          EVENT: ${% raw %}{{ github.event_name }}{% endraw %}
         run: |
-          python3 - <<'PY'
-          import json, os, pathlib, subprocess
-
-          base_ref = os.environ.get("BASE_REF", "main")
-          prev = subprocess.run(
-              ["ocr", "delegate", "preview", "--from", f"origin/{base_ref}", "--format", "json"],
-              capture_output=True,
-              text=True,
-              check=True,
-          )
-          data = json.loads(prev.stdout)
-          files = [f["path"] for f in data.get("reviewable_files", []) if f.get("path")]
-          groups = []
-          if files:
-              rule_res = subprocess.run(
-                  ["ocr", "delegate", "rule", "--from", f"origin/{base_ref}", "--format", "json", *files[:50]],
-                  capture_output=True,
-                  text=True,
-                  check=True,
-              )
-              groups = json.loads(rule_res.stdout).get("groups", [])
-          print(
-              f"OCR preview: total={data.get('total_files', 0)} "
-              f"reviewable={data.get('reviewable_count', 0)} "
-              f"excluded={data.get('excluded_count', 0)} "
-              f"rule_groups={len(groups)}"
-          )
-          summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "")
-          if summary_path:
-              lines = [
-                  "### Alibaba OCR Delegation Preview (LLM-free)",
-                  "",
-                  "| Metric | Value |",
-                  "|---|---|",
-                  f"| Total files | {data.get('total_files', 0)} |",
-                  f"| Reviewable | {data.get('reviewable_count', 0)} |",
-                  f"| Excluded | {data.get('excluded_count', 0)} |",
-                  f"| Rule groups | {len(groups)} |",
-                  "",
-              ]
-              if groups:
-                  lines.append("| Group | Pattern | Files |")
-                  lines.append("|---|---|---|")
-                  for g in groups:
-                      lines.append(f"| {g.get('group_id', '')} | `{g.get('pattern', '')}` | {len(g.get('files', []))} |")
-                  lines.append("")
-              lines.append("Run `/open-code-review-delegate` in a fresh agent context to complete semantic review.")
-              with pathlib.Path(summary_path).open("a", encoding="utf-8") as fh:
-                  fh.write("\n".join(lines) + "\n")
-          PY
+          echo "checks=$CHECKS tests=$TESTS mutation=$MUTATION event=$EVENT"
+          [ "$CHECKS" = success ] && [ "$TESTS" = success ] &&
+            { [ "$MUTATION" = success ] || { [ "$EVENT" != pull_request ] && [ "$MUTATION" = skipped ]; }; }

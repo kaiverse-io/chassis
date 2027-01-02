@@ -444,4 +444,21 @@ QNT
   fi
 fi
 
+# 9. A pass prints one summary line: model count, and whether Quint invariants ran (#116).
+sum_dir="$work/summary"
+mkdir -p "$sum_dir/src" "$sum_dir/docs/models"
+py=$(command -v python3)
+summary() { (cd "$sum_dir" && PATH="$1" "$py" "$tmpdir/scripts/check_formal_models.py"); }
+out=$(summary "$PATH")
+[ "$out" = "Formal models check passed: 0 models." ] || { echo "FAIL: empty summary was: $out"; exit 1; }
+printf 'x = 1\n' > "$sum_dir/src/m.py"
+printf -- '// covers: src/m.py\n// covers_sha256: %064d\nmodule m {}\n' 0 > "$sum_dir/docs/models/m.qnt"
+h=$(cd "$sum_dir" && "$py" "$tmpdir/scripts/check_formal_models.py" --print-hashes)
+[ "$h" = "$(printf 'docs/models/m.qnt\t%s' "${h##*$'\t'}")" ] || { echo "FAIL: --print-hashes output changed: $h"; exit 1; }
+printf -- '// covers: src/m.py\n// covers_sha256: %s\nmodule m {}\n' "${h##*$'\t'}" > "$sum_dir/docs/models/m.qnt"
+out=$(summary /nonexistent-bin)
+[ "$out" = "Formal models check passed: 1 models; invariants of 1 .qnt models were not run (quint not on PATH)." ] || {
+  echo "FAIL: summary without quint was: $out"; exit 1
+}
+
 echo "ok: anti-slop, enforcer map, mutation gate, formal sync, and preflight verified"

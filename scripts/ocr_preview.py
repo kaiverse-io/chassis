@@ -1,0 +1,1 @@
+../template/scripts/ocr_preview.py

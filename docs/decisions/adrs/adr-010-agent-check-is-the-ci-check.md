@@ -7,7 +7,7 @@ last_reviewed: 2026-12-07
 
 # ADR-010 — The agent's check is the CI check, and a missing check fails
 
-- **Status:** Accepted (2026-11-06); amended 2026-12-03, 2026-12-07
+- **Status:** Accepted (2026-11-06); amended 2026-12-03, 2026-12-07, 2027-01-02
 - **Deciders:** founder
 
 > **AMENDED 2026-12-07:** `_ci-file-size` now enforces the `500`-line ceiling across `src/`,
@@ -92,3 +92,29 @@ and safe without weakening that invariant:
 forbidding heavy local suites on a constrained developer machine in favor of remote runners) belong
 in personal/machine harness hooks, never in the stamped template — autonomous cloud sandboxes and
 devcontainers must always be able to self-verify via `just verify`.
+
+## Amendment (2027-01-02) — Parallel CI jobs, one secret scan
+
+The stamped `ci.yaml` now runs static checks (`checks`, which includes the OCR preview on pull
+requests) and tests (`tests`, which runs `just ci-crap` straight after `just ci-test`) as parallel
+jobs. The diff mutation gate is its own pull-request job, `mutation`, after `tests` only, so a lint
+failure does not hide mutation results. A job named `CI` needs all three, runs with `if: always()`,
+and is a single shell step: `checks` and `tests` must succeed, and `mutation` must succeed, or be
+skipped on an event other than a pull request. The required check name is unchanged.
+
+- `ci:` lists the static recipes before `ci-test` and `ci-crap`, in the order the jobs declare them,
+  so `_ci-gate-integrity` still compares the two lists exactly.
+- `gitleaks` runs once. The workflow step scans and sets `GITLEAKS_SCANNED=1` on the lint step;
+  `ci-lint` scans itself when that is unset, so local `just ci` is unchanged.
+  `_ci-gate-integrity` fails if the variable is set, unless a step with only a name and the exact
+  `gitleaks detect --source . --verbose --redact` command exists (no `if:`, no `|| true`).
+- The diff mutation gate starts no new mutant after 900 s and decides over all selected mutants,
+  so a capped run fails closed: exit 0 only if the kills already reach the floor, exit 1 if they
+  could not reach it even with every untried mutant killed, otherwise exit 2 (undecided). A large
+  change with a slow suite can therefore be blocked without a surviving mutant below the floor.
+- `[Why: a slow or hung test step hid static feedback, and one timeout covered everything.]`
+- `[Revisit if: test time dominates enough to need shards, or tests need tools that only the
+  checks job installs.]`
+- Cost: up to four runners instead of one; `checks`, `tests` and `mutation` each repeat
+  checkout and `uv sync`.
+

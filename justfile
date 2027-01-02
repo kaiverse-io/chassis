@@ -484,7 +484,7 @@ _ci-file-size:
 [private]
 _ci-skills:
     #!/usr/bin/env python3
-    import os, pathlib, re, shutil, sys
+    import os, pathlib, re, shutil, subprocess, sys
     try:
         import yaml
     except ImportError:
@@ -533,10 +533,40 @@ _ci-skills:
             errors.append(f"::error file={f}::invalid skill name {name!r}")
         if not isinstance(desc, str) or not desc.strip() or len(desc) > max_desc:
             errors.append(f"::error file={f}::invalid skill description")
+    git_exe = shutil.which("git")
+    listed = subprocess.run([git_exe, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "SKILL.md", "*/SKILL.md"], capture_output=True, text=True, check=False) if git_exe else None
+    others = []
+    if listed is not None and listed.returncode == 0:
+        markers = (chr(123) * 2, chr(123) + chr(37))
+        for rel in sorted(set(filter(None, listed.stdout.split(chr(0))))):
+            f = pathlib.Path(rel)
+            if f.parts[:1] == ("tests",) or f.parts[:2] == (".agents", "skills") or any(m in rel for m in markers) or not f.is_file():
+                continue
+            others.append(f)
+    for f in others:
+        lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+        end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
+        if not lines or lines[0].strip() != "---" or end is None:
+            errors.append(f"::error file={f}::no closed frontmatter block")
+            continue
+        try:
+            fm = yaml.safe_load("\n".join(lines[1:end]))
+        except Exception as exc:
+            errors.append(f"::error file={f}::frontmatter is not valid YAML: {str(exc).splitlines()[0]}")
+            continue
+        if not isinstance(fm, dict):
+            errors.append(f"::error file={f}::frontmatter must be a YAML mapping")
+            continue
+        folder = f.parent.name or pathlib.Path.cwd().name
+        if fm.get("name") != folder:
+            errors.append(f"::error file={f}::name {fm.get('name')!r} must equal the folder name '{folder}'")
+        desc = fm.get("description")
+        if not isinstance(desc, str) or not desc.strip() or len(desc) > max_desc:
+            errors.append(f"::error file={f}::description must be a non-empty string of at most {max_desc} characters")
     if errors:
         print("\n".join(errors), file=sys.stderr)
         sys.exit(1)
-    print(f"{len(entries)} root skills checked.")
+    print(f"{len(entries)} root skills checked; {len(others)} other SKILL.md files checked.")
 
 [private]
 _ci-docs-arch:
