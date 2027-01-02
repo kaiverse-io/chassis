@@ -64,7 +64,7 @@ ci-lint:
 {%- endif %}
 
 ci-test:
-    OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 uv run pytest --cov={{ python_package_name }} --cov-report=term-missing --cov-report=json:coverage.json --cov-fail-under={{ coverage_fail_under }} --durations=25 ${TEST_ARGS:-}
+    OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 uv run pytest --cov={{ python_package_name }} --cov-report=term-missing --cov-report=json:coverage.json --cov-fail-under={{ coverage_fail_under }} --durations=25 -o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=true ${TEST_ARGS:-}
 
 ci-crap:
     @if [ -n "${CRAP_BASE:-}" ]; then python3 scripts/check_crap.py --coverage coverage.json --max-crap 10.0 --require-coverage --base "$CRAP_BASE" src; else python3 scripts/check_crap.py --coverage coverage.json --max-crap 10.0 --require-coverage src; fi

@@ -82,4 +82,20 @@ if just _ci-gate-integrity >/dev/null 2>&1; then
   echo "FAIL: gate-integrity passed with the secret scan removed and the recipe's scan switched off"; exit 1
 fi
 
+# A hung test ends the run with a traceback; TEST_ARGS overrides the 300 s limit.
+grep -qF -- '-o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=true ${TEST_ARGS:-}' justfile || {
+  echo "FAIL: the test recipe has no hung-test timeout ahead of TEST_ARGS"; exit 1
+}
+grep -qF '"pytest>=9.0"' pyproject.toml || { echo "FAIL: faulthandler_exit_on_timeout needs pytest>=9.0"; exit 1; }
+printf 'import time\n\n\ndef test_hangs() -> None:\n    time.sleep(60)\n' > tests/test_hang.py
+SECONDS=0
+if out=$(TEST_ARGS="-o faulthandler_timeout=2 tests/test_hang.py" just ci-test 2>&1); then
+  echo "FAIL: a hung test did not fail the run"; exit 1
+fi
+[ "$SECONDS" -lt 50 ] || { echo "FAIL: the hung test ran to completion ($SECONDS s)"; exit 1; }
+grep -qF 'Timeout (0:00:02)!' <<<"$out" && grep -qE 'test_hang\.py", line [0-9]+ in test_hangs' <<<"$out" || {
+  echo "FAIL: no traceback for the hung test"; echo "$out" | tail -20; exit 1
+}
+rm tests/test_hang.py
+
 echo "ok: stamped CI runs parallel jobs behind CI with a single secret scan"
