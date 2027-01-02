@@ -137,15 +137,23 @@ fi
 grep -q 'PR_HEAD_REF:' "$tmpdir/.github/workflows/product-gate.yaml" || { echo "FAIL: product-gate.yaml does not pass PR_HEAD_REF"; exit 1; }
 (cd "$act" && PR_TITLE="fix(x): y" PR_DRAFT="true" PR_BODY="" python3 scripts/check_outcomes.py --pr-gate >/dev/null) || { echo "FAIL: --pr-gate blocked draft PR"; exit 1; }
 (cd "$act" && PR_TITLE="fix(x): y" PR_BODY="## Summary"$'\n'"Fix bug."$'\n\n'"## Verification & Safety"$'\n'"- [x] just verify passed"$'\n'"$witness" python3 scripts/check_outcomes.py --pr-gate >/dev/null) || { echo "FAIL: --pr-gate failed filled non-feat PR"; exit 1; }
-for bad_body in \
-  "## Summary"$'\n'"Add x."$'\n\n'"## Customer & Outcome"$'\n'"- **Target Persona:** N/A"$'\n'"- **OUTCOMES.md KPI / Guardrail:** Setup time"$'\n\n'"## Verification & Safety"$'\n'"- [x] ok" \
-  "## Summary"$'\n'"Add x."$'\n\n'"## Customer & Outcome"$'\n'"- **Target Persona:** Developer"$'\n'"- **OUTCOMES.md KPI / Guardrail:** N/A"$'\n\n'"## Verification & Safety"$'\n'"- [x] ok" \
-  "## Summary"$'\n'"Add x."$'\n\n'"## Customer & Outcome"$'\n'"- **Target Persona:** UnknownPersona"$'\n'"- **OUTCOMES.md KPI / Guardrail:** Setup time"$'\n\n'"## Verification & Safety"$'\n'"- [x] ok"; do
-  if (cd "$act" && PR_TITLE="feat(x): y" PR_BODY="$bad_body" python3 scripts/check_outcomes.py --pr-gate >/dev/null 2>&1); then
-    echo "FAIL: --pr-gate accepted bad feat PR body: $bad_body"
+feat_body() { # <persona> <kpi>
+  printf '## Summary\nAdd x.\n\n## Customer & Outcome\n- **Target Persona:** %s\n- **OUTCOMES.md KPI / Guardrail:** %s\n\n%s\n\n## Verification & Safety\n- [x] ok\n%s' "$1" "$2" "$uat" "$witness"
+}
+expect_ref_error() { # <persona> <kpi> <diagnostic>
+  local out
+  if out="$(cd "$act" && PR_TITLE="feat(x): y" PR_BODY="$(feat_body "$1" "$2")" python3 scripts/check_outcomes.py --pr-gate 2>&1)"; then
+    echo "FAIL: --pr-gate accepted bad feat PR refs: $1 / $2"
     exit 1
   fi
-done
+  case "$out" in
+    *"$3"*) ;;
+    *) echo "FAIL: --pr-gate expected '$3', got: $out"; exit 1 ;;
+  esac
+}
+expect_ref_error "N/A" "Setup time" "requires a real Target Persona"
+expect_ref_error "Developer" "N/A" "requires a real KPI/Guardrail"
+expect_ref_error "UnknownPersona" "Setup time" "does not match any Persona"
 (cd "$act" && PR_TITLE="feat(x): y" PR_BODY="## Summary"$'\n'"Add x."$'\n\n'"## Customer & Outcome"$'\n'"- **Target Persona:** Developer"$'\n'"- **OUTCOMES.md KPI / Guardrail:** Setup time"$'\n\n'"## Verification & Safety"$'\n'"- [x] just verify passed"$'\n'"$witness"$'\n\n'"$uat" python3 scripts/check_outcomes.py --pr-gate >/dev/null) || {
   echo "FAIL: --pr-gate rejected valid feat PR"
   exit 1
@@ -182,5 +190,41 @@ for bad in "" "APPROVE" "APPROVE <sha>" "APPROVE abc12" "APPROVE 0000000" "REQUE
   expect_gate fail "witness '$bad'" "fix: y" "## Summary"$'\n'"Fix bug."$'\n\n'"$(safety "- [x] verified"$'\n'"- **Blind Witness:** $bad")"
 done
 expect_gate fail "ticked prose without a Blind Witness line" "fix: y" "## Summary"$'\n'"Fix bug."$'\n\n'"$(safety '- [x] Blind Witness sign-off APPROVE 1a2b3c4 or human-authored')"
+
+# Hidden or fenced evidence, duplicate sections, loose verdicts and malformed tables.
+fix_head="## Summary"$'\n'"Fix bug."$'\n\n'
+rejected="$(safety "- [ ] nope"$'\n'"- **Blind Witness:** REQUEST_CHANGES 1a2b3c4")"
+fence='```'
+expect_gate fail "commented-out good section" "fix: y" "$fix_head<!--"$'\n'"$signed"$'\n'"-->"$'\n'"$rejected"
+expect_gate fail "fenced good section" "fix: y" "$fix_head$fence"$'\n'"$signed"$'\n'"$fence"
+expect_gate fail "tilde-fenced good section" "fix: y" "$fix_head~~~"$'\n'"$signed"$'\n'"~~~"
+expect_gate fail "fenced heading splits section" "fix: y" "$fix_head$signed"$'\n'"$fence"$'\n'"## out"$'\n'"$fence"$'\n'"- [ ] nope"
+expect_gate fail "unterminated comment" "fix: y" "$fix_head## Verification & Safety"$'\n'"<!--"$'\n'"$witness"
+expect_gate fail "empty comment form" "fix: y" "$fix_head$signed"$'\n'"<!-->"$'\n'"- [ ] nope"$'\n'"-->"
+expect_gate fail "comment markers in code spans" "fix: y" "$fix_head$signed"$'\n\n''`<!--`'$'\n''- [ ] nope'$'\n''`-->`'
+expect_gate fail "fenced UAT table" "feat: y" "$head_ok## Scenario UAT"$'\n'"$fence"$'\n'"${uat#*$'\n'}"$'\n'"$fence"$'\n\n'"$signed"
+expect_gate pass "fenced unchecked example" "fix: y" "$fix_head$signed"$'\n\n'"$fence"$'\n'"- [ ] example"$'\n'"$fence"
+expect_gate fail "duplicate safety section" "fix: y" "$fix_head$signed"$'\n'"$rejected"
+expect_gate fail "duplicate UAT section" "feat: y" "$head_ok$uat"$'\n\n'"$uat"$'\n\n'"$signed"
+witness_body() { printf '%s%s' "$fix_head" "$(safety "- [x] verified"$'\n'"$1")"; }
+for bad in "APPROVE aAaAaAa" "APPROVE 1a2b3c4 withdrawn" 'APPROVE 1a2*b3c4' "APPROVE 1a2b3c4_suffix" \
+  "human-authored? no" "human-authored or APPROVE"; do
+  expect_gate fail "witness '$bad'" "fix: y" "$(witness_body "- **Blind Witness:** $bad")"
+done
+expect_gate fail "spaced REQUEST CHANGES" "fix: y" "$(witness_body "$witness"$'\n'"- **Blind Witness:** REQUEST CHANGES")"
+expect_gate fail "empty label with continuation" "fix: y" "$(witness_body "$witness"$'\n'"- **Blind Witness:**"$'\n'"  REQUEST_CHANGES")"
+expect_gate fail "continued verdict" "fix: y" "$(witness_body "$witness"$'\n'"  withdrawn")"
+expect_gate pass "reviewer attribution" "fix: y" "$(witness_body '- **Blind Witness:** `APPROVE 1a2b3c4` (Claude Opus + OpenAI Codex)')"
+expect_gate fail "unchecked box '1) [ ]'" "fix: y" "$(witness_body "1) [ ] nope"$'\n'"$witness")"
+uat_body() { printf '%s## Scenario UAT\n%s\n\n%s' "$head_ok" "$1" "$signed"; }
+cols='| a1 | b1 | c1 | d1 | e1 |'
+dashes='| --- | --- | --- | --- | --- |'
+expect_gate fail "two header-only tables" "feat: y" "$(uat_body "$cols"$'\n'"$dashes"$'\n\n'"$cols"$'\n'"$dashes")"
+expect_gate fail "1-column separator" "feat: y" "$(uat_body "$cols"$'\n'"| - |"$'\n'"$uat_row")"
+expect_gate fail "6-cell row" "feat: y" "$(uat_body "$cols"$'\n'"$dashes"$'\n'"| Dev | CLI | a \| wc | log | | Windows |")"
+for cell in "TBD later" "TBD." "N/A - none"; do
+  expect_gate fail "prefix placeholder '$cell'" "feat: y" "$(uat_body "$cols"$'\n'"$dashes"$'\n'"| Dev | CLI | exit 0 | log link | $cell |")"
+done
+expect_gate pass "numeric results" "feat: y" "$(uat_body "$cols"$'\n'"$dashes"$'\n'"| Dev | CLI | 0 | 12 passed | Windows hosts |")"
 
 echo "ok: OUTCOMES.md, customers.md, cross-file Persona, and feat: PR gate verified"

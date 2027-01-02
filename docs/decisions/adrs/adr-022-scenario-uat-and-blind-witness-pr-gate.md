@@ -20,7 +20,7 @@ The PR template asked for a Blind Witness review, but `check_outcomes.py --pr-ga
 
 ## Decision
 
-Option (b). On every non-skipped PR the gate rejects unticked boxes and requires a `Blind Witness:` line holding `APPROVE <7-40 hex SHA>` or `human-authored`. On `feat:` PRs it also requires a `## Scenario UAT` table with one fully filled 5-column row. The checks live in `pr_gate_evidence.py`.
+Option (b). On every non-skipped PR the gate rejects unticked boxes and requires a `Blind Witness:` line holding `APPROVE <7-40 hex SHA>` or `human-authored`. On `feat:` PRs it also requires a `## Scenario UAT` table with one fully filled 5-column row. Text inside HTML comments or code fences is not evidence, duplicate evidence sections are rejected, and every `Blind Witness:` record must be a valid single line, optionally with a parenthetical reviewer note. The checks live in `pr_gate_evidence.py`.
 
 - `[Why: a dedicated line is unambiguous; matching free text would let a ticked template sentence count as a verdict.]`
 - `[Revisit if: a trusted runner can post signed review attestations (option c).]`

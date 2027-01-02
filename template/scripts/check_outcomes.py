@@ -14,9 +14,10 @@ from pr_gate_evidence import (
     is_placeholder as _is_placeholder,
 )
 from pr_gate_evidence import (
+    raw_section,
     scenario_uat_errors,
-    strip_comments,
     verification_errors,
+    visible,
 )
 from pr_gate_evidence import (
     section_body as _section_body,
@@ -383,12 +384,11 @@ _FEAT_TITLE_RE = re.compile(r"^feat(?:\([^)]+\))?!?:\s*\S", re.IGNORECASE)
 
 
 def _check_required_section(body: str, heading: str, errors: list[str]) -> None:
-    sec = _section_body(body, heading)
+    sec = _section_body(visible(body), heading)
     if sec is None:
         errors.append(f"::error::PR body must include a non-empty '## {heading}' section.")
         return
-    cleaned = strip_comments(sec)
-    lines = [re.sub(r"^[-*]\s*(?:\[[ xX]\]\s*)?", "", ln).strip() for ln in cleaned.splitlines()]
+    lines = [re.sub(r"^[-*]\s*(?:\[[ xX]\]\s*)?", "", ln).strip() for ln in sec.splitlines()]
     if not any(ln and not _is_placeholder(ln) for ln in lines):
         errors.append(f"::error::'## {heading}' section has no real non-placeholder content.")
 
@@ -408,11 +408,15 @@ def _field_value(pattern: re.Pattern[str], section: str) -> str:
 
 
 def _check_customer_outcome(root: pathlib.Path, body: str) -> list[str]:
-    sec = _section_body(body, "Customer & Outcome")
-    if sec is None:
+    raw = raw_section(body, "Customer & Outcome")
+    if raw is None:
         return ["::error::feat: PR body must include '## Customer & Outcome'."]
-    if "<!--" in sec or "-->" in sec:
+    if "<!--" in raw or "-->" in raw:
         return ["::error::Customer & Outcome section contains HTML comment placeholders."]
+    return _check_outcome_fields(root, _section_body(visible(body), "Customer & Outcome") or "")
+
+
+def _check_outcome_fields(root: pathlib.Path, sec: str) -> list[str]:
     persona_val, kpi_val = _field_value(_PERSONA_PAT, sec), _field_value(_KPI_PAT, sec)
     errors: list[str] = []
     if _is_placeholder(persona_val):
