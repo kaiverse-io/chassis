@@ -125,6 +125,27 @@ def _direct_test(rel_path: str) -> str:
     return f"tests/test_{Path(rel_path).stem}.py"
 
 
+def _run_on_mirror(
+    root: Path,
+    rel_path: str,
+    mutated_source: str,
+    target: str,
+    py_exe: str,
+    timeout_s: float,
+    baseline: Baseline,
+) -> subprocess.CompletedProcess[str] | None:
+    """One pytest run on a fresh mirror holding the mutant, as each baseline run gets."""
+    with tempfile.TemporaryDirectory(prefix="mutate_diff_") as td:
+        mirror = Path(td).resolve()
+        shadow_src = _mirror_repo(root, mirror)
+        _rewrite_sources(shadow_src, baseline.rewrite)
+        target_file = shadow_src / Path(rel_path).relative_to("src")
+        target_file.write_text(mutated_source, encoding="utf-8")
+        env = _scrubbed_test_env(shadow_src)
+        cmd = _pytest_cmd(py_exe, env, ("-x",), baseline.left_out)
+        return _run_pytest([*cmd, str(mirror / target)], mirror, env, timeout_s)
+
+
 def _baseline_result(
     root: Path,
     py_exe: str,
