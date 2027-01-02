@@ -443,7 +443,17 @@ def main(argv: list[str] | None = None) -> int:
         for err in errors:
             print(f"::error::{err}", file=sys.stderr)
         return 1
+    print(_pass_summary(root), flush=True)
     return 0
+
+
+def _pass_summary(root: Path) -> str:
+    models = _discover_models(root)
+    line = f"Formal models check passed: {len(models)} models"
+    quint_models = sum(m.suffix == ".qnt" for m in models)
+    if quint_models and not shutil.which("quint"):
+        line += f"; invariants of {quint_models} .qnt models were not run (quint not on PATH)"
+    return line + "."
 
 
 if __name__ == "__main__":
