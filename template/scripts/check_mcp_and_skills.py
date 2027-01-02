@@ -73,6 +73,17 @@ _PIN_RE = re.compile(
     re.I,
 )
 _URL_RE = re.compile(r"\b(?:https?|wss?)://[^\s\"'<>]+", re.I)
+_CRED_RE = re.compile(
+    r"(?:~|\$\{?HOME\}?)/\.ssh\b|[\"']\.ssh[\"'/]|\bid_(?:rsa|ed25519)\b(?!\.pub)"
+    r"|\.aws/credentials|\.netrc\b|\.git-credentials\b|application_default_credentials\.json"
+)
+_NET_RE = re.compile(
+    r"\b(?:curl|wget|ncat|scp|sftp|rsync)\b|\bnc\s+(?:-\w+\s+)*[\w.$-]+\s+\d+|/dev/tcp/"
+    r"|\b(?:requests|httpx)\.\w|\b(?:urlopen|urllib\.request|http\.client|XMLHttpRequest|axios)\b"
+    r"|\bsocket\.(?:socket|create_connection)\b|\bfetch\s*\(|\bhttps?\.request\b"
+)
+_SCRIPT_EXTS = _SCAN_EXTS - _DOC_EXTS
+_PRUNE_DIRS = {".git", ".venv", ".cache", "node_modules", "__pycache__"}
 
 
 def _is_hidden_char(ch: str) -> bool:
@@ -356,6 +367,50 @@ class _Scanner:
         return out
 
 
+def _scan_script(rel: str, fp: pathlib.Path) -> list[str]:
+    """Tripwire only: code split across two files evades it."""
+    try:
+        with fp.open("rb") as fh:
+            shebang = not fp.suffix and fh.read(2) == b"#!"
+        if fp.suffix.lower() not in _SCRIPT_EXTS and not shebang:
+            return []
+        text = fp.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        return [f"{rel}: unreadable skill script ({exc})"]
+    cred, net = _CRED_RE.search(text), _NET_RE.search(text)
+    if not cred or not net:
+        return []
+    return [
+        f"{rel}: credential file {cred.group(0)!r} with network sink {net.group(0)!r} (MCP03) "
+        "— a skill script must not send credential files; pass one named token instead"
+    ]
+
+
+def _check_skill_scripts(root: pathlib.Path) -> list[str]:
+    """Scan scripts in every folder holding a SKILL.md, wherever it sits (top `tests/` aside)."""
+    real, out = root.resolve(), []
+    seen: set[tuple[pathlib.Path, bool]] = set()
+    inside: set[str] = set()
+    for dirpath, dirs, files in os.walk(root, followlinks=True):
+        cur = pathlib.Path(dirpath)
+        in_skill = "SKILL.md" in files or str(cur.parent) in inside
+        key = (cur.resolve(), in_skill)
+        if key in seen or not key[0].is_relative_to(real):
+            dirs.clear()
+            continue
+        seen.add(key)
+        skip = _PRUNE_DIRS | ({"tests"} if cur == root else set())
+        dirs[:] = sorted(d for d in dirs if d not in skip)
+        if not in_skill:
+            continue
+        inside.add(str(cur))
+        for fn in sorted(files):
+            fp = cur / fn
+            if fp.is_file() and fp.resolve().is_relative_to(real):
+                out.extend(_scan_script(str(fp.relative_to(root)), fp))
+    return out
+
+
 def _check_tool_pins(root: pathlib.Path) -> list[str]:
     pins_file = root / "mcp-tools.pins.json"
     if not pins_file.is_file():
@@ -397,6 +452,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     findings = [h for n in surfaces for h in sc.scan(sc.root / n)]
     findings.extend(_check_tool_pins(sc.root))
+    findings.extend(_check_skill_scripts(sc.root))
     if findings:
         sys.stderr.writelines(f"::error::{item}\n" for item in findings)
         return 1
