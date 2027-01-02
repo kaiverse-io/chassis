@@ -292,7 +292,9 @@ assert run_pg(na_tpl).returncode != 0, "product-gate accepted N/A on feat: PR"
 filled_tpl = (
     "## Summary\n\nShip feature.\n\n## Customer & Outcome\n\n"
     "- **Target Persona:** Platform Engineer\n- **OUTCOMES.md KPI / Guardrail:** Lead time\n\n"
-    "## Verification & Safety\n\n- [x] just verify passed\n"
+    "## Scenario UAT\n\n| Scenario | Surface | Validation | Proof | Not Tested |\n"
+    "| --- | --- | --- | --- | --- |\n| Add endpoint | API | 200 OK | non-visual: JSON | load |\n\n"
+    "## Verification & Safety\n\n- [x] just verify passed\n- **Blind Witness:** APPROVE 1a2b3c4\n"
 )
 res_filled = run_pg(filled_tpl)
 assert res_filled.returncode == 0, f"product-gate rejected filled PR template: {res_filled.stderr}"

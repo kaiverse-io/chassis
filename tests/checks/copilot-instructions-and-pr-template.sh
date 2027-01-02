@@ -11,13 +11,18 @@ trap 'rm -rf "$work"' EXIT
 
 pr_tmpl="$tmpdir/.github/PULL_REQUEST_TEMPLATE.md"
 test -f "$pr_tmpl" || { echo "FAIL: PULL_REQUEST_TEMPLATE.md not stamped"; exit 1; }
-for pattern in '^## Summary' '^## Customer & Outcome$' 'Target Persona' 'OUTCOMES\.md KPI / Guardrail' '^## Verification & Safety$' 'just verify' 'Blind Witness' 'Co-authored-by' 'Human approval'; do
+for pattern in '^## Summary' '^## Customer & Outcome$' 'Target Persona' 'OUTCOMES\.md KPI / Guardrail' '^## Scenario UAT$' 'Hard Validation / Eval' 'Not Tested' '^## Verification & Safety$' '^- \*\*Blind Witness:\*\*' 'human-authored' 'just verify' 'Blind Witness' 'Co-authored-by' 'Human approval'; do
   grep -qE "$pattern" "$pr_tmpl" || { echo "FAIL: PULL_REQUEST_TEMPLATE.md missing pattern '$pattern'"; exit 1; }
 done
 if grep -qE '/docs-drafter|llms\.txt' "$pr_tmpl"; then
   echo "FAIL: default PULL_REQUEST_TEMPLATE.md leaked /docs-drafter or llms.txt when has_cli=false & include_docs_drafter=false"
   exit 1
 fi
+
+for f in "$pr_tmpl" "$repo_root/.github/PULL_REQUEST_TEMPLATE.md"; do
+  order=$(grep -E '^## (Customer & Outcome|Scenario UAT|Verification & Safety)$' "$f" | tr '\n' ' ')
+  [ "$order" = "## Customer & Outcome ## Scenario UAT ## Verification & Safety " ] || { echo "FAIL: section order in $f: $order"; exit 1; }
+done
 
 stamped_copilot="$tmpdir/.github/copilot-instructions.md"
 test -f "$stamped_copilot" || { echo "FAIL: .github/copilot-instructions.md not stamped"; exit 1; }

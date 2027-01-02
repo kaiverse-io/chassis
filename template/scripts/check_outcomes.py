@@ -10,32 +10,24 @@ import pathlib
 import re
 import sys
 
+from pr_gate_evidence import (
+    is_placeholder as _is_placeholder,
+)
+from pr_gate_evidence import (
+    scenario_uat_errors,
+    strip_comments,
+    verification_errors,
+)
+from pr_gate_evidence import (
+    section_body as _section_body,
+)
+from pr_gate_evidence import (
+    table_rows as _table_rows,
+)
 from pr_gate_skips import pr_gate_skip_reason
 
 _VALID_EVIDENCE = frozenset({"observed", "inferred", "hypothesis", "unknown"})
 _VALID_STATUS = frozenset({"draft", "active"})
-_PLACEHOLDERS = frozenset(
-    {
-        "",
-        "tbd",
-        "todo",
-        "fixme",
-        "n/a",
-        "na",
-        "none",
-        "fill me",
-        "placeholder",
-        "filled",
-        "example",
-        "...",
-        "-",
-        "—",
-        "???",
-        "xxx",
-    }
-)
-_SEP_RE = re.compile(r"^\s*\|[\s:|-]+\|\s*$")
-_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 _NUM_PREFIX_RE = re.compile(r"^\d+\.\s*")
 _OUTCOMES_SECTIONS = (
     "Working backwards",
@@ -84,13 +76,6 @@ def _valid_iso_date(raw: str) -> bool:
         return False
 
 
-def _is_placeholder(val: str) -> bool:
-    clean = re.sub(r"[`*_]", "", val).strip()
-    if clean.lower() in _PLACEHOLDERS:
-        return True
-    return len(re.findall(r"[A-Za-z0-9]", clean)) < 2
-
-
 def _norm_label(raw: str) -> str:
     clean = re.sub(r"[`*_]", "", raw).strip()
     clean = _NUM_PREFIX_RE.sub("", clean).strip()
@@ -103,32 +88,6 @@ def _metric_title(raw: str) -> str:
         return _norm_label(bold.group(1))
     head = re.split(r"\s+[\u2014\u2013-]\s+", raw, maxsplit=1)[0]
     return _norm_label(head)
-
-
-def _section_body(text: str, heading_prefix: str) -> str | None:
-    pat = rf"^## {re.escape(heading_prefix)}(?:[^\n]*)\n(.*?)(?=^## |\Z)"
-    match = re.search(pat, text, re.MULTILINE | re.DOTALL)
-    return match.group(1) if match else None
-
-
-def _table_rows(section: str, *, min_cols: int) -> tuple[bool, list[list[str]]]:
-    has_header = False
-    has_sep = False
-    rows: list[list[str]] = []
-    for raw in section.splitlines():
-        line = raw.strip()
-        if not line.startswith("|"):
-            continue
-        if _SEP_RE.match(line) and "-" in line:
-            has_sep = True
-            continue
-        cols = [c.strip() for c in line.strip("|").split("|")]
-        if not has_header:
-            has_header = len(cols) >= min_cols
-            continue
-        if has_sep:
-            rows.append(cols)
-    return (has_header and has_sep), rows
 
 
 def _check_frontmatter(path: str, text: str, expected_kind: str, errors: list[str]) -> str | None:
@@ -428,41 +387,52 @@ def _check_required_section(body: str, heading: str, errors: list[str]) -> None:
     if sec is None:
         errors.append(f"::error::PR body must include a non-empty '## {heading}' section.")
         return
-    cleaned = _HTML_COMMENT_RE.sub("", sec)
+    cleaned = strip_comments(sec)
     lines = [re.sub(r"^[-*]\s*(?:\[[ xX]\]\s*)?", "", ln).strip() for ln in cleaned.splitlines()]
     if not any(ln and not _is_placeholder(ln) for ln in lines):
         errors.append(f"::error::'## {heading}' section has no real non-placeholder content.")
+
+
+def _check_feat_contract(root: pathlib.Path) -> list[str]:
+    status, errors = validate_contracts(root)
+    if status != "active":
+        errors.append(
+            f"::error::feat: PRs require active OUTCOMES.md & customers.md (found status={status})."
+        )
+    return errors
+
+
+def _field_value(pattern: re.Pattern[str], section: str) -> str:
+    match = pattern.search(section)
+    return match.group(1) if match else ""
+
+
+def _check_customer_outcome(root: pathlib.Path, body: str) -> list[str]:
+    sec = _section_body(body, "Customer & Outcome")
+    if sec is None:
+        return ["::error::feat: PR body must include '## Customer & Outcome'."]
+    if "<!--" in sec or "-->" in sec:
+        return ["::error::Customer & Outcome section contains HTML comment placeholders."]
+    persona_val, kpi_val = _field_value(_PERSONA_PAT, sec), _field_value(_KPI_PAT, sec)
+    errors: list[str] = []
+    if _is_placeholder(persona_val):
+        errors.append("::error::feat: PR requires a real Target Persona (N/A forbidden).")
+    if _is_placeholder(kpi_val):
+        errors.append("::error::feat: PR requires a real KPI/Guardrail (N/A forbidden).")
+    return errors or _check_pr_refs(root, persona_val, kpi_val)
 
 
 def validate_pr_gate(root: pathlib.Path, title: str, body: str) -> list[str]:
     errors: list[str] = []
     _check_required_section(body, "Summary", errors)
     _check_required_section(body, "Verification & Safety", errors)
+    errors.extend(verification_errors(body))
     if not _FEAT_TITLE_RE.match(title.strip()):
         return errors
-    status, contract_errs = validate_contracts(root)
-    errors.extend(contract_errs)
-    if status != "active":
-        errors.append(
-            f"::error::feat: PRs require active OUTCOMES.md & customers.md (found status={status})."
-        )
-    if contract_errs or status != "active":
-        return errors
-    sec = _section_body(body, "Customer & Outcome")
-    if sec is None:
-        errors.append("::error::feat: PR body must include '## Customer & Outcome'.")
-        return errors
-    if "<!--" in sec or "-->" in sec:
-        errors.append("::error::Customer & Outcome section contains HTML comment placeholders.")
-        return errors
-    persona_m, kpi_m = _PERSONA_PAT.search(sec), _KPI_PAT.search(sec)
-    persona_val = persona_m.group(1) if persona_m else ""
-    kpi_val = kpi_m.group(1) if kpi_m else ""
-    if _is_placeholder(persona_val):
-        errors.append("::error::feat: PR requires a real Target Persona (N/A forbidden).")
-    if _is_placeholder(kpi_val):
-        errors.append("::error::feat: PR requires a real KPI/Guardrail (N/A forbidden).")
-    return errors if errors else _check_pr_refs(root, persona_val, kpi_val)
+    contract_errs = _check_feat_contract(root)
+    if contract_errs:
+        return errors + contract_errs
+    return errors + scenario_uat_errors(body) + _check_customer_outcome(root, body)
 
 
 def main(argv: list[str] | None = None) -> int:

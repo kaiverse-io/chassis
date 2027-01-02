@@ -43,6 +43,16 @@ Requires the SHA-256-pinned `ocr` binary on `PATH` (preinstalled in the devconta
 6. **Report:** State mode (`delegation`), coverage (`total_files`, `reviewed_files`, `skipped_files`, `coverage_rate`, reasons for skips), and findings ranked by severity (`critical`, `high`, `medium`, `low`) with `path`, `start_line`–`end_line`, `category`, and concrete impact/fix. Report material intentional behavior changes separately (before vs after, supporting location).
 7. **Fix (only if requested):** Apply `critical`/`high` fixes directly, summarize `medium` items needing judgment, and skip `low` nits unless trivial.
 
+## Cross-Model Blind Witness (Claude + Codex)
+
+Required before a non-bot PR merges, unless the change is `human-authored`.
+
+- **Independent:** the reviewer's model family differs from the author's. Run both Claude and Codex when available.
+- **Blind:** fresh context with only the diff, OCR scope and repo rules; no author reasoning or other reviewer's verdict.
+- **Empirical:** verify every finding (Step 5) before it counts toward the verdict.
+- **Verdict:** emit `APPROVE <sha>` or `REQUEST_CHANGES <sha>` for the reviewed head commit, and list Verified facts apart from `## Unknowns`.
+- **Record:** in the PR's `## Verification & Safety`, write `- **Blind Witness:** APPROVE <sha> (<reviewer models>)`. Review again after new commits.
+
 ## Notes
 
 - Use `--repo <path>` when running outside the target repository root.

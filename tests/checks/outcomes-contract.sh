@@ -4,10 +4,12 @@ set -euo pipefail
 
 tmpdir="$1"
 
-for f in "$tmpdir/OUTCOMES.md" "$tmpdir/docs/explanation/customers.md" "$tmpdir/scripts/check_outcomes.py"; do
+for f in "$tmpdir/scripts/pr_gate_evidence.py" "$tmpdir/OUTCOMES.md" "$tmpdir/docs/explanation/customers.md" "$tmpdir/scripts/check_outcomes.py"; do
   test -f "$f" || { echo "FAIL: missing $f"; exit 1; }
 done
 grep -q '^scripts/check_outcomes.py ' "$tmpdir/CODEOWNERS" || { echo "FAIL: scripts/check_outcomes.py not in CODEOWNERS"; exit 1; }
+grep -q '^scripts/pr_gate_evidence.py ' "$tmpdir/CODEOWNERS" || { echo "FAIL: scripts/pr_gate_evidence.py not in CODEOWNERS"; exit 1; }
+grep -qE '^    types: .*\bedited\b' "$tmpdir/.github/workflows/product-gate.yaml" || { echo "FAIL: product-gate.yaml does not re-run on PR body edits"; exit 1; }
 grep -q '^OUTCOMES.md ' "$tmpdir/CODEOWNERS" || { echo "FAIL: OUTCOMES.md not in CODEOWNERS"; exit 1; }
 grep -q '^docs/explanation/customers.md ' "$tmpdir/CODEOWNERS" || { echo "FAIL: customers.md not in CODEOWNERS"; exit 1; }
 if grep -qE '^    if:' "$tmpdir/.github/workflows/product-gate.yaml"; then
@@ -103,8 +105,13 @@ if (cd "$bad_p" && python3 scripts/check_outcomes.py >/dev/null 2>&1); then
   exit 1
 fi
 
+witness='- **Blind Witness:** APPROVE 1a2b3c4 (independent reviewer model)'
+uat_head='## Scenario UAT'$'\n''| Scenario / Persona | Surface | Hard Validation / Eval | Visual / Artifact Proof | Not Tested |'$'\n''| --- | --- | --- | --- | --- |'$'\n'
+uat_row='| Developer sets up | CLI | exit 0, 12 tests | non-visual: terminal only | Windows hosts |'
+uat="$uat_head$uat_row"
+
 # --pr-gate checks: draft feat fails, N/A fails, fake Persona fails, empty fix fails, bot/draft skip, filled fix & feat pass.
-if (cd "$tmpdir" && PR_TITLE="feat(x): y" PR_BODY="## Summary"$'\n'"Add x."$'\n\n'"## Customer & Outcome"$'\n'"- **Target Persona:** Developer"$'\n'"- **OUTCOMES.md KPI / Guardrail:** Setup time"$'\n\n'"## Verification & Safety"$'\n'"- [x] just verify passed" python3 scripts/check_outcomes.py --pr-gate >/dev/null 2>&1); then
+if (cd "$tmpdir" && PR_TITLE="feat(x): y" PR_BODY="## Summary"$'\n'"Add x."$'\n\n'"## Customer & Outcome"$'\n'"- **Target Persona:** Developer"$'\n'"- **OUTCOMES.md KPI / Guardrail:** Setup time"$'\n\n'"## Verification & Safety"$'\n'"- [x] just verify passed"$'\n'"$witness" python3 scripts/check_outcomes.py --pr-gate >/dev/null 2>&1); then
   echo "FAIL: --pr-gate allowed feat: PR on draft OUTCOMES.md"
   exit 1
 fi
@@ -129,7 +136,7 @@ if release_gate "github-actions[bot]" "chore(main): release 1.2.3" "feature/x" |
 fi
 grep -q 'PR_HEAD_REF:' "$tmpdir/.github/workflows/product-gate.yaml" || { echo "FAIL: product-gate.yaml does not pass PR_HEAD_REF"; exit 1; }
 (cd "$act" && PR_TITLE="fix(x): y" PR_DRAFT="true" PR_BODY="" python3 scripts/check_outcomes.py --pr-gate >/dev/null) || { echo "FAIL: --pr-gate blocked draft PR"; exit 1; }
-(cd "$act" && PR_TITLE="fix(x): y" PR_BODY="## Summary"$'\n'"Fix bug."$'\n\n'"## Verification & Safety"$'\n'"- [x] just verify passed" python3 scripts/check_outcomes.py --pr-gate >/dev/null) || { echo "FAIL: --pr-gate failed filled non-feat PR"; exit 1; }
+(cd "$act" && PR_TITLE="fix(x): y" PR_BODY="## Summary"$'\n'"Fix bug."$'\n\n'"## Verification & Safety"$'\n'"- [x] just verify passed"$'\n'"$witness" python3 scripts/check_outcomes.py --pr-gate >/dev/null) || { echo "FAIL: --pr-gate failed filled non-feat PR"; exit 1; }
 for bad_body in \
   "## Summary"$'\n'"Add x."$'\n\n'"## Customer & Outcome"$'\n'"- **Target Persona:** N/A"$'\n'"- **OUTCOMES.md KPI / Guardrail:** Setup time"$'\n\n'"## Verification & Safety"$'\n'"- [x] ok" \
   "## Summary"$'\n'"Add x."$'\n\n'"## Customer & Outcome"$'\n'"- **Target Persona:** Developer"$'\n'"- **OUTCOMES.md KPI / Guardrail:** N/A"$'\n\n'"## Verification & Safety"$'\n'"- [x] ok" \
@@ -139,9 +146,41 @@ for bad_body in \
     exit 1
   fi
 done
-(cd "$act" && PR_TITLE="feat(x): y" PR_BODY="## Summary"$'\n'"Add x."$'\n\n'"## Customer & Outcome"$'\n'"- **Target Persona:** Developer"$'\n'"- **OUTCOMES.md KPI / Guardrail:** Setup time"$'\n\n'"## Verification & Safety"$'\n'"- [x] just verify passed" python3 scripts/check_outcomes.py --pr-gate >/dev/null) || {
+(cd "$act" && PR_TITLE="feat(x): y" PR_BODY="## Summary"$'\n'"Add x."$'\n\n'"## Customer & Outcome"$'\n'"- **Target Persona:** Developer"$'\n'"- **OUTCOMES.md KPI / Guardrail:** Setup time"$'\n\n'"## Verification & Safety"$'\n'"- [x] just verify passed"$'\n'"$witness"$'\n\n'"$uat" python3 scripts/check_outcomes.py --pr-gate >/dev/null) || {
   echo "FAIL: --pr-gate rejected valid feat PR"
   exit 1
 }
+
+# Scenario UAT (feat: only) and Blind Witness evidence (all non-skipped PRs).
+gate() { # <title> <body>
+  (cd "$act" && PR_TITLE="$1" PR_BODY="$2" python3 scripts/check_outcomes.py --pr-gate >/dev/null 2>&1)
+}
+head_ok="## Summary"$'\n'"Add x."$'\n\n'"## Customer & Outcome"$'\n'"- **Target Persona:** Developer"$'\n'"- **OUTCOMES.md KPI / Guardrail:** Setup time"$'\n\n'
+safety() { printf '## Verification & Safety\n%s\n' "$1"; }
+signed="$(safety "- [x] verified"$'\n'"$witness")"
+expect_gate() { # <pass|fail> <label> <title> <body>
+  local got=fail
+  if gate "$3" "$4"; then got=pass; fi
+  [ "$got" = "$1" ] || { echo "FAIL: --pr-gate expected $1: $2"; exit 1; }
+}
+expect_gate pass "filled UAT and APPROVE sha" "feat: y" "$head_ok$uat"$'\n\n'"$signed"
+expect_gate pass "CRLF body" "feat: y" "$(printf '%s' "$head_ok$uat"$'\n\n'"$signed" | sed $'s/$/\r/')"
+expect_gate fail "missing Scenario UAT" "feat: y" "$head_ok$signed"
+expect_gate fail "header-only UAT table" "feat: y" "$head_ok$uat_head"$'\n'"$signed"
+for cell in "" "N/A" "TBD"; do
+  expect_gate fail "placeholder UAT cell '$cell'" "feat: y" "$head_ok$uat_head| Dev | CLI | exit 0 | log link | $cell |"$'\n\n'"$signed"
+done
+expect_gate fail "4-column UAT table" "feat: y" "$head_ok## Scenario UAT"$'\n''| a1 | b1 | c1 | d1 |'$'\n''| --- | --- | --- | --- |'$'\n''| e1 | f1 | g1 | h1 |'$'\n\n'"$signed"
+expect_gate fail "leftover UAT comment" "feat: y" "$head_ok$uat"$'\n''<!-- guidance -->'$'\n\n'"$signed"
+expect_gate pass "fix: without UAT" "fix: y" "## Summary"$'\n'"Fix bug."$'\n\n'"$signed"
+expect_gate pass "human-authored" "chore: y" "## Summary"$'\n'"Tidy up."$'\n\n'"$(safety '- [x] verified'$'\n''- **Blind Witness:** `human-authored`')"
+for boxes in '- [ ] verified' '* [ ] verified' '1. [] verified'; do
+  expect_gate fail "unchecked box '$boxes'" "fix: y" "## Summary"$'\n'"Fix bug."$'\n\n'"$(safety "$boxes"$'\n'"$witness")"
+done
+for bad in "" "APPROVE" "APPROVE <sha>" "APPROVE abc12" "APPROVE 0000000" "REQUEST_CHANGES 1a2b3c4" \
+  "APPROVE pending, base 1a2b3c4" "not human-authored" "<!-- APPROVE 1a2b3c4 or human-authored -->"; do
+  expect_gate fail "witness '$bad'" "fix: y" "## Summary"$'\n'"Fix bug."$'\n\n'"$(safety "- [x] verified"$'\n'"- **Blind Witness:** $bad")"
+done
+expect_gate fail "ticked prose without a Blind Witness line" "fix: y" "## Summary"$'\n'"Fix bug."$'\n\n'"$(safety '- [x] Blind Witness sign-off APPROVE 1a2b3c4 or human-authored')"
 
 echo "ok: OUTCOMES.md, customers.md, cross-file Persona, and feat: PR gate verified"
