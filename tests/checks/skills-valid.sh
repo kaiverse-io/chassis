@@ -145,6 +145,24 @@ fixture "${hdr}description: ok\n${meta}---\n\nbody\n"; echo "Adapted from exampl
 out=$(cd "$bad" && just _ci-skills 2>&1) && { echo "FAIL: accepted UPSTREAM.md without LICENSE"; exit 1; }
 grep -qF 'must also include a LICENSE file' <<<"$out" || { echo "FAIL: UPSTREAM.md check failed for wrong reason"; echo "$out"; exit 1; }
 
+# ── SKILL.md outside .agents/skills: loader rules only, found through git ────
+elsewhere="prompts/x/skills/demo/SKILL.md"
+long_body="$(awk 'BEGIN{for(i=0;i<350;i++)print "line"}')"
+[ "$(wc -l <<<"$long_body")" -eq 350 ] || { echo "FAIL: the long-skill fixture is not 350 lines"; exit 1; }
+fixture "${hdr}description: ok\n${meta}---\n\nbody\n"
+git -C "$bad" init -q
+mkdir -p "$bad/$(dirname "$elsewhere")"
+printf -- '---\nname: demo\ndescription: Use when: the user asks\n---\n\nbody\n' > "$bad/$elsewhere"
+out=$(cd "$bad" && just _ci-skills 2>&1) && { echo "FAIL: accepted invalid YAML in $elsewhere"; exit 1; }
+grep -qF -- "$elsewhere" <<<"$out" && grep -qF 'not valid YAML' <<<"$out" || { echo "FAIL: $elsewhere failed without being named"; echo "$out"; exit 1; }
+printf -- '---\nname: demo\ndescription: ok\n---\n%s\n' "$long_body" > "$bad/$elsewhere"
+out=$(cd "$bad" && just _ci-skills 2>&1) || { echo "FAIL: rejected a long skill without metadata at $elsewhere"; echo "$out"; exit 1; }
+grep -qF '1 other SKILL.md' <<<"$out" || { echo "FAIL: $elsewhere was not discovered"; echo "$out"; exit 1; }
+printf -- '---\nname: fixture-skill\ndescription: ok\n---\n%s\n' "$long_body" > "$bad/.agents/skills/fixture-skill/SKILL.md"
+out=$(cd "$bad" && just _ci-skills 2>&1) && { echo "FAIL: accepted the same long skill under .agents/skills"; exit 1; }
+grep -qF 'limit 120' <<<"$out" && grep -qF "requires a 'metadata' mapping" <<<"$out" || { echo "FAIL: long skill failed for the wrong reason"; echo "$out"; exit 1; }
+(cd "$repo_root" && just _ci-skills >/dev/null) || { echo "FAIL: chassis root _ci-skills fails"; exit 1; }
+
 expect_pass "comment line inside the frontmatter" "${hdr}# a note\ndescription: ok\n${meta}---\n\nbody\n"
 expect_pass "single-quoted value" "${hdr}description: 'it''s ok: really'\n${meta}---\n\nbody\n"
 expect_pass "folded block" "${hdr}description: >\n  first line\n  second line\n${meta}---\n\nbody\n"

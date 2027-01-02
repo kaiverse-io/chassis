@@ -260,7 +260,7 @@ _ci-agents-size:
 [private]
 _ci-skills:
     #!/usr/bin/env python3
-    import json, os, pathlib, re, shutil, sys
+    import json, os, pathlib, re, shutil, subprocess, sys
     try:
         import yaml
     except ImportError:
@@ -428,10 +428,40 @@ _ci-skills:
                 ymeta = data.get("metadata")
                 if "metadata" in data and (not isinstance(ymeta, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in ymeta.items())):
                     fail(f, "metadata must be a mapping of string keys to string values")
+    git_exe = shutil.which("git")
+    listed = subprocess.run([git_exe, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "SKILL.md", "*/SKILL.md"], capture_output=True, text=True, check=False) if git_exe else None
+    others = []
+    if listed is not None and listed.returncode == 0:
+        markers = (chr(123) * 2, chr(123) + chr(37))
+        for rel in sorted(set(filter(None, listed.stdout.split(chr(0))))):
+            f = pathlib.Path(rel)
+            if f.parts[:1] == ("tests",) or f.parts[:2] == (".agents", "skills") or any(m in rel for m in markers) or not f.is_file():
+                continue
+            others.append(f)
+    for f in others:
+        lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+        end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
+        if not lines or lines[0].strip() != "---" or end is None:
+            fail(f, f"no closed frontmatter block")
+            continue
+        try:
+            fm = yaml.safe_load("\n".join(lines[1:end]))
+        except Exception as exc:
+            fail(f, f"frontmatter is not valid YAML: {str(exc).splitlines()[0]}")
+            continue
+        if not isinstance(fm, dict):
+            fail(f, f"frontmatter must be a YAML mapping")
+            continue
+        folder = f.parent.name or pathlib.Path.cwd().name
+        if fm.get("name") != folder:
+            fail(f, f"name {fm.get('name')!r} must equal the folder name '{folder}'")
+        desc = fm.get("description")
+        if not isinstance(desc, str) or not desc.strip() or len(desc) > max_desc:
+            fail(f, f"description must be a non-empty string of at most {max_desc} characters")
     if errors:
         print("\n".join(errors), file=sys.stderr)
     else:
-        print(f"{len(entries)} skills checked.")
+        print(f"{len(entries)} skills checked; {len(others)} other SKILL.md files checked.")
     sys.exit(1 if errors else 0)
 
 [private]
