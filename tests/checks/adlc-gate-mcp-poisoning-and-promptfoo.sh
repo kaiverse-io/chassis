@@ -23,9 +23,10 @@ grep -qF 'python3 scripts/check_mcp_and_skills.py' "$adlc" || {
   echo "FAIL: adlc-gate.yaml missing check_mcp_and_skills.py step"
   exit 1
 }
-for ocr_tok in '"ocr", "delegate", "preview"' '"ocr", "delegate", "rule"' 'GITHUB_STEP_SUMMARY'; do
-  grep -qF "$ocr_tok" "$adlc" || {
-    echo "FAIL: adlc-gate.yaml missing OCR token: $ocr_tok"
+grep -qF 'python3 scripts/ocr_preview.py' "$adlc" || { echo "FAIL: adlc-gate.yaml missing the OCR preview step"; exit 1; }
+for ocr_tok in '["preview", "--from"' '["rule", "--from"' 'GITHUB_STEP_SUMMARY'; do
+  grep -qF "$ocr_tok" "$tmpdir/scripts/ocr_preview.py" || {
+    echo "FAIL: ocr_preview.py missing OCR token: $ocr_tok"
     exit 1
   }
 done
