@@ -19,7 +19,7 @@ trap 'rm -rf "$work"' EXIT
 cp -a "$tmpdir/." "$work/"
 cd "$work"
 
-just --show ci-lint | grep -q '_lint-imports' || {
+just --show ci-lint | grep '_lint-imports' >/dev/null || {
   echo "FAIL: stamped justfile ci-lint does not invoke _lint-imports"
   exit 1
 }

@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Stamped CI: checks and tests run in parallel, the required `CI` job cannot pass without both,
+# gitleaks scans once per run, and Python output is unbuffered.
+set -euo pipefail
+tmpdir="$1"
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cp -a "$tmpdir/." "$work/"
+cd "$work"
+
+ci=.github/workflows/ci.yaml
+for wf in "$ci" .github/workflows/adlc-gate.yaml; do
+  grep -qE '^  PYTHONUNBUFFERED: "1"$' "$wf" || { echo "FAIL: $wf does not set PYTHONUNBUFFERED"; exit 1; }
+done
+
+[ "$(grep -c 'gitleaks detect' "$ci")" -eq 1 ] || { echo "FAIL: $ci does not run gitleaks detect exactly once"; exit 1; }
+grep -qE '^ +GITLEAKS_SCANNED: "1"$' "$ci" || { echo "FAIL: $ci lets the lint step scan a second time"; exit 1; }
+grep -qF '"${GITLEAKS_SCANNED:-}" != "1" ]; then gitleaks detect' justfile || {
+  echo "FAIL: the lint recipe does not scan on its own when the workflow has not"; exit 1
+}
+grep -q -- '--durations=25' justfile || { echo "FAIL: the test recipe does not list slow tests"; exit 1; }
+
+python3 - "$ci" <<'PY'
+import pathlib, re, sys
+
+text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+parts = re.split(r"(?m)^  (\w+):\n(?=    name: )", text.split("\njobs:\n", 1)[1])
+jobs = dict(zip(parts[1::2], parts[2::2]))
+assert list(jobs) == ["checks", "tests", "ci"], f"FAIL: jobs are {list(jobs)}"
+assert "needs:" not in jobs["checks"] + jobs["tests"], "FAIL: checks and tests are not parallel"
+gate = jobs["ci"]
+for needle in (
+    "    name: CI\n",
+    "    needs: [checks, tests]\n",
+    "    if: always()\n",
+    '[ "$CHECKS_RESULT" = success ] && [ "$TESTS_RESULT" = success ]',
+    "--max-wall-seconds 900",
+):
+    assert needle in gate, f"FAIL: CI job is missing {needle!r}"
+assert "actions/upload-artifact@" in jobs["tests"] and "actions/download-artifact@" in gate
+PY
+
+just _ci-gate-integrity >/dev/null || { echo "FAIL: gate-integrity fails on a fresh stamp"; exit 1; }
+python3 - <<'PY'
+import pathlib
+
+p = pathlib.Path(".github/workflows/ci.yaml")
+lines = p.read_text(encoding="utf-8").splitlines(keepends=True)
+p.write_text("".join(ln for ln in lines if "gitleaks detect" not in ln), encoding="utf-8")
+PY
+if just _ci-gate-integrity >/dev/null 2>&1; then
+  echo "FAIL: gate-integrity passed with the secret scan removed and the recipe's scan switched off"; exit 1
+fi
+
+echo "ok: stamped CI runs parallel jobs behind CI with a single secret scan"

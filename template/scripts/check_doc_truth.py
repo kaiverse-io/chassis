@@ -27,9 +27,8 @@ CHASSIS_LOCAL_SECTIONS = frozenset([*_CL, ("CONTRIBUTING.md", "working locally")
 def _load_leak_re(root: pathlib.Path) -> re.Pattern[str]:
     terms = ["employ" + "ees/"]
     deny_file = root / ".oss-hygiene-deny.txt"
-    if deny_file.is_file():
-        lines = [ln.strip() for ln in _read(deny_file).splitlines()]
-        terms.extend(ln for ln in lines if ln and not ln.startswith("#"))
+    lines = _read(deny_file).splitlines() if deny_file.is_file() else []
+    terms.extend(ln.strip() for ln in lines if ln.strip() and not ln.strip().startswith("#"))
     return re.compile(r"(?i)(?:" + "|".join(re.escape(t) for t in terms) + r")")
 
 
@@ -433,7 +432,7 @@ def _check_track_copier(
     return errors
 
 
-def check_markdown_docs(ctx: RepoContext) -> list[str]:
+def check_markdown_docs(ctx: RepoContext, seen: list[str]) -> list[str]:
     errors, skip_segs = [], (".git/", "graphify-out/", ".venv/")
     for md in sorted(ctx.root.rglob("*.md")):
         rel = md.relative_to(ctx.root).as_posix()
@@ -443,6 +442,7 @@ def check_markdown_docs(ctx: RepoContext) -> list[str]:
             ctx.is_chassis and rel.startswith(("template/", "evals/"))
         ):
             continue
+        seen.append(rel)
         prose, in_tbl, in_copier_tbl = iter_prose_lines(_read(md)), False, False
         for idx, pl in enumerate(prose):
             prev = prose[idx - 1].text if idx > 0 and prose[idx - 1].lineno == pl.lineno - 1 else ""
@@ -476,23 +476,23 @@ def build_context(root: pathlib.Path) -> RepoContext:
     return RepoContext(root, ic, hcli, rec, gs, trec, cdefs, gi, tidx, *refs)
 
 
-def audit_repository(root: pathlib.Path) -> list[str]:
+def audit_repository(root: pathlib.Path, seen: list[str]) -> list[str]:
     ctx = build_context(root)
     f1 = (*check_codeowners_and_gitignore(ctx), *check_adrs(ctx), *check_comments_and_leaks(ctx))
-    return sorted(dict.fromkeys((*f1, *check_plugin_targets(ctx), *check_markdown_docs(ctx))))
+    return sorted(dict.fromkeys((*f1, *check_plugin_targets(ctx), *check_markdown_docs(ctx, seen))))
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--root", type=pathlib.Path, default=pathlib.Path("."))
     root, t0 = ap.parse_args(argv).root.resolve(), time.perf_counter()
-    errors, ms = audit_repository(root), (time.perf_counter() - t0) * 1000.0
-    for err in errors:
-        sys.stderr.write(f"::error::{err}\n")
+    seen: list[str] = []
+    errors, ms = audit_repository(root, seen), (time.perf_counter() - t0) * 1000.0
+    sys.stderr.writelines(f"::error::{err}\n" for err in errors)
     if errors:
         sys.stderr.write(f"Doc-truthfulness gate FAILED: {len(errors)} defect(s) in {ms:.1f} ms\n")
         return 1
-    sys.stdout.write(f"Doc-truthfulness gate PASSED: 0 defects in {ms:.1f} ms ({root})\n")
+    print(f"check_doc_truth: verified {len(seen)} file(s), 0 defects, {ms:.1f} ms", flush=True)
     return 0
 
 

@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,13 @@ _CACHE_DIRS = frozenset(
     {".pytest_cache", ".mypy_cache", ".ruff_cache", ".hypothesis", "__pycache__"}
 )
 _LEFT_OUT_ENV = "MUTATE_DIFF_LEFT_OUT"
+
+# Called after each baseline run with what ran, how it ended and its duration.
+OnRun = Callable[[str, float], None]
+
+
+def _silent(detail: str, seconds: float) -> None:
+    """The default for callers that want no progress output."""
 
 
 @dataclass(frozen=True)
@@ -126,6 +134,7 @@ def _baseline_result(
     rewrite: frozenset[str] = frozenset(),
     left_out: tuple[str, ...] = (),
     target: str = "tests",
+    on_run: OnRun = _silent,
 ) -> tuple[subprocess.CompletedProcess[str] | None, float]:
     """One pytest run over a fresh mirror, with its duration."""
     with tempfile.TemporaryDirectory(prefix="mutate_diff_") as td:
@@ -136,7 +145,10 @@ def _baseline_result(
         cmd = _pytest_cmd(py_exe, env, flags, left_out)
         t0 = time.monotonic()
         res = _run_pytest([*cmd, str(mirror / target)], mirror, env, timeout_s)
-        return res, time.monotonic() - t0
+        elapsed = time.monotonic() - t0
+        ended = "timed out" if res is None else f"exit {res.returncode}"
+        on_run(f"{target} {ended}", elapsed)
+        return res, elapsed
 
 
 def _baseline_error(
@@ -152,21 +164,27 @@ def _baseline_error(
     return f"baseline pytest failed with exit code {res.returncode}: {tail}"
 
 
-def _run_baseline_pytest(root: Path, py_exe: str, *, timeout_s: float) -> tuple[str | None, float]:
+def _run_baseline_pytest(
+    root: Path, py_exe: str, *, timeout_s: float, on_run: OnRun = _silent
+) -> tuple[str | None, float]:
     """Run the tests on the sources as they are."""
     if not (root / "tests").is_dir():
         return "tests/ directory is missing", 0.0
-    res, elapsed = _baseline_result(root, py_exe, timeout_s=timeout_s)
+    res, elapsed = _baseline_result(root, py_exe, timeout_s=timeout_s, on_run=on_run)
     return _baseline_error(res, timeout_s), elapsed
 
 
-def _suite_baseline(root: Path, py_exe: str, rewrite: frozenset[str], timeout_s: float) -> Baseline:
+def _suite_baseline(
+    root: Path, py_exe: str, rewrite: frozenset[str], timeout_s: float, on_run: OnRun
+) -> Baseline:
     """Run the whole tests folder on sources in the form mutants take."""
-    run = functools.partial(_baseline_result, root, py_exe, timeout_s=timeout_s, rewrite=rewrite)
+    run = functools.partial(
+        _baseline_result, root, py_exe, timeout_s=timeout_s, rewrite=rewrite, on_run=on_run
+    )
     rewritten, elapsed = run(flags=("--maxfail=0", "-rfE"))
     if _baseline_error(rewritten, timeout_s) is None:
         return Baseline(seconds=elapsed, rewrite=rewrite)
-    error, _ = _run_baseline_pytest(root, py_exe, timeout_s=timeout_s)
+    error, _ = _run_baseline_pytest(root, py_exe, timeout_s=timeout_s, on_run=on_run)
     if error:
         return Baseline(error=error)
     left_out = _summary_ids(rewritten.stdout) if rewritten else ()
@@ -188,10 +206,15 @@ def _suite_baseline(root: Path, py_exe: str, rewrite: frozenset[str], timeout_s:
 
 
 def _establish_baseline(
-    root: Path, py_exe: str, *, rewrite: frozenset[str], timeout_s: float
+    root: Path,
+    py_exe: str,
+    *,
+    rewrite: frozenset[str],
+    timeout_s: float,
+    on_run: OnRun = _silent,
 ) -> Baseline:
     """Baseline the folder, then each direct test file alone, as mutants will run it."""
-    suite = _suite_baseline(root, py_exe, rewrite, timeout_s)
+    suite = _suite_baseline(root, py_exe, rewrite, timeout_s, on_run)
     if suite.error:
         return suite
     failed_alone: set[str] = set()
@@ -205,6 +228,7 @@ def _establish_baseline(
             rewrite=rewrite,
             left_out=suite.left_out,
             target=name,
+            on_run=on_run,
         )
         if error := _baseline_error(res, timeout_s, suite.left_out):
             failed_alone.add(name)

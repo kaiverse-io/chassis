@@ -9,9 +9,9 @@ default:
 # ── CI gates (called by .github/workflows/ci.yaml) ───────────────────────────
 
 {%- if include_iac %}
-ci: ci-lint ci-infra ci-test ci-crap ci-docs ci-arch
+ci: ci-lint ci-infra ci-docs ci-arch ci-test ci-crap
 {%- else %}
-ci: ci-lint ci-test ci-crap ci-docs ci-arch
+ci: ci-lint ci-docs ci-arch ci-test ci-crap
 {%- endif %}
 
 # Starts as `just ci`; extend with real end-to-end checks aligned to OUTCOMES.md KPIs & guardrails.
@@ -45,7 +45,7 @@ ci-lint:
     @if [ -f scripts/check_mcp_and_skills.py ]; then python3 scripts/check_mcp_and_skills.py; fi
     @if [ -f scripts/check_doc_truth.py ]; then python3 scripts/check_doc_truth.py; fi
     @if [ -d .opengrep/rules/vendor ] && find .opengrep/rules/vendor -maxdepth 1 \( -name '*.yaml' -o -name '*.yml' \) | grep -q .; then test -f .opengrep/rules/vendor/SHA256SUMS || { echo "::error::.opengrep/rules/vendor/SHA256SUMS is missing" >&2; exit 1; }; (cd .opengrep/rules/vendor && (sha256sum -c SHA256SUMS >/dev/null 2>&1 || shasum -a 256 -c SHA256SUMS >/dev/null)); fi
-    gitleaks detect --source . --redact --verbose
+    @if [ "${GITLEAKS_SCANNED:-}" != "1" ]; then gitleaks detect --source . --redact --verbose; fi
     opengrep scan --config .opengrep/rules/ . --error --severity ERROR
     @sh_files="$(find . \( -name '*.sh' -o -path './scripts/ci-remote' \) -not -path './.venv/*' -not -path './.cache/*' -not -path './node_modules/*')"; if [ -n "$sh_files" ]; then printf '%s\n' "$sh_files" | xargs uvx --from shellcheck-py==0.10.0.1 shellcheck; fi
     @if command -v hadolint >/dev/null 2>&1; then df_files="$(find . \( -name 'Dockerfile' -o -name 'Dockerfile.*' -o -name '*.Dockerfile' \) -not -path './.venv/*' -not -path './.cache/*' -not -path './node_modules/*' | sort)"; if [ -n "$df_files" ]; then printf '%s\n' "$df_files" | while IFS= read -r df; do hadolint "$df" || exit 1; done; fi; elif [ -n "${CI:-}" ]; then echo "::error::hadolint is required in CI" >&2; exit 1; fi
@@ -64,7 +64,7 @@ ci-lint:
 {%- endif %}
 
 ci-test:
-    OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 uv run pytest --cov={{ python_package_name }} --cov-report=term-missing --cov-report=json:coverage.json --cov-fail-under={{ coverage_fail_under }} ${TEST_ARGS:-}
+    OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 uv run pytest --cov={{ python_package_name }} --cov-report=term-missing --cov-report=json:coverage.json --cov-fail-under={{ coverage_fail_under }} --durations=25 ${TEST_ARGS:-}
 
 ci-crap:
     @if [ -n "${CRAP_BASE:-}" ]; then python3 scripts/check_crap.py --coverage coverage.json --max-crap 10.0 --require-coverage --base "$CRAP_BASE" src; else python3 scripts/check_crap.py --coverage coverage.json --max-crap 10.0 --require-coverage src; fi
@@ -644,6 +644,9 @@ _ci-gate-integrity:
         sys.exit(1)
     if re.search(r"^\s*continue-on-error:\s*(?:true|yes)\s*$", workflow, re.MULTILINE | re.IGNORECASE):
         print("::error::.github/workflows/ci.yaml swallows failures with `continue-on-error: true`", file=sys.stderr)
+        sys.exit(1)
+    if "GITLEAKS_SCANNED" in workflow and not re.search(r"^\s*run:\s*gitleaks detect\b", workflow, re.MULTILINE):
+        print("::error::ci.yaml sets GITLEAKS_SCANNED but has no `gitleaks detect` step", file=sys.stderr)
         sys.exit(1)
     ran = re.findall(r"^\s*(?:-\s*)?run:\s*just\s+(\S+)\s*$", workflow, re.MULTILINE)
     if ran != wanted:

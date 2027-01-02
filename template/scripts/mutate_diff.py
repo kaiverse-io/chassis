@@ -8,14 +8,17 @@ import ast
 import copy
 import importlib.util
 import math
+import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 from mutate_mirror import (
     Baseline,
@@ -232,7 +235,8 @@ def _run_mutant(
     py_exe: str,
     timeout_s: float,
     baseline: Baseline | None = None,
-) -> bool:
+) -> bool | None:
+    """True when the tests caught the mutant, False when they passed, None on a timeout."""
     baseline = baseline or Baseline()
     with tempfile.TemporaryDirectory(prefix="mutate_diff_") as td:
         mirror = Path(td).resolve()
@@ -248,7 +252,7 @@ def _run_mutant(
         for target in [mirror / name, mirror / "tests"] if alone else [mirror / "tests"]:
             res = _run_pytest([*pytest_cmd, str(target)], mirror, env, timeout_s)
             if res is None:
-                return False
+                return None
             empty = bool(baseline.left_out)
             if _check_pytest_rc(res.returncode, res.stderr, may_be_empty=empty):
                 return True
@@ -288,6 +292,41 @@ def _blocked(total: int, threshold: float, error: str) -> tuple[int, dict[str, o
     return 2, {**report, "error": error}
 
 
+def _progress(done: int, total: int, detail: str, seconds: float, started: float) -> None:
+    elapsed = time.monotonic() - started
+    print(f"[{done}/{total}] {detail} ({seconds:.1f}s, elapsed {elapsed:.1f}s)", flush=True)
+
+
+def _run_mutants(
+    root: Path,
+    mutants: list[Mutant],
+    *,
+    py_exe: str,
+    timeout_s: float,
+    baseline: Baseline,
+    started: float,
+    max_wall_s: float,
+) -> tuple[int, list[str], list[str]]:
+    """Count the catches and list the survivors, and the mutants the wall cap left untried."""
+    killed = 0
+    survived: list[str] = []
+    for number, mut in enumerate(mutants, start=1):
+        if max_wall_s > 0 and time.monotonic() - started > max_wall_s:
+            rest = mutants[number - 1 :]
+            untried = [f"{m.rel_path}:{m.lineno} ({m.description})" for m in rest]
+            return killed, survived, untried
+        t0 = time.monotonic()
+        caught = _run_mutant(root, mut, py_exe=py_exe, timeout_s=timeout_s, baseline=baseline)
+        word = "TIMEOUT" if caught is None else "KILLED" if caught else "SURVIVED"
+        detail = f"{word} {mut.rel_path}:{mut.lineno}"
+        _progress(number, len(mutants), detail, time.monotonic() - t0, started)
+        if caught:
+            killed += 1
+        else:
+            survived.append(f"{mut.rel_path}:{mut.lineno} ({mut.description})")
+    return killed, survived, []
+
+
 def evaluate_diff(
     root: Path,
     *,
@@ -296,12 +335,16 @@ def evaluate_diff(
     min_score: float | None = None,
     timeout_s: float = 10.0,
     baseline_timeout_s: float = 120.0,
+    max_wall_s: float = 0.0,
 ) -> tuple[int, dict[str, object]]:
+    started = time.monotonic()
     threshold: float = min_score if min_score is not None else 0.0
     try:
         threshold = _load_min_score(root) if min_score is None else min_score
         if not math.isfinite(threshold) or not (0.0 < threshold <= 1.0):
             raise ValueError(f"invalid min_score: {threshold!r} (expected finite float in (0, 1])")
+        if not math.isfinite(max_wall_s) or max_wall_s < 0:
+            raise ValueError(f"invalid max_wall_s: {max_wall_s!r} (expected 0 or more seconds)")
         changed = changed_lines_by_file(root, base_ref)
         mutants = _select_mutants(root, changed, max_mutants)
     except (RuntimeError, ValueError) as exc:
@@ -313,24 +356,44 @@ def evaluate_diff(
 
     py_exe = _select_python(root)
     targets = frozenset(m.rel_path for m in mutants)
-    baseline = _establish_baseline(root, py_exe, rewrite=targets, timeout_s=baseline_timeout_s)
+
+    def on_run(detail: str, seconds: float) -> None:
+        _progress(0, len(mutants), f"BASELINE {detail}", seconds, started)
+
+    baseline = _establish_baseline(
+        root, py_exe, rewrite=targets, timeout_s=baseline_timeout_s, on_run=on_run
+    )
     if baseline.error:
         print(f"::error::mutate_diff cannot score mutants — {baseline.error}", file=sys.stderr)
         return _blocked(len(mutants), threshold, baseline.error)
 
     eff_timeout = max(timeout_s, baseline.seconds * 2.5 + 1.0)
-    killed = 0
-    survived: list[str] = []
     try:
-        for mut in mutants:
-            if _run_mutant(root, mut, py_exe=py_exe, timeout_s=eff_timeout, baseline=baseline):
-                killed += 1
-            else:
-                survived.append(f"{mut.rel_path}:{mut.lineno} ({mut.description})")
+        killed, survived, untried = _run_mutants(
+            root,
+            mutants,
+            py_exe=py_exe,
+            timeout_s=eff_timeout,
+            baseline=baseline,
+            started=started,
+            max_wall_s=max_wall_s,
+        )
     except PytestExecutionError as exc:
         print(f"::error::mutate_diff aborted — {exc}", file=sys.stderr)
         return _blocked(len(mutants), threshold, str(exc))
-    score = killed / len(mutants)
+    tried = len(mutants) - len(untried)
+    if not tried:
+        error = f"wall cap of {max_wall_s:g}s reached before any mutant ran"
+        print(f"::error::mutate_diff cannot score mutants — {error}", file=sys.stderr)
+        rc, report = _blocked(len(mutants), threshold, error)
+        return rc, {**report, "untried": untried}
+    if untried:
+        print(
+            f"::warning::mutate_diff reached the wall cap of {max_wall_s:g}s: "
+            f"{len(untried)} of {len(mutants)} mutants untried, score covers {tried}",
+            file=sys.stderr,
+        )
+    score = killed / tried
     rc = 0 if score >= threshold else 1
     return rc, {
         "total": len(mutants),
@@ -339,7 +402,36 @@ def evaluate_diff(
         "score": round(score, 4),
         "threshold": threshold,
         "left_out": list(baseline.left_out),
+        "untried": untried,
     }
+
+
+def _write_step_summary(report: dict[str, object], elapsed_s: float) -> None:
+    """Append the result table to the GitHub Actions job summary, when there is one."""
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    row = (
+        report["killed"],
+        report["total"],
+        f"{float(report['score']):.1%}",  # type: ignore[arg-type] -- float set by evaluate_diff
+        f"{float(report['threshold']):.0%}",  # type: ignore[arg-type] -- float set by evaluate_diff
+        f"{elapsed_s:.1f}",
+        len(report["survived"]),  # type: ignore[arg-type] -- list[str] set by evaluate_diff
+        len(report.get("untried", [])),  # type: ignore[arg-type] -- list[str] set by evaluate_diff
+    )
+    lines = [
+        "### Diff mutation gate",
+        "",
+        "| killed | total | score | threshold | elapsed_s | survived | untried |",
+        "|---|---|---|---|---|---|---|",
+        "| " + " | ".join(str(cell) for cell in row) + " |",
+        "",
+    ]
+    if "error" in report:
+        lines += [f"Could not score: {report['error']}", ""]
+    with Path(path).open("a", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -350,8 +442,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--min-score", type=float, default=None)
     ap.add_argument("--timeout", type=float, default=10.0)
     ap.add_argument("--baseline-timeout", type=float, default=120.0)
+    ap.add_argument(
+        "--max-wall-seconds",
+        type=float,
+        default=0.0,
+        help="Start no new mutant after this many seconds (0 = unlimited)",
+    )
     args = ap.parse_args(argv)
 
+    started = time.monotonic()
     rc, report = evaluate_diff(
         args.root.resolve(),
         base_ref=args.base,
@@ -359,13 +458,21 @@ def main(argv: list[str] | None = None) -> int:
         min_score=args.min_score,
         timeout_s=args.timeout,
         baseline_timeout_s=args.baseline_timeout,
+        max_wall_s=args.max_wall_seconds,
     )
+    untried = cast("list[str]", report.get("untried", []))
+    tried = cast("int", report["total"]) - len(untried)
+    note = f"; {len(untried)} untried (wall cap)" if untried else ""
     print(
-        f"Diff mutation check: killed {report['killed']}/{report['total']} "
-        f"(score={report['score']:.1%}, floor={float(report['threshold']):.0%})"
+        f"Diff mutation check: killed {report['killed']}/{tried} "
+        f"(score={report['score']:.1%}, floor={float(report['threshold']):.0%}){note}",
+        flush=True,
     )
     for item in report["survived"]:  # type: ignore[union-attr] -- list[str] constructed above
         print(f"  survived: {item}", file=sys.stderr)
+    for item in untried:
+        print(f"  untried: {item}", file=sys.stderr)
+    _write_step_summary(report, time.monotonic() - started)
     return rc
 
 

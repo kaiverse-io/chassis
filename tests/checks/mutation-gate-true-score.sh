@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import types
 from pathlib import Path
 
 sys.path.insert(0, sys.argv[1])
@@ -328,6 +329,97 @@ def file_that_does_not_parse_is_named():
     assert rc == 2 and "src/app.py" in message, f"got exit {rc} {report}"
 
 
+TWO = APP.replace("return n\n", "return n + 1\n\n\ndef second(n):\n    return n + 2\n")
+VALUE_TEST = "from app import uncovered\n\n\ndef test_value():\n    assert uncovered(1) == 2\n"
+
+
+class Stream(io.StringIO):
+    """Keeps what had been written at each flush."""
+
+    def __init__(self):
+        super().__init__()
+        self.flushed = ""
+
+    def flush(self):
+        self.flushed = self.getvalue()
+
+
+def progress_is_flushed_per_baseline_and_mutant():
+    root = make_repo("progress", VALUE_TEST, changed=TWO)
+    out = Stream()
+    with contextlib.redirect_stdout(out):
+        expect(root, 1, total=2, killed=1, score=0.5)
+    lines = out.flushed.splitlines()
+    starts = [line.split(" (")[0] for line in lines]
+    assert "[0/2] BASELINE tests exit 0" in starts, f"no baseline line: {lines}"
+    assert "[0/2] BASELINE tests/test_app.py exit 0" in starts, f"no direct baseline: {lines}"
+    ends = [line.split(":")[0] for line in starts[-2:]]
+    assert ends == ["[1/2] KILLED src/app.py", "[2/2] SURVIVED src/app.py"], lines
+    assert all("s, elapsed " in line for line in lines), f"no durations: {lines}"
+
+
+def timed_out_mutant_is_reported_and_not_counted_as_caught():
+    root = make_repo("timeout", VALUE_TEST)
+    real = mutate_diff._run_mutant
+    mutate_diff._run_mutant = lambda *args, **kwargs: None
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out):
+            expect(root, 1, total=1, killed=0, score=0.0)
+    finally:
+        mutate_diff._run_mutant = real
+    assert "[1/1] TIMEOUT src/app.py:" in out.getvalue(), out.getvalue()
+
+
+def wall_cap_stops_cleanly_and_scores_what_ran():
+    root = make_repo("cap", VALUE_TEST, changed=TWO)
+    real_run, real_time = mutate_diff._run_mutant, mutate_diff.time
+    offset, ran = [0.0], []
+
+    def slow(*args, **kwargs):
+        ran.append(args[1].lineno)
+        caught = real_run(*args, **kwargs)
+        offset[0] += 1000.0
+        return caught
+
+    mutate_diff._run_mutant = slow
+    mutate_diff.time = types.SimpleNamespace(monotonic=lambda: real_time.monotonic() + offset[0])
+    try:
+        rc, report = mutate_diff.evaluate_diff(root, base_ref="HEAD", max_wall_s=600)
+    finally:
+        mutate_diff._run_mutant, mutate_diff.time = real_run, real_time
+    assert (rc, report["total"], report["killed"], report["score"]) == (0, 2, 1, 1.0), report
+    assert len(ran) == 1 and len(report["untried"]) == 1, f"ran {ran}: {report}"
+    assert report["untried"][0].startswith("src/app.py:"), report
+
+
+def wall_cap_before_any_mutant_is_not_a_score():
+    root = make_repo("cap-zero", VALUE_TEST)
+    rc, report = mutate_diff.evaluate_diff(root, base_ref="HEAD", max_wall_s=1e-9)
+    assert (rc, report["killed"], report["score"], len(report["untried"])) == (2, 0, 0.0, 1), report
+    rc, report = mutate_diff.evaluate_diff(root, base_ref="HEAD", max_wall_s=float("nan"))
+    assert rc == 2 and "max_wall_s" in str(report["error"]), report
+
+
+def step_summary_is_written():
+    root = make_repo("summary", VALUE_TEST)
+    summary = work / "summary.md"
+    os.environ["GITHUB_STEP_SUMMARY"] = str(summary)
+    base = ["--root", str(root), "--base", "HEAD"]
+    try:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            assert mutate_diff.main(base) == 0
+            assert mutate_diff.main([*base, "--max-wall-seconds", "1e-9"]) == 2
+    finally:
+        del os.environ["GITHUB_STEP_SUMMARY"]
+    text = summary.read_text(encoding="utf-8")
+    assert "| killed | total | score | threshold | elapsed_s | survived | untried |" in text, text
+    lines = [ln.strip("| ").split(" | ") for ln in text.splitlines() if ln.startswith(("| 0", "| 1"))]
+    got = [(c[0], c[1], c[2], c[6]) for c in lines]
+    assert got == [("1", "1", "100.0%", "0"), ("0", "1", "0.0%", "1")], text
+    assert "Could not score: wall cap" in text, text
+
+
 cases = (
     sibling_folder_causes_no_false_catch,
     useless_test_scores_below_floor,
@@ -349,6 +441,11 @@ cases = (
     forced_colour_does_not_hide_the_test_name,
     project_in_a_subfolder_is_scored,
     file_that_does_not_parse_is_named,
+    progress_is_flushed_per_baseline_and_mutant,
+    timed_out_mutant_is_reported_and_not_counted_as_caught,
+    wall_cap_stops_cleanly_and_scores_what_ran,
+    wall_cap_before_any_mutant_is_not_a_score,
+    step_summary_is_written,
 )
 failed = 0
 for number, case in enumerate(cases, start=1):

@@ -7,7 +7,7 @@ last_reviewed: 2026-12-07
 
 # ADR-010 — The agent's check is the CI check, and a missing check fails
 
-- **Status:** Accepted (2026-11-06); amended 2026-12-03, 2026-12-07
+- **Status:** Accepted (2026-11-06); amended 2026-12-03, 2026-12-07, 2027-01-02
 - **Deciders:** founder
 
 > **AMENDED 2026-12-07:** `_ci-file-size` now enforces the `500`-line ceiling across `src/`,
@@ -92,3 +92,20 @@ and safe without weakening that invariant:
 forbidding heavy local suites on a constrained developer machine in favor of remote runners) belong
 in personal/machine harness hooks, never in the stamped template — autonomous cloud sandboxes and
 devcontainers must always be able to self-verify via `just verify`.
+
+## Amendment (2027-01-02) — Parallel CI jobs, one secret scan
+
+The stamped `ci.yaml` now runs static checks (`checks`) and tests (`tests`) as parallel jobs. A
+job named `CI` needs both, runs with `if: always()`, fails unless both succeeded, and then runs the
+coverage-dependent gates (CRAP, diff mutation). The required check name is unchanged.
+
+- `ci:` lists the static recipes before `ci-test` and `ci-crap`, in the order the jobs declare them,
+  so `_ci-gate-integrity` still compares the two lists exactly.
+- `gitleaks` runs once. The workflow step scans and sets `GITLEAKS_SCANNED=1` on the lint step;
+  `ci-lint` scans itself when that is unset, so local `just ci` is unchanged.
+  `_ci-gate-integrity` fails if the variable is set without a `gitleaks detect` step.
+- `[Why: a slow or hung test step hid static feedback, and one timeout covered everything.]`
+- `[Revisit if: test time dominates enough to need shards, or tests need tools that only the
+  checks job installs.]`
+- Cost: three runners instead of one, each repeating checkout and `uv sync`.
+
